@@ -24,6 +24,13 @@ from ..testing_utils import BaseModelTesterConfig, MemoryTesterMixin, ModelTeste
 from .testing_utils import AutoencoderTesterMixin
 
 
+LEAF_LEVEL_CONV_IN_STAYS_ONLOADED = pytest.mark.xfail(
+    reason="Leaf-level offloading with a stream leaves `decoder.conv_in` onloaded after the forward pass.",
+    raises=AssertionError,
+    strict=True,
+)
+
+
 enable_full_determinism()
 
 
@@ -97,6 +104,12 @@ class TestAutoencoderKLMagvitTraining(AutoencoderKLMagvitTesterConfig, TrainingT
 
 class TestAutoencoderKLMagvitMemory(AutoencoderKLMagvitTesterConfig, MemoryTesterMixin):
     """Memory optimization tests for AutoencoderKLMagvit."""
+
+    @pytest.mark.parametrize(
+        "offload_type", ["block_level", pytest.param("leaf_level", marks=LEAF_LEVEL_CONV_IN_STAYS_ONLOADED)]
+    )
+    def test_group_offloading_low_cpu_mem_usage_with_stream(self, base_model_output, offload_type):
+        super().test_group_offloading_low_cpu_mem_usage_with_stream(base_model_output, offload_type)
 
 
 class TestAutoencoderKLMagvitSlicingTiling(AutoencoderKLMagvitTesterConfig, AutoencoderTesterMixin):

@@ -21,6 +21,7 @@ import torch
 
 from diffusers import AutoencoderKL
 from diffusers.hooks import HookRegistry, ModelHook
+from diffusers.hooks.group_offloading import _STREAM_PINNED_STAGING
 from diffusers.models import ModelMixin
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from diffusers.utils import logging as diffusers_logging
@@ -711,3 +712,48 @@ class TestConditionalModuleGroupOffload(TestGroupOffload):
             assert torch.allclose(out_ref_no_opt2, out_no_opt2, atol=1e-5), (
                 f"[{offload_type}] Outputs do not match on third pass (back to no optional_input)."
             )
+
+
+@require_torch_accelerator
+class TestGroupOffloadingLowCpuMemStaging:
+    def test_low_cpu_mem_usage_staging_handles_mixed_dtypes_with_odd_sizes(self):
+        # An odd number of fp16 elements followed by fp32 tensors must not misalign the fp32 views.
+        class MixedBlock(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.half_scale = torch.nn.Parameter(torch.randn(7, dtype=torch.float16))
+                self.linear = torch.nn.Linear(7, 7)
+
+            def forward(self, x):
+                return self.linear(x) * self.half_scale.float()
+
+        class MixedModel(ModelMixin):
+            def __init__(self):
+                super().__init__()
+                self.blocks = torch.nn.ModuleList([MixedBlock() for _ in range(3)])
+
+            def forward(self, x):
+                for block in self.blocks:
+                    x = block(x)
+                return x
+
+        model = MixedModel().eval()
+        model_ref = MixedModel().eval()
+        model_ref.load_state_dict(model.state_dict())
+        model_ref.to(torch_device)
+        model.enable_group_offload(
+            torch_device,
+            offload_type="block_level",
+            num_blocks_per_group=1,
+            use_stream=True,
+            record_stream=True,
+            low_cpu_mem_usage=True,
+        )
+        x = torch.randn(2, 7, device=torch_device)
+        with torch.no_grad():
+            for _ in range(2):
+                assert torch.equal(model(x), model_ref(x))
+
+        block_hook = model.blocks[0]._diffusers_hook.get_hook("group_offloading")
+        staging = _STREAM_PINNED_STAGING.get(block_hook.group.stream)
+        assert staging is not None and staging.is_pinned()
