@@ -149,16 +149,7 @@ torchrun --nproc-per-node 8 tp_cp_flux2.py
 
 The default mesh puts `"tp"` outermost, so each Ulysses group is a run of consecutive ranks. To use a different layout, for example to keep TP inside one NVLink domain on multi-node CUDA, build a mesh with `"tp"`, `"ring"`, and `"ulysses"` dimensions and pass it as `mesh=` on either config. The default layout suits runtimes like AWS Neuron, which only accept contiguous replica groups for all-to-all but tolerate strided groups for the all-reduce that TP needs. Only one axis of the mesh can be contiguous.
 
-Which degree to raise first depends on what you are short of. Tensor parallelism lowers weight memory. Context parallelism lowers activation memory and latency, but leaves each device's share of the weights unchanged. For example, [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) (a 33B audio-video DiT, 56 heads) was loaded with `from_pretrained(..., parallel_config=...)` at 1344×768 and 124 frames on one AWS Trainium2 instance (trn2.48xlarge). The peak memory measured during denoising was:
-
-| NeuronCores | config | weights / core | peak memory / core | s / step |
-|---|---|---|---|---|
-| 8 | TP=8 | 7.84 GiB | 18.7 GiB | 9.33 |
-| 16 | TP=4 × Ulysses=4 | 15.53 GiB | 21.7 GiB | 5.31 |
-| 32 | TP=4 × Ulysses=8 | 15.53 GiB | 20.5 GiB | 3.97 |
-| 32 | TP=8 × Ulysses=4 | 7.84 GiB | 13.7 GiB | 3.81 |
-
-At the same 32 cores, TP=8 × Ulysses=4 is both faster and lighter than TP=4 × Ulysses=8, so on this model it pays to max out TP first and add CP on top. Its 56 heads cap TP at 8, so going further means raising the CP degree.
+Which degree to raise first depends on what you are short of. Tensor parallelism lowers weight memory. Context parallelism lowers activation memory and latency, but leaves each device's share of the weights unchanged. For a fixed number of devices with a fast device-to-device interconnect, such as NVLink between GPUs, NeuronLink between Trainium chips, or ICI between TPU chips, raising `tp_degree` as far as the head count allows and then adding context parallelism is usually both faster and lighter than the reverse. Over slower links, such as PCIe, TP's per-layer all-reduce can outweigh its savings, so try a higher context parallel degree instead. Once the head count caps `tp_degree`, raise the context parallel degree to use more devices.
 
 ## Limitations
 
