@@ -169,6 +169,56 @@ class PNDMScheduler(SchedulerMixin, ConfigMixin):
         self.plms_timesteps = None
         self.timesteps = None
 
+        # index counters for schedulers that allow duplicated timesteps (e.g. img2img mid-schedule restart)
+        self._step_index = None
+        self._begin_index = None
+
+    @property
+    def step_index(self):
+        """
+        The index counter for current timestep. It will increase 1 after each scheduler step.
+        """
+        return self._step_index
+
+    @property
+    def begin_index(self):
+        """
+        The index for the first timestep. It should be set from pipeline with `set_begin_index` method.
+        """
+        return self._begin_index
+
+    # Copied from diffusers.schedulers.scheduling_dpmsolver_multistep.DPMSolverMultistepScheduler.set_begin_index
+    def set_begin_index(self, begin_index: int = 0) -> None:
+        """
+        Sets the begin index for the scheduler. This function should be run from pipeline before the inference.
+
+        Args:
+            begin_index (`int`, defaults to `0`):
+                The begin index for the scheduler.
+        """
+        self._begin_index = begin_index
+
+    def _init_step_index(self) -> None:
+        """
+        Initialize the step_index counter for the scheduler.
+        """
+        if self.begin_index is None:
+            self._step_index = 0
+        else:
+            self._step_index = self._begin_index
+
+    def _is_plms_correction_step(self) -> bool:
+        if self._step_index is None or self._step_index <= 0 or self.timesteps is None:
+            return False
+
+        begin_index = 0 if self.begin_index is None else self.begin_index
+        # The first two scheduler indices after `begin_index` can never be PLMS correction steps: img2img / inpaint
+        # restart mid-schedule, so the local counter must not treat the second inference call as a correction step.
+        if self._step_index <= begin_index + 1:
+            return False
+
+        return self.timesteps[self._step_index].item() == self.timesteps[self._step_index - 1].item()
+
     def set_timesteps(self, num_inference_steps: int, device: str | torch.device = None):
         """
         Sets the discrete timesteps used for the diffusion chain (to be run before inference).
@@ -228,6 +278,8 @@ class PNDMScheduler(SchedulerMixin, ConfigMixin):
         self.ets = []
         self.counter = 0
         self.cur_model_output = 0
+        self._step_index = None
+        self._begin_index = None
 
     def step(
         self,
@@ -352,6 +404,9 @@ class PNDMScheduler(SchedulerMixin, ConfigMixin):
                 "Number of inference steps is 'None', you need to run 'set_timesteps' after creating the scheduler"
             )
 
+        if self.config.skip_prk_steps and self.step_index is None:
+            self._init_step_index()
+
         if not self.config.skip_prk_steps and len(self.ets) < 3:
             raise ValueError(
                 f"{self.__class__} can only be run AFTER scheduler has been run "
@@ -362,17 +417,22 @@ class PNDMScheduler(SchedulerMixin, ConfigMixin):
 
         prev_timestep = timestep - self.config.num_train_timesteps // self.num_inference_steps
 
-        if self.counter != 1:
+        if self.config.skip_prk_steps:
+            is_correction = self._is_plms_correction_step()
+        else:
+            is_correction = self.counter == 1
+
+        if not is_correction:
             self.ets = self.ets[-3:]
             self.ets.append(model_output)
         else:
             prev_timestep = timestep
             timestep = timestep + self.config.num_train_timesteps // self.num_inference_steps
 
-        if len(self.ets) == 1 and self.counter == 0:
+        if len(self.ets) == 1 and not is_correction:
             model_output = model_output
             self.cur_sample = sample
-        elif len(self.ets) == 1 and self.counter == 1:
+        elif len(self.ets) == 1 and is_correction:
             model_output = (model_output + self.ets[-1]) / 2
             sample = self.cur_sample
             self.cur_sample = None
@@ -385,6 +445,8 @@ class PNDMScheduler(SchedulerMixin, ConfigMixin):
 
         prev_sample = self._get_prev_sample(sample, timestep, prev_timestep, model_output)
         self.counter += 1
+        if self.config.skip_prk_steps:
+            self._step_index += 1
 
         if not return_dict:
             return (prev_sample,)

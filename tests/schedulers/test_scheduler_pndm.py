@@ -242,3 +242,71 @@ class PNDMSchedulerTest(SchedulerCommonTest):
 
         assert abs(result_sum.item() - 186.9482) < 1e-2
         assert abs(result_mean.item() - 0.2434) < 1e-3
+
+    def test_set_begin_index_anchors_step_index(self):
+        scheduler = PNDMScheduler(
+            num_train_timesteps=1000,
+            skip_prk_steps=True,
+            steps_offset=1,
+            timestep_spacing="leading",
+        )
+        scheduler.set_timesteps(4)
+        scheduler.set_begin_index(2)
+
+        self.assertIsNone(scheduler.step_index)
+        self.assertEqual(scheduler.begin_index, 2)
+
+        sample = self.dummy_sample
+        residual = 0.1 * sample
+        scheduler.step(residual, scheduler.timesteps[2].item(), sample)
+        self.assertEqual(scheduler.step_index, 3)
+
+    def test_img2img_slice_skips_plms_correction_for_first_two_steps(self):
+        # SD1.5-style config: 2 steps and strength 0.8 -> denoise from index 1 with timesteps [1, 1]
+        scheduler = PNDMScheduler(
+            num_train_timesteps=1000,
+            skip_prk_steps=True,
+            steps_offset=1,
+            timestep_spacing="leading",
+        )
+        scheduler.set_timesteps(2)
+        self.assertEqual(scheduler.timesteps.tolist(), [501, 1, 1])
+
+        t_start = 1
+        sliced_timesteps = scheduler.timesteps[t_start:]
+        self.assertEqual(sliced_timesteps.tolist(), [1, 1])
+
+        scheduler.set_begin_index(t_start)
+        sample = self.dummy_sample_deter
+        residual = 0.1 * sample
+
+        first_out = scheduler.step(residual, sliced_timesteps[0].item(), sample).prev_sample
+        # First mid-schedule step must not run the PLMS correction branch (no cur_sample swap for correction).
+        self.assertIsNotNone(scheduler.cur_sample)
+
+        second_out = scheduler.step(residual, sliced_timesteps[1].item(), first_out).prev_sample
+        # With begin_index=t_start, the second sliced step must not run the PLMS correction branch.
+        self.assertIsNotNone(scheduler.cur_sample)
+
+        # Correction steps modify the denoising direction strongly; both outputs should stay finite and stable.
+        self.assertFalse(torch.isnan(second_out).any())
+        self.assertFalse(torch.isinf(second_out).any())
+
+    def test_skip_prk_repeated_timestep_correction_only_after_second_plms_step(self):
+        scheduler = PNDMScheduler(
+            num_train_timesteps=1000,
+            skip_prk_steps=True,
+            steps_offset=1,
+            timestep_spacing="leading",
+        )
+        scheduler.set_timesteps(2)
+        scheduler.set_begin_index(0)
+
+        scheduler._init_step_index()
+        self.assertFalse(scheduler._is_plms_correction_step())
+
+        scheduler._step_index = 1
+        self.assertFalse(scheduler._is_plms_correction_step())
+
+        scheduler._step_index = 2
+        self.assertTrue(scheduler._is_plms_correction_step())
