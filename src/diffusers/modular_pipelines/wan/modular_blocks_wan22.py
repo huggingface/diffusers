@@ -45,12 +45,15 @@ class Wan22CoreDenoiseStep(SequentialPipelineBlocks):
     denoise block that takes encoded conditions and runs the denoising process.
 
       Components:
-          transformer (`WanTransformer3DModel`) scheduler (`UniPCMultistepScheduler`) guider (`ClassifierFreeGuidance`)
-          guider_2 (`ClassifierFreeGuidance`) transformer_2 (`WanTransformer3DModel`)
+          - transformer (`WanTransformer3DModel`)
+          - scheduler (`UniPCMultistepScheduler`)
+          - guider (`ClassifierFreeGuidance`)
+          - guider_2 (`ClassifierFreeGuidance`)
+          - transformer_2 (`WanTransformer3DModel`)
 
       Configs:
-          boundary_ratio (default: 0.875): The boundary ratio to divide the denoising loop into high noise and low
-          noise stages.
+          - boundary_ratio (default: 0.875): The boundary ratio to divide the denoising loop into high noise and low
+            noise stages.
 
       Inputs:
           num_videos_per_prompt (`None`, *optional*, defaults to 1):
@@ -77,6 +80,8 @@ class Wan22CoreDenoiseStep(SequentialPipelineBlocks):
               TODO: Add description.
           attention_kwargs (`None`, *optional*):
               TODO: Add description.
+          **denoiser_input_fields (`None`, *optional*):
+              conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 
       Outputs:
           latents (`Tensor`):
@@ -112,13 +117,19 @@ class Wan22Blocks(SequentialPipelineBlocks):
     Modular pipeline for text-to-video using Wan2.2.
 
       Components:
-          text_encoder (`UMT5EncoderModel`) tokenizer (`AutoTokenizer`) guider (`ClassifierFreeGuidance`) transformer
-          (`WanTransformer3DModel`) scheduler (`UniPCMultistepScheduler`) guider_2 (`ClassifierFreeGuidance`)
-          transformer_2 (`WanTransformer3DModel`) vae (`AutoencoderKLWan`) video_processor (`VideoProcessor`)
+          - text_encoder (`UMT5EncoderModel`)
+          - tokenizer (`AutoTokenizer`)
+          - guider (`ClassifierFreeGuidance`)
+          - transformer (`WanTransformer3DModel`)
+          - scheduler (`UniPCMultistepScheduler`)
+          - guider_2 (`ClassifierFreeGuidance`)
+          - transformer_2 (`WanTransformer3DModel`)
+          - vae (`AutoencoderKLWan`)
+          - video_processor (`VideoProcessor`)
 
       Configs:
-          boundary_ratio (default: 0.875): The boundary ratio to divide the denoising loop into high noise and low
-          noise stages.
+          - boundary_ratio (default: 0.875): The boundary ratio to divide the denoising loop into high noise and low
+            noise stages.
 
       Inputs:
           prompt (`None`, *optional*):
@@ -147,6 +158,8 @@ class Wan22Blocks(SequentialPipelineBlocks):
               TODO: Add description.
           attention_kwargs (`None`, *optional*):
               TODO: Add description.
+          **denoiser_input_fields (`None`, *optional*):
+              conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
           output_type (`str`, *optional*, defaults to np):
               The output type of the decoded videos
 
