@@ -15,31 +15,31 @@
 import dataclasses
 import json
 
-import torch
-from torch import nn
-
-from ...utils import get_module_from_name, is_accelerate_available, is_comfy_kitchen_available
+from ...utils import get_module_from_name, is_accelerate_available, is_comfy_kitchen_available, is_torch_available
 from ..base import DiffusersQuantizer
 
 
-if is_comfy_kitchen_available():
+if is_torch_available():
+    import torch
+    from torch import nn
+
+    COMFY_FORMATS = {
+        "float8_e4m3fn": ("TensorCoreFP8Layout", torch.float8_e4m3fn, 8),
+        "float8_e5m2": ("TensorCoreFP8Layout", torch.float8_e5m2, 8),
+        "int8_tensorwise": ("TensorWiseINT8Layout", torch.int8, 8),
+        "nvfp4": ("TensorCoreNVFP4Layout", torch.uint8, 4),
+        "mxfp8": ("TensorCoreMXFP8Layout", torch.float8_e4m3fn, 8),
+        "awq_w4a16": ("TensorCoreAWQW4A16Layout", torch.int8, 4),
+        "svdquant_w4a4": ("TensorCoreSVDQuantW4A4Layout", torch.int8, 4),
+        "convrot_w4a4": ("TensorCoreConvRotW4A4Layout", torch.int8, 4),
+        "asym_w4a8_int8": ("AsymW4A8Int8Layout", torch.int8, 4),
+        "w6a8_int8": ("AsymW4A8Int8Layout", torch.int8, 6),
+    }
+
+if is_torch_available() and is_comfy_kitchen_available():
     from comfy_kitchen.tensor import get_layout_class
 
     from .utils import ComfyLinear, ComfyQuantizedTensor, _dequantize_comfy_and_restore_linear
-
-
-COMFY_FORMATS = {
-    "float8_e4m3fn": ("TensorCoreFP8Layout", torch.float8_e4m3fn, 8),
-    "float8_e5m2": ("TensorCoreFP8Layout", torch.float8_e5m2, 8),
-    "int8_tensorwise": ("TensorWiseINT8Layout", torch.int8, 8),
-    "nvfp4": ("TensorCoreNVFP4Layout", torch.uint8, 4),
-    "mxfp8": ("TensorCoreMXFP8Layout", torch.float8_e4m3fn, 8),
-    "awq_w4a16": ("TensorCoreAWQW4A16Layout", torch.int8, 4),
-    "svdquant_w4a4": ("TensorCoreSVDQuantW4A4Layout", torch.int8, 4),
-    "convrot_w4a4": ("TensorCoreConvRotW4A4Layout", torch.int8, 4),
-    "asym_w4a8_int8": ("AsymW4A8Int8Layout", torch.int8, 4),
-    "w6a8_int8": ("AsymW4A8Int8Layout", torch.int8, 6),
-}
 
 
 PADDED_LAYOUTS = ("TensorCoreNVFP4Layout", "TensorCoreMXFP8Layout")
