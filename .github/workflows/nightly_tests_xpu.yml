@@ -1,0 +1,68 @@
+name: Nightly tests on Intel XPU
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * *" # every day at 4am (offset from the main CUDA nightly)
+
+env:
+  DIFFUSERS_IS_CI: yes
+  OMP_NUM_THREADS: 8
+  MKL_NUM_THREADS: 8
+  PYTEST_TIMEOUT: 600
+  RUN_SLOW: yes
+  RUN_NIGHTLY: yes
+  SLACK_API_TOKEN: ${{ secrets.SLACK_CIFEEDBACK_BOT_TOKEN }}
+
+permissions: {}
+
+jobs:
+  run_nightly_tests_xpu:
+    permissions:
+      contents: read
+    name: Nightly PyTorch XPU tests
+    runs-on:
+      group: hfc-intel-b60
+    container:
+      image: huggingface/xpu_ci
+      options: >-
+        --shm-size "8g"
+        --privileged
+        --network host
+        -v /dev/dri/by-path:/dev/dri/by-path
+        --device /dev/dri:/dev/dri
+        -v /mnt/cache/.cache/huggingface:/mnt/cache/
+
+    steps:
+    - name: Checkout diffusers
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        fetch-depth: 2
+
+    - name: Check XPU availability
+      run: |
+        python -c "import torch; assert torch.xpu.is_available(), 'XPU device not available'; print(torch.xpu.get_device_name(0))"
+
+    - name: Run nightly PyTorch XPU tests
+      run: |
+        python -m pytest -n 1 --max-worker-restart=0 --dist=loadfile \
+          --make-reports=tests_torch_xpu \
+          --report-log=tests_torch_xpu.log \
+          tests/
+
+    - name: Failure short reports
+      if: ${{ failure() }}
+      run: cat reports/tests_torch_xpu_failures_short.txt
+
+    - name: Test suite reports artifacts
+      if: ${{ always() }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      with:
+        name: torch_xpu_test_reports
+        path: reports
+
+    - name: Generate Report and Notify Channel
+      if: ${{ always() }}
+      run: |
+        python -m pip install slack_sdk tabulate
+        python utils/log_reports.py --slack_channel_name intel-xpu-hf-ci
