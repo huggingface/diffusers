@@ -63,11 +63,13 @@ if is_peft_available():
 _STATIC_SHAPE_COMPILE_DEVICES = ("tpu", "neuron")
 
 
-def _compiles_static_shapes_only(device) -> bool:
+def _is_neuron_device(device) -> bool:
     # A Neuron `torch_device` is the integer index from `torch.neuron.current_device()`.
-    if isinstance(device, int):
-        return True
-    return str(device).split(":")[0] in _STATIC_SHAPE_COMPILE_DEVICES
+    return isinstance(device, int) or str(device).split(":")[0] == "neuron"
+
+
+def _compiles_static_shapes_only(device) -> bool:
+    return _is_neuron_device(device) or str(device).split(":")[0] in _STATIC_SHAPE_COMPILE_DEVICES
 
 
 def check_if_lora_correctly_set(model) -> bool:
@@ -762,9 +764,12 @@ class LoraHotSwappingForModelTesterMixin:
             torch.fx.experimental._config.use_duck_shape = False
 
         # create 2 adapters with different ranks and alphas
+        # Seed the model separately: some `get_dummy_inputs` draw from the global RNG, which would make this model's
+        # weights differ from the one built below.
+        torch.manual_seed(0)
+        inputs_dict = self.get_dummy_inputs()
         torch.manual_seed(0)
         init_dict = self.get_init_dict()
-        inputs_dict = self.get_dummy_inputs()
         model = self.model_class(**init_dict).to(torch_device)
 
         alpha0, alpha1 = rank0, rank1
@@ -809,7 +814,11 @@ class LoraHotSwappingForModelTesterMixin:
         model.load_lora_adapter(file_name0, safe_serialization=True, adapter_name="adapter0", prefix=None)
 
         if do_compile:
-            model = torch.compile(model, mode="reduce-overhead", dynamic=different_shapes is not None)
+            if _is_neuron_device(torch_device):
+                # Inductor has no Neuron codegen; Neuron compiles through its own backend.
+                model = torch.compile(model, backend="neuron", dynamic=False)
+            else:
+                model = torch.compile(model, mode="reduce-overhead", dynamic=different_shapes is not None)
 
         with torch.inference_mode():
             # additionally check if dynamic compilation works.
