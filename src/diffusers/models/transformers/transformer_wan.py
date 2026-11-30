@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import inspect
 import math
 from typing import Any
 
@@ -278,6 +279,15 @@ class WanAttention(torch.nn.Module, AttentionModuleMixin):
         rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
         **kwargs,
     ) -> torch.Tensor:
+        if kwargs:
+            parameters = inspect.signature(self.processor.__call__).parameters
+            if not any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
+                unused_kwargs = [name for name in kwargs if name not in parameters]
+                if unused_kwargs:
+                    logger.warning(
+                        f"attention_kwargs {unused_kwargs} are not expected by {self.processor.__class__.__name__} and will be ignored."
+                    )
+                kwargs = {name: value for name, value in kwargs.items() if name in parameters}
         return self.processor(self, hidden_states, encoder_hidden_states, attention_mask, rotary_emb, **kwargs)
 
 
@@ -465,6 +475,7 @@ class WanTransformerBlock(nn.Module):
         encoder_hidden_states: torch.Tensor,
         temb: torch.Tensor,
         rotary_emb: torch.Tensor,
+        attention_kwargs: dict[str, Any] | None = None,
     ) -> torch.Tensor:
         if temb.ndim == 4:
             # temb: batch_size, seq_len, 6, inner_dim (wan2.2 ti2v)
@@ -486,7 +497,12 @@ class WanTransformerBlock(nn.Module):
 
         # 1. Self-attention
         norm_hidden_states = (self.norm1(hidden_states.float()) * (1 + scale_msa) + shift_msa).type_as(hidden_states)
-        attn_output = self.attn1(norm_hidden_states, None, None, rotary_emb)
+        self_attention_kwargs = {
+            name: value
+            for name, value in (attention_kwargs or {}).items()
+            if name not in ("attn", "hidden_states", "encoder_hidden_states", "rotary_emb", "scale")
+        }
+        attn_output = self.attn1(norm_hidden_states, rotary_emb=rotary_emb, **self_attention_kwargs)
         hidden_states = (hidden_states.float() + attn_output * gate_msa).type_as(hidden_states)
 
         # 2. Cross-attention
@@ -651,9 +667,9 @@ class WanTransformer3DModel(
                 Whether or not to return a [`~models.transformer_2d.Transformer2DModelOutput`] instead of a plain
                 tuple.
             attention_kwargs (`dict`, *optional*):
-                A kwargs dictionary that if specified is passed along to the `AttentionProcessor` as defined under
-                `self.processor` in
-                [diffusers.models.attention_processor](https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/attention_processor.py).
+                Arguments for the video self-attention processors. The default processor accepts `attention_mask`, a
+                boolean key-padding mask of shape `(batch_size, 1, 1, num_video_tokens)` with `True` for valid tokens.
+                An optional `scale` is applied to the LoRA layers.
 
         Returns:
             If `return_dict` is True, an [`~models.transformer_2d.Transformer2DModelOutput`] is returned, otherwise a
@@ -697,11 +713,13 @@ class WanTransformer3DModel(
         if torch.is_grad_enabled() and self.gradient_checkpointing:
             for block in self.blocks:
                 hidden_states = self._gradient_checkpointing_func(
-                    block, hidden_states, encoder_hidden_states, timestep_proj, rotary_emb
+                    block, hidden_states, encoder_hidden_states, timestep_proj, rotary_emb, attention_kwargs
                 )
         else:
             for block in self.blocks:
-                hidden_states = block(hidden_states, encoder_hidden_states, timestep_proj, rotary_emb)
+                hidden_states = block(
+                    hidden_states, encoder_hidden_states, timestep_proj, rotary_emb, attention_kwargs=attention_kwargs
+                )
 
         # 5. Output norm, projection & unpatchify
         if temb.ndim == 3:

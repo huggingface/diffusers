@@ -98,6 +98,7 @@ class WanVACETransformerBlock(nn.Module):
         control_hidden_states: torch.Tensor,
         temb: torch.Tensor,
         rotary_emb: torch.Tensor,
+        attention_kwargs: dict[str, Any] | None = None,
     ) -> tuple[torch.Tensor | None, torch.Tensor]:
         if self.proj_in is not None:
             control_hidden_states = self.proj_in(control_hidden_states)
@@ -111,7 +112,12 @@ class WanVACETransformerBlock(nn.Module):
         norm_hidden_states = (self.norm1(control_hidden_states.float()) * (1 + scale_msa) + shift_msa).type_as(
             control_hidden_states
         )
-        attn_output = self.attn1(norm_hidden_states, None, None, rotary_emb)
+        self_attention_kwargs = {
+            name: value
+            for name, value in (attention_kwargs or {}).items()
+            if name not in ("attn", "hidden_states", "encoder_hidden_states", "rotary_emb", "scale")
+        }
+        attn_output = self.attn1(norm_hidden_states, rotary_emb=rotary_emb, **self_attention_kwargs)
         control_hidden_states = (control_hidden_states.float() + attn_output * gate_msa).type_as(control_hidden_states)
 
         # 2. Cross-attention
@@ -295,9 +301,10 @@ class WanVACETransformer3DModel(
                 Whether or not to return a [`~models.transformer_2d.Transformer2DModelOutput`] instead of a plain
                 tuple.
             attention_kwargs (`dict`, *optional*):
-                A kwargs dictionary that if specified is passed along to the `AttentionProcessor` as defined under
-                `self.processor` in
-                [diffusers.models.attention_processor](https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/attention_processor.py).
+                Arguments for the main and control video self-attention processors. The default processor accepts
+                `attention_mask`, a boolean key-padding mask of shape `(batch_size, 1, 1, num_video_tokens)` with
+                `True` for valid tokens. Both branches use the same video token positions, including any padded control
+                positions. An optional `scale` is applied to the LoRA layers.
 
         Returns:
             If `return_dict` is True, an [`~models.transformer_2d.Transformer2DModelOutput`] is returned, otherwise a
@@ -348,14 +355,20 @@ class WanVACETransformer3DModel(
             control_hidden_states_list = []
             for i, block in enumerate(self.vace_blocks):
                 conditioning_states, control_hidden_states = self._gradient_checkpointing_func(
-                    block, hidden_states, encoder_hidden_states, control_hidden_states, timestep_proj, rotary_emb
+                    block,
+                    hidden_states,
+                    encoder_hidden_states,
+                    control_hidden_states,
+                    timestep_proj,
+                    rotary_emb,
+                    attention_kwargs,
                 )
                 control_hidden_states_list.append((conditioning_states, control_hidden_states_scale[i]))
             control_hidden_states_list = control_hidden_states_list[::-1]
 
             for i, block in enumerate(self.blocks):
                 hidden_states = self._gradient_checkpointing_func(
-                    block, hidden_states, encoder_hidden_states, timestep_proj, rotary_emb
+                    block, hidden_states, encoder_hidden_states, timestep_proj, rotary_emb, attention_kwargs
                 )
                 if i in self.config.vace_layers:
                     control_hint, scale = control_hidden_states_list.pop()
@@ -365,13 +378,20 @@ class WanVACETransformer3DModel(
             control_hidden_states_list = []
             for i, block in enumerate(self.vace_blocks):
                 conditioning_states, control_hidden_states = block(
-                    hidden_states, encoder_hidden_states, control_hidden_states, timestep_proj, rotary_emb
+                    hidden_states,
+                    encoder_hidden_states,
+                    control_hidden_states,
+                    timestep_proj,
+                    rotary_emb,
+                    attention_kwargs=attention_kwargs,
                 )
                 control_hidden_states_list.append((conditioning_states, control_hidden_states_scale[i]))
             control_hidden_states_list = control_hidden_states_list[::-1]
 
             for i, block in enumerate(self.blocks):
-                hidden_states = block(hidden_states, encoder_hidden_states, timestep_proj, rotary_emb)
+                hidden_states = block(
+                    hidden_states, encoder_hidden_states, timestep_proj, rotary_emb, attention_kwargs=attention_kwargs
+                )
                 if i in self.config.vace_layers:
                     control_hint, scale = control_hidden_states_list.pop()
                     hidden_states = hidden_states + control_hint.to(hidden_states.device) * scale

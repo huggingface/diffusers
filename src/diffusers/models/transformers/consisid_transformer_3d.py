@@ -315,6 +315,7 @@ class ConsisIDBlock(nn.Module):
         encoder_hidden_states: torch.Tensor,
         temb: torch.Tensor,
         image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
+        attention_kwargs: dict[str, Any] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         text_seq_length = encoder_hidden_states.size(1)
 
@@ -328,6 +329,7 @@ class ConsisIDBlock(nn.Module):
             hidden_states=norm_hidden_states,
             encoder_hidden_states=norm_encoder_hidden_states,
             image_rotary_emb=image_rotary_emb,
+            **(attention_kwargs or {}),
         )
 
         hidden_states = hidden_states + gate_msa * attn_hidden_states
@@ -649,9 +651,10 @@ class ConsisIDTransformer3DModel(ModelMixin, AttentionMixin, ConfigMixin, PeftAd
             image_rotary_emb (`tuple` of `torch.Tensor`, *optional*):
                 Pre-computed rotary positional embeddings.
             attention_kwargs (`dict`, *optional*):
-                A kwargs dictionary that if specified is passed along to the `AttentionProcessor` as defined under
-                `self.processor` in
-                [diffusers.models.attention_processor](https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/attention_processor.py).
+                Arguments for the joint text-video attention processors. The default processor accepts
+                `attention_mask`, a boolean key-padding mask of shape `(batch_size, 1, 1, num_joint_tokens)` with
+                `True` for valid rows. The keys are ordered as text tokens followed by video patch tokens. An optional
+                `scale` is applied to the LoRA layers.
             id_cond (`torch.Tensor`, *optional*):
                 The face embedding extracted by the local facial extractor used for identity conditioning.
             id_vit_hidden (`torch.Tensor`, *optional*):
@@ -664,6 +667,9 @@ class ConsisIDTransformer3DModel(ModelMixin, AttentionMixin, ConfigMixin, PeftAd
             If `return_dict` is True, an [`~models.transformer_2d.Transformer2DModelOutput`] is returned, otherwise a
             `tuple` where the first element is the sample tensor.
         """
+        if attention_kwargs is not None and "scale" in attention_kwargs:
+            attention_kwargs = {name: value for name, value in attention_kwargs.items() if name != "scale"}
+
         # fuse clip and insightface
         valid_face_emb = None
         if self.is_train_face:
@@ -706,6 +712,7 @@ class ConsisIDTransformer3DModel(ModelMixin, AttentionMixin, ConfigMixin, PeftAd
                     encoder_hidden_states,
                     emb,
                     image_rotary_emb,
+                    attention_kwargs,
                 )
             else:
                 hidden_states, encoder_hidden_states = block(
@@ -713,6 +720,7 @@ class ConsisIDTransformer3DModel(ModelMixin, AttentionMixin, ConfigMixin, PeftAd
                     encoder_hidden_states=encoder_hidden_states,
                     temb=emb,
                     image_rotary_emb=image_rotary_emb,
+                    attention_kwargs=attention_kwargs,
                 )
 
             if self.is_train_face:

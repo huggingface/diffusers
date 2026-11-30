@@ -21,7 +21,7 @@ import torch.nn as nn
 from ...configuration_utils import ConfigMixin, register_to_config
 from ...hooks.tensor_parallel import PackedColwiseParallel
 from ...loaders import FromOriginalModelMixin, PeftAdapterMixin
-from ...utils import BaseOutput, apply_lora_scale, logging
+from ...utils import BaseOutput, apply_lora_scale, deprecate, logging
 from .._modeling_parallel import ContextParallelInput, ContextParallelOutput
 from ..attention import AttentionMixin, AttentionModuleMixin, FeedForward
 from ..attention_dispatch import dispatch_attention_fn
@@ -193,9 +193,6 @@ class MiniMaxH3AttnProcessor:
             query = _apply_rotary_emb(query, *rotary_emb)
             key = _apply_rotary_emb(key, *rotary_emb)
 
-        # MiniMax-H3 packs one request into a single attention document, so the model passes no mask and every
-        # attention backend stays available; `attention_mask` is here because it is the processor signature every
-        # other one in diffusers has, and a custom processor may need it.
         hidden_states = dispatch_attention_fn(
             query,
             key,
@@ -246,8 +243,15 @@ class MiniMaxH3Attention(nn.Module, AttentionModuleMixin):
         hidden_states: torch.Tensor,
         rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
         attention_mask: torch.Tensor | None = None,
+        *,
+        attention_kwargs: dict[str, Any] | None = None,
     ) -> torch.Tensor:
-        return self.processor(self, hidden_states, rotary_emb, attention_mask)
+        if attention_mask is not None:
+            deprecate("attention_mask", "1.0.0", "Pass `attention_mask` in `attention_kwargs` instead.")
+        if attention_kwargs is not None:
+            attention_kwargs = attention_kwargs.copy()
+            attention_mask = attention_kwargs.pop("attention_mask", attention_mask)
+        return self.processor(self, hidden_states, rotary_emb, attention_mask, **(attention_kwargs or {}))
 
 
 class MiniMaxH3TokenRefinerBlock(nn.Module):
@@ -354,7 +358,12 @@ class MiniMaxH3TransformerBlock(nn.Module):
         adaln_indices: torch.Tensor,
         rotary_emb: tuple[torch.Tensor, torch.Tensor],
         attention_mask: torch.Tensor | None = None,
+        attention_kwargs: dict[str, Any] | None = None,
     ) -> torch.Tensor:
+        if attention_mask is not None:
+            deprecate("attention_mask", "1.0.0", "Pass `attention_mask` in `attention_kwargs` instead.")
+            attention_kwargs = {"attention_mask": attention_mask, **(attention_kwargs or {})}
+
         shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.adaln_proj(temb)
 
         residual = hidden_states
@@ -362,7 +371,7 @@ class MiniMaxH3TransformerBlock(nn.Module):
         norm_hidden_states = norm_hidden_states * (
             1.0 + scale_msa.index_select(0, adaln_indices)
         ) + shift_msa.index_select(0, adaln_indices)
-        attn_output = self.attn(norm_hidden_states, rotary_emb, attention_mask)
+        attn_output = self.attn(norm_hidden_states, rotary_emb, attention_kwargs=attention_kwargs)
         hidden_states = residual + gate_msa.index_select(0, adaln_indices) * attn_output
 
         residual = hidden_states
@@ -501,9 +510,8 @@ class MiniMaxH3Transformer3DModel(
     # heads gather the sequence back, because `forward` then selects the video and audio rows with sequence-wide
     # indices as well.
     #
-    # The packed sequence carries no padding, so its length is whatever the caller packed. Splitting it across the
-    # context parallel region requires that length to be divisible by the region size — use `ulysses_anything` or
-    # `ring_anything` for a layout that is not.
+    # Standard context parallelism requires the packed sequence length, including caller padding, to be divisible by
+    # the region size. Use `ulysses_anything` or `ring_anything` for an unpadded layout that is not.
     _cp_plan = {
         "rope": {
             0: ContextParallelInput(split_dim=0, expected_dims=2, split_output=True),
@@ -617,7 +625,6 @@ class MiniMaxH3Transformer3DModel(
         text_indices: torch.Tensor,
         attention_kwargs: dict[str, Any] | None = None,
         return_dict: bool = True,
-        attention_mask: torch.Tensor | None = None,
     ) -> MiniMaxH3TransformerOutput | tuple[torch.Tensor, torch.Tensor]:
         r"""
         Args:
@@ -643,11 +650,10 @@ class MiniMaxH3Transformer3DModel(
                 Positions of the audio rows in the packed sequence.
             text_indices (`torch.Tensor` of shape `(num_text_tokens,)`):
                 Positions of the text rows in the packed sequence.
-            attention_mask (`torch.Tensor`, *optional*):
-                Key-padding mask (`True` for valid rows); use shape `(batch_size, 1, 1, seq_len)`
-                for context parallelism.
             attention_kwargs (`dict`, *optional*):
-                A kwargs dictionary that, if specified, may carry a `scale` entry which is applied to the LoRA layers.
+                Arguments for the packed-sequence attention processors. The default processor accepts `attention_mask`,
+                a boolean key-padding mask of shape `(batch_size, 1, 1, seq_len)` with `True` for valid rows. An
+                optional `scale` is applied to the LoRA layers.
             return_dict (`bool`, defaults to `True`):
                 Whether to return a [`MiniMaxH3TransformerOutput`] instead of a plain tuple.
 
@@ -657,7 +663,8 @@ class MiniMaxH3Transformer3DModel(
                 audio velocity of shape `(batch_size, num_audio_tokens, audio_in_channels)`, in the row order of
                 `video_indices` and `audio_indices`.
         """
-        # `attention_kwargs` is consumed by the `@apply_lora_scale` decorator on this method.
+        if attention_kwargs is not None and "scale" in attention_kwargs:
+            attention_kwargs = {name: value for name, value in attention_kwargs.items() if name != "scale"}
         if position_ids.ndim != 2 or position_ids.shape[-1] != 3:
             raise ValueError(f"`position_ids` must be a `(seq_len, 3)` tensor, got {list(position_ids.shape)}.")
         sequence_length = position_ids.shape[0]
@@ -695,10 +702,12 @@ class MiniMaxH3Transformer3DModel(
         for block in self.transformer_blocks:
             if torch.is_grad_enabled() and self.gradient_checkpointing:
                 hidden_states = self._gradient_checkpointing_func(
-                    block, hidden_states, temb, adaln_indices, rotary_emb, attention_mask
+                    block, hidden_states, temb, adaln_indices, rotary_emb, None, attention_kwargs
                 )
             else:
-                hidden_states = block(hidden_states, temb, adaln_indices, rotary_emb, attention_mask)
+                hidden_states = block(
+                    hidden_states, temb, adaln_indices, rotary_emb, attention_kwargs=attention_kwargs
+                )
 
         # 5. Both heads run over every row, then the rows of each modality are selected. The heads are listed in
         # `_keep_in_fp32_modules`, so they stay float32 while the block stack runs in the requested `torch_dtype`;

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
 import torch
 
 from diffusers import WanTransformer3DModel
@@ -107,6 +108,36 @@ class WanTransformer3DTesterConfig(BaseModelTesterConfig):
 
 class TestWanTransformer3D(WanTransformer3DTesterConfig, ModelTesterMixin):
     """Core model tests for Wan Transformer 3D."""
+
+    @pytest.mark.parametrize("gradient_checkpointing", [False, True])
+    def test_attention_kwargs_masks_video_tokens(self, gradient_checkpointing):
+        model = self.model_class(**self.get_init_dict()).to(torch_device)
+        model.set_attention_backend("native")
+        if gradient_checkpointing:
+            model.enable_gradient_checkpointing()
+
+        inputs = self.get_dummy_inputs()
+        hidden_states = inputs["hidden_states"]
+        patch_frames, patch_height, patch_width = model.config.patch_size
+        num_video_tokens = hidden_states[0, 0].numel() // (patch_frames * patch_height * patch_width)
+        attention_mask = torch.ones((1, 1, 1, num_video_tokens), dtype=torch.bool, device=torch_device)
+        attention_mask[..., 0] = False
+        attention_kwargs = {"attention_mask": attention_mask}
+
+        perturbed = hidden_states.clone()
+        perturbed[:, :, :patch_frames, :patch_height, :patch_width] += 10
+        perturbed = perturbed.requires_grad_()
+        with torch.no_grad():
+            expected = model(**inputs, attention_kwargs=attention_kwargs).sample[:, :, patch_frames:]
+            unmasked = model(**{**inputs, "hidden_states": perturbed}).sample[:, :, patch_frames:]
+
+        masked = model(**{**inputs, "hidden_states": perturbed}, attention_kwargs=attention_kwargs)
+        output = masked.sample[:, :, patch_frames:]
+        torch.testing.assert_close(output, expected)
+        assert (unmasked - expected).abs().max() > 1e-4
+
+        output.square().mean().backward()
+        assert torch.count_nonzero(perturbed.grad[:, :, :patch_frames, :patch_height, :patch_width]) == 0
 
 
 class TestWanTransformer3DSeaCache(WanTransformer3DTesterConfig, SeaCacheTesterMixin):
