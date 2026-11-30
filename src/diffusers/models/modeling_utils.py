@@ -1819,52 +1819,50 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
 
         attention_classes = (Attention, MochiAttention, AttentionModuleMixin)
 
-        if config.context_parallel_config is not None:
-            for module in self.modules():
-                if not isinstance(module, attention_classes):
-                    continue
+        for module in self.modules():
+            if not isinstance(module, attention_classes):
+                continue
 
-                processor = module.processor
-                if processor is None or not hasattr(processor, "_attention_backend"):
-                    continue
+            processor = module.processor
+            if processor is None or not hasattr(processor, "_attention_backend"):
+                continue
 
-                attention_backend = processor._attention_backend
-                if attention_backend is None:
-                    attention_backend, _ = _AttentionBackendRegistry.get_active_backend()
-                else:
-                    attention_backend = AttentionBackendName(attention_backend)
+            attention_backend = processor._attention_backend
+            if attention_backend is None:
+                attention_backend, _ = _AttentionBackendRegistry.get_active_backend()
+            else:
+                attention_backend = AttentionBackendName(attention_backend)
 
-                if not _AttentionBackendRegistry._is_context_parallel_available(attention_backend):
-                    compatible_backends = sorted(_AttentionBackendRegistry._supports_context_parallel)
-                    raise ValueError(
-                        f"Context parallelism is enabled but the attention processor '{processor.__class__.__name__}' "
-                        f"is using backend '{attention_backend.value}' which does not support context parallelism. "
-                        f"Please set a compatible attention backend: {compatible_backends} using `model.set_attention_backend()` before "
-                        f"calling `model.enable_parallelism()`."
-                    )
+            if not _AttentionBackendRegistry._is_context_parallel_available(attention_backend):
+                compatible_backends = sorted(_AttentionBackendRegistry._supports_context_parallel)
+                raise ValueError(
+                    f"Context parallelism is enabled but the attention processor '{processor.__class__.__name__}' "
+                    f"is using backend '{attention_backend.value}' which does not support context parallelism. "
+                    f"Please set a compatible attention backend: {compatible_backends} using `model.set_attention_backend()` before "
+                    f"calling `model.enable_parallelism()`."
+                )
 
-                # All modules use the same attention processor and backend. We don't need to
-                # iterate over all modules after checking the first processor
-                break
+            # All modules use the same attention processor and backend. We don't need to
+            # iterate over all modules after checking the first processor
+            break
 
         # Only context parallelism needs the config inside attention: it replaces the attention computation itself
         # (Ulysses all-to-all / ring). Tensor parallelism only shards `Linear` weights, so each rank runs the ordinary
         # attention op over its own heads and the processors must stay unaware of it.
-        if config.context_parallel_config is not None:
-            for module in self.modules():
-                if not isinstance(module, attention_classes):
-                    continue
-                processor = module.processor
-                if processor is None or not hasattr(processor, "_parallel_config"):
-                    continue
-                processor._parallel_config = config
+        for module in self.modules():
+            if not isinstance(module, attention_classes):
+                continue
+            processor = module.processor
+            if processor is None or not hasattr(processor, "_parallel_config"):
+                continue
+            processor._parallel_config = config
 
-            if cp_plan is None and self._cp_plan is None:
-                raise ValueError(
-                    "`cp_plan` must be provided either as an argument or set in the model's `_cp_plan` attribute."
-                )
-            cp_plan = cp_plan if cp_plan is not None else self._cp_plan
-            apply_context_parallel(self, config.context_parallel_config, cp_plan)
+        if cp_plan is None and self._cp_plan is None:
+            raise ValueError(
+                "`cp_plan` must be provided either as an argument or set in the model's `_cp_plan` attribute."
+            )
+        cp_plan = cp_plan if cp_plan is not None else self._cp_plan
+        apply_context_parallel(self, config.context_parallel_config, cp_plan)
 
     @classmethod
     def _load_pretrained_model(
