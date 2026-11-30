@@ -223,6 +223,20 @@ class ParallelConfig:
                 "`tensor_parallel_config`."
             )
 
+        if self._is_combined:
+            cp_config, tp_config = self.context_parallel_config, self.tensor_parallel_config
+            mesh = cp_config.mesh or tp_config.mesh
+            if mesh is not None:
+                dim_names = mesh.mesh_dim_names
+                missing = [d for d in ("ring", "ulysses", "tp") if dim_names is None or d not in dim_names]
+                if missing:
+                    raise ValueError(
+                        f"Combining context and tensor parallelism requires a device mesh with 'ring', 'ulysses' and "
+                        f"'tp' dimensions, but {missing} {'is' if len(missing) == 1 else 'are'} missing (got "
+                        f"{dim_names}). Leave `mesh` unset to have it built from `ring_degree`/`ulysses_degree`/"
+                        f"`tp_degree`."
+                    )
+
     @property
     def _is_combined(self) -> bool:
         """Whether both context and tensor parallelism are requested, i.e. they must share one mesh."""
@@ -243,15 +257,6 @@ class ParallelConfig:
 
         cp_mesh = tp_mesh = mesh
         if self._is_combined:
-            dim_names = mesh.mesh_dim_names if mesh is not None else None
-            missing = [d for d in ("ring", "ulysses", "tp") if dim_names is None or d not in dim_names]
-            if missing:
-                raise ValueError(
-                    f"Combining context and tensor parallelism requires a device mesh with 'ring', 'ulysses' and "
-                    f"'tp' dimensions, but {missing} {'is' if len(missing) == 1 else 'are'} missing (got "
-                    f"{dim_names}). `enable_parallelism` and `from_pretrained` build this mesh from `ring_degree`/"
-                    f"`ulysses_degree`/`tp_degree`; if you build it yourself, set `mesh=` on one of the two configs."
-                )
             # CP selects its axes in setup. TP takes a one-dimensional submesh.
             tp_mesh = mesh["tp"]
 

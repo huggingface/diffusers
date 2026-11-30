@@ -30,15 +30,18 @@ def _check_combined_mesh(rank, world_size, rendezvous, include_tp):
     try:
         shape, names = ((2, 1, 2), ("tp", "ring", "ulysses")) if include_tp else ((1, 2), ("ring", "ulysses"))
         mesh = torch.distributed.device_mesh.init_device_mesh("cpu", shape, mesh_dim_names=names)
+        if not include_tp:
+            with pytest.raises(ValueError, match=r"\['tp'\].*missing"):
+                ParallelConfig(
+                    context_parallel_config=ContextParallelConfig(ulysses_degree=2, mesh=mesh),
+                    tensor_parallel_config=TensorParallelConfig(tp_degree=2),
+                )
+            return
+
         config = ParallelConfig(
             context_parallel_config=ContextParallelConfig(ulysses_degree=2),
             tensor_parallel_config=TensorParallelConfig(tp_degree=2),
         )
-        if not include_tp:
-            with pytest.raises(ValueError, match=r"\['tp'\].*missing"):
-                config.setup(rank, world_size, torch.device("cpu"), mesh=mesh)
-            return
-
         config.setup(rank, world_size, torch.device("cpu"), mesh=mesh)
         tp_mesh = config.tensor_parallel_config._mesh
         cp_mesh = config.context_parallel_config._flattened_mesh
