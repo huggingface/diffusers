@@ -9,6 +9,7 @@ from .utils import (
     is_accelerate_available,
     is_auto_round_available,
     is_bitsandbytes_available,
+    is_entropack_available,
     is_gguf_available,
     is_librosa_available,
     is_note_seq_available,
@@ -43,10 +44,11 @@ _import_structure = {
     "modular_pipelines": [],
     "pipelines": [],
     "quantizers.pipe_quant_config": ["PipelineQuantizationConfig"],
-    "quantizers.quantization_config": [],
+    "quantizers.quantization_config": ["EntroPackConfig"],
     "schedulers": [],
     "utils": [
         "OptionalDependencyNotAvailable",
+        "is_entropack_available",
         "is_inflect_available",
         "is_invisible_watermark_available",
         "is_librosa_available",
@@ -227,6 +229,8 @@ else:
     ]
     _import_structure["models"].extend(
         [
+            "AceStepAudioTokenDetokenizer",
+            "AceStepAudioTokenizer",
             "AceStepConditionEncoder",
             "AceStepTransformer1DModel",
             "AllegroTransformer3DModel",
@@ -236,6 +240,7 @@ else:
             "AsymmetricAutoencoderKL",
             "AttentionBackendName",
             "AudioLDM2ProjectionModel",
+            "AudioLDM2UNet2DConditionModel",
             "AuraFlowTransformer2DModel",
             "AutoencoderDC",
             "AutoencoderKL",
@@ -259,6 +264,7 @@ else:
             "AutoencoderKLMiniMaxH3Image",
             "AutoencoderKLMochi",
             "AutoencoderKLPH3Image",
+            "AutoencoderKLPImageOSS",
             "AutoencoderKLQwenImage",
             "AutoencoderKLQwenImage21",
             "AutoencoderKLTemporalDecoder",
@@ -329,6 +335,8 @@ else:
             "LTX2TextConnectors",
             "LTX2VideoDiffusionDecoderModel",
             "LTX2VideoTransformer3DModel",
+            "LTX2Vocoder",
+            "LTX2VocoderWithBWE",
             "LTXLatentUpsamplerModel",
             "LTXVideoTransformer3DModel",
             "Lumina2Transformer2DModel",
@@ -353,6 +361,7 @@ else:
             "PAN2Transformer3DModel",
             "ParallelConfig",
             "PH3ImageTextConnector",
+            "PImageOSSTextConnector",
             "PixArtTransformer2DModel",
             "PriorTransformer",
             "PRXTransformer2DModel",
@@ -378,6 +387,7 @@ else:
             "StableAudioDiTModel",
             "StableAudioProjectionModel",
             "StableCascadeUNet",
+            "StableUnCLIPImageNormalizer",
             "T2IAdapter",
             "T5FilmDecoder",
             "TensorParallelConfig",
@@ -605,6 +615,8 @@ else:
             "PAN2SafetyChecker",
             "PH3ImageBlocks",
             "PH3ImageModularPipeline",
+            "PImageOSSBlocks",
+            "PImageOSSModularPipeline",
             "PikaH3FlexBlocks",
             "PikaH3FlexModularPipeline",
             "QwenImage21AutoBlocks",
@@ -643,8 +655,6 @@ else:
     )
     _import_structure["pipelines"].extend(
         [
-            "AceStepAudioTokenDetokenizer",
-            "AceStepAudioTokenizer",
             "AceStepPipeline",
             "AllegroPipeline",
             "AltDiffusionImg2ImgPipeline",
@@ -662,7 +672,6 @@ else:
             "AnyFlowFARPipeline",
             "AnyFlowPipeline",
             "AudioLDM2Pipeline",
-            "AudioLDM2UNet2DConditionModel",
             "AudioLDMPipeline",
             "AuraFlowPipeline",
             "BlipDiffusionControlNetPipeline",
@@ -1029,6 +1038,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .utils.dummy_bitsandbytes_objects import *
     else:
         from .quantizers.quantization_config import BitsAndBytesConfig
+    from .quantizers.quantization_config import EntroPackConfig
 
     try:
         if not is_gguf_available():
@@ -1142,6 +1152,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             VaeImageProcessorLDM3D,
         )
         from .models import (
+            AceStepAudioTokenDetokenizer,
+            AceStepAudioTokenizer,
             AceStepConditionEncoder,
             AceStepTransformer1DModel,
             AllegroTransformer3DModel,
@@ -1151,6 +1163,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AsymmetricAutoencoderKL,
             AttentionBackendName,
             AudioLDM2ProjectionModel,
+            AudioLDM2UNet2DConditionModel,
             AuraFlowTransformer2DModel,
             AutoencoderDC,
             AutoencoderKL,
@@ -1174,6 +1187,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AutoencoderKLMiniMaxH3Image,
             AutoencoderKLMochi,
             AutoencoderKLPH3Image,
+            AutoencoderKLPImageOSS,
             AutoencoderKLQwenImage,
             AutoencoderKLQwenImage21,
             AutoencoderKLTemporalDecoder,
@@ -1244,6 +1258,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             LTX2TextConnectors,
             LTX2VideoDiffusionDecoderModel,
             LTX2VideoTransformer3DModel,
+            LTX2Vocoder,
+            LTX2VocoderWithBWE,
             LTXLatentUpsamplerModel,
             LTXVideoTransformer3DModel,
             Lumina2Transformer2DModel,
@@ -1268,6 +1284,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PAN2Transformer3DModel,
             ParallelConfig,
             PH3ImageTextConnector,
+            PImageOSSTextConnector,
             PixArtTransformer2DModel,
             PriorTransformer,
             PRXTransformer2DModel,
@@ -1292,6 +1309,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             StableAudio3DurationEmbedder,
             StableAudioDiTModel,
             StableAudioProjectionModel,
+            StableUnCLIPImageNormalizer,
             T2IAdapter,
             T5FilmDecoder,
             TensorParallelConfig,
@@ -1500,6 +1518,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PH3ImageModularPipeline,
             PikaH3FlexBlocks,
             PikaH3FlexModularPipeline,
+            PImageOSSBlocks,
+            PImageOSSModularPipeline,
             QwenImage21AutoBlocks,
             QwenImage21ModularPipeline,
             QwenImage21TurboAutoBlocks,
@@ -1534,8 +1554,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             ZImageModularPipeline,
         )
         from .pipelines import (
-            AceStepAudioTokenDetokenizer,
-            AceStepAudioTokenizer,
             AceStepPipeline,
             AllegroPipeline,
             AltDiffusionImg2ImgPipeline,
@@ -1553,7 +1571,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AnyFlowFARPipeline,
             AnyFlowPipeline,
             AudioLDM2Pipeline,
-            AudioLDM2UNet2DConditionModel,
             AudioLDMPipeline,
             AuraFlowPipeline,
             BriaFibo2Pipeline,
