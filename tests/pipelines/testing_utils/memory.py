@@ -473,7 +473,12 @@ class SplitDeviceTesterMixin(BasePipelineOutputMixin):
     `accelerator_components` on the test class.
     """
 
+    accelerator_components = None
+
     def test_split_device_forward_pass(self, base_pipe_output, expected_max_diff=1e-4):
+        if self.accelerator_components is None:
+            pytest.skip("`accelerator_components` is not set.")
+
         pipe = self.get_pipeline()
         for name in self.accelerator_components:
             getattr(pipe, name).to(torch_device)
