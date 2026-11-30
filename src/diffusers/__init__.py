@@ -64,89 +64,19 @@ _import_structure = {
     ],
 }
 
-try:
-    if not is_torch_available() and not is_accelerate_available() and not is_bitsandbytes_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_bitsandbytes_objects
+_import_structure["quantizers.quantization_config"].append("BitsAndBytesConfig")
 
-    _import_structure["utils.dummy_bitsandbytes_objects"] = [
-        name for name in dir(dummy_bitsandbytes_objects) if not name.startswith("_")
-    ]
-else:
-    _import_structure["quantizers.quantization_config"].append("BitsAndBytesConfig")
+_import_structure["quantizers.quantization_config"].append("GGUFQuantizationConfig")
 
-try:
-    if not is_torch_available() and not is_accelerate_available() and not is_gguf_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_gguf_objects
+_import_structure["quantizers.quantization_config"].append("TorchAoConfig")
 
-    _import_structure["utils.dummy_gguf_objects"] = [
-        name for name in dir(dummy_gguf_objects) if not name.startswith("_")
-    ]
-else:
-    _import_structure["quantizers.quantization_config"].append("GGUFQuantizationConfig")
+_import_structure["quantizers.quantization_config"].append("QuantoConfig")
 
-try:
-    if not is_torch_available() and not is_accelerate_available() and not is_torchao_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_torchao_objects
+_import_structure["quantizers.quantization_config"].append("NVIDIAModelOptConfig")
 
-    _import_structure["utils.dummy_torchao_objects"] = [
-        name for name in dir(dummy_torchao_objects) if not name.startswith("_")
-    ]
-else:
-    _import_structure["quantizers.quantization_config"].append("TorchAoConfig")
+_import_structure["quantizers.quantization_config"].append("NunchakuLiteQuantizationConfig")
 
-try:
-    if not is_torch_available() and not is_accelerate_available() and not is_optimum_quanto_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_optimum_quanto_objects
-
-    _import_structure["utils.dummy_optimum_quanto_objects"] = [
-        name for name in dir(dummy_optimum_quanto_objects) if not name.startswith("_")
-    ]
-else:
-    _import_structure["quantizers.quantization_config"].append("QuantoConfig")
-
-try:
-    if not is_torch_available() and not is_accelerate_available() and not is_nvidia_modelopt_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_nvidia_modelopt_objects
-
-    _import_structure["utils.dummy_nvidia_modelopt_objects"] = [
-        name for name in dir(dummy_nvidia_modelopt_objects) if not name.startswith("_")
-    ]
-else:
-    _import_structure["quantizers.quantization_config"].append("NVIDIAModelOptConfig")
-
-try:
-    if not is_torch_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_nunchaku_lite_objects
-
-    _import_structure["utils.dummy_nunchaku_lite_objects"] = [
-        name for name in dir(dummy_nunchaku_lite_objects) if not name.startswith("_")
-    ]
-else:
-    _import_structure["quantizers.quantization_config"].append("NunchakuLiteQuantizationConfig")
-
-try:
-    if not is_torch_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_bfl_objects
-
-    _import_structure["utils.dummy_bfl_objects"] = [
-        name for name in dir(dummy_bfl_objects) if not name.startswith("_")
-    ]
-else:
-    _import_structure["quantizers.quantization_config"].append("BFLQuantizationConfig")
+_import_structure["quantizers.quantization_config"].append("BFLQuantizationConfig")
 
 try:
     if not is_auto_round_available():
@@ -160,397 +90,378 @@ except OptionalDependencyNotAvailable:
 else:
     _import_structure["quantizers.quantization_config"].append("AutoRoundConfig")
 
-try:
-    if not is_torch_available() and not is_accelerate_available() and not is_sdnq_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_sdnq_objects
+_import_structure["quantizers.quantization_config"].append("SDNQConfig")
 
-    _import_structure["utils.dummy_sdnq_objects"] = [
-        name for name in dir(dummy_sdnq_objects) if not name.startswith("_")
+
+_import_structure["guiders"].extend(
+    [
+        "AdaptiveProjectedGuidance",
+        "AdaptiveProjectedMixGuidance",
+        "AutoGuidance",
+        "BaseGuidance",
+        "ClassifierFreeGuidance",
+        "ClassifierFreeZeroStarGuidance",
+        "FrequencyDecoupledGuidance",
+        "LTX2Guidance",
+        "PerturbedAttentionGuidance",
+        "SkipLayerGuidance",
+        "SmoothedEnergyGuidance",
+        "TangentialClassifierFreeGuidance",
     ]
-else:
-    _import_structure["quantizers.quantization_config"].append("SDNQConfig")
-
-
-try:
-    if not is_torch_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_pt_objects  # noqa F403
-
-    _import_structure["utils.dummy_pt_objects"] = [name for name in dir(dummy_pt_objects) if not name.startswith("_")]
-
-else:
-    _import_structure["guiders"].extend(
-        [
-            "AdaptiveProjectedGuidance",
-            "AdaptiveProjectedMixGuidance",
-            "AutoGuidance",
-            "BaseGuidance",
-            "ClassifierFreeGuidance",
-            "ClassifierFreeZeroStarGuidance",
-            "FrequencyDecoupledGuidance",
-            "LTX2Guidance",
-            "PerturbedAttentionGuidance",
-            "SkipLayerGuidance",
-            "SmoothedEnergyGuidance",
-            "TangentialClassifierFreeGuidance",
-        ]
-    )
-    _import_structure["hooks"].extend(
-        [
-            "FasterCacheConfig",
-            "FirstBlockCacheConfig",
-            "HookRegistry",
-            "LayerSkipConfig",
-            "MagCacheConfig",
-            "PyramidAttentionBroadcastConfig",
-            "SeaCacheConfig",
-            "SmoothedEnergyGuidanceConfig",
-            "TaylorSeerCacheConfig",
-            "TextKVCacheConfig",
-            "apply_faster_cache",
-            "apply_first_block_cache",
-            "apply_layer_skip",
-            "apply_mag_cache",
-            "apply_pyramid_attention_broadcast",
-            "apply_sea_cache",
-            "apply_taylorseer_cache",
-            "apply_text_kv_cache",
-        ]
-    )
-    _import_structure["image_processor"] = [
-        "InpaintProcessor",
-        "IPAdapterMaskProcessor",
-        "PixArtImageProcessor",
-        "VaeImageProcessor",
-        "VaeImageProcessorLDM3D",
+)
+_import_structure["hooks"].extend(
+    [
+        "FasterCacheConfig",
+        "FirstBlockCacheConfig",
+        "HookRegistry",
+        "LayerSkipConfig",
+        "MagCacheConfig",
+        "PyramidAttentionBroadcastConfig",
+        "SeaCacheConfig",
+        "SmoothedEnergyGuidanceConfig",
+        "TaylorSeerCacheConfig",
+        "TextKVCacheConfig",
+        "apply_faster_cache",
+        "apply_first_block_cache",
+        "apply_layer_skip",
+        "apply_mag_cache",
+        "apply_pyramid_attention_broadcast",
+        "apply_sea_cache",
+        "apply_taylorseer_cache",
+        "apply_text_kv_cache",
     ]
-    _import_structure["models"].extend(
-        [
-            "AceStepAudioTokenDetokenizer",
-            "AceStepAudioTokenizer",
-            "AceStepConditionEncoder",
-            "AceStepTransformer1DModel",
-            "AllegroTransformer3DModel",
-            "AnimaTextConditioner",
-            "AnyFlowFARTransformer3DModel",
-            "AnyFlowTransformer3DModel",
-            "AsymmetricAutoencoderKL",
-            "AttentionBackendName",
-            "AudioLDM2ProjectionModel",
-            "AudioLDM2UNet2DConditionModel",
-            "AuraFlowTransformer2DModel",
-            "AutoencoderDC",
-            "AutoencoderKL",
-            "AutoencoderKLAllegro",
-            "AutoencoderKLCogVideoX",
-            "AutoencoderKLCosmos",
-            "AutoencoderKLFlux2",
-            "AutoencoderKLHunyuanImage",
-            "AutoencoderKLHunyuanImageRefiner",
-            "AutoencoderKLHunyuanVideo",
-            "AutoencoderKLHunyuanVideo15",
-            "AutoencoderKLKVAE",
-            "AutoencoderKLKVAEAudio",
-            "AutoencoderKLKVAEVideo",
-            "AutoencoderKLLTX2Audio",
-            "AutoencoderKLLTX2Video",
-            "AutoencoderKLLTXVideo",
-            "AutoencoderKLMagvit",
-            "AutoencoderKLMiniMaxH3",
-            "AutoencoderKLMiniMaxH3Audio",
-            "AutoencoderKLMiniMaxH3Image",
-            "AutoencoderKLMochi",
-            "AutoencoderKLPH3Image",
-            "AutoencoderKLPImageOSS",
-            "AutoencoderKLQwenImage",
-            "AutoencoderKLQwenImage21",
-            "AutoencoderKLTemporalDecoder",
-            "AutoencoderKLWan",
-            "AutoencoderOobleck",
-            "AutoencoderRAE",
-            "AutoencoderSAME",
-            "AutoencoderTiny",
-            "AutoencoderVidTok",
-            "AutoModel",
-            "BriaFibo2Transformer2DModel",
-            "BriaFiboTransformer2DModel",
-            "BriaTransformer2DModel",
-            "CacheMixin",
-            "ChromaTransformer2DModel",
-            "ChronoEditTransformer3DModel",
-            "CLIPImageProjection",
-            "CogVideoXTransformer3DModel",
-            "CogView3PlusTransformer2DModel",
-            "CogView4Transformer2DModel",
-            "ConsisIDTransformer3DModel",
-            "ConsistencyDecoderVAE",
-            "ContextParallelConfig",
-            "ControlNetModel",
-            "ControlNetUnionModel",
-            "ControlNetXSAdapter",
-            "Cosmos3AVAEAudioTokenizer",
-            "Cosmos3OmniTransformer",
-            "CosmosControlNetModel",
-            "CosmosTransformer3DModel",
-            "DiTTransformer2DModel",
-            "DreamLiteTransformer2DModel",
-            "DreamLiteUNetModel",
-            "EasyAnimateTransformer3DModel",
-            "ErnieImageTransformer2DModel",
-            "Flux2Transformer2DModel",
-            "Flux3Transformer2DModel",
-            "FluxControlNetModel",
-            "FluxMultiControlNetModel",
-            "FluxTransformer2DModel",
-            "GlmImageTransformer2DModel",
-            "HeliosTransformer3DModel",
-            "HiDreamImageTransformer2DModel",
-            "HunyuanDiT2DControlNetModel",
-            "HunyuanDiT2DModel",
-            "HunyuanDiT2DMultiControlNetModel",
-            "HunyuanImageTransformer2DModel",
-            "HunyuanVideo15Transformer3DModel",
-            "HunyuanVideoFramepackTransformer3DModel",
-            "HunyuanVideoTransformer3DModel",
-            "I2VGenXLUNet",
-            "Ideogram4Transformer2DModel",
-            "JoyImageEditPlusTransformer3DModel",
-            "JoyImageEditTransformer3DModel",
-            "Kandinsky3UNet",
-            "Kandinsky5Transformer3DModel",
-            "Kandinsky6SRLatentUpscalerBank",
-            "Kandinsky6SRTransformer3DModel",
-            "Kandinsky6SRVAE",
-            "Kandinsky6Transformer3DModel",
-            "KandinskyS2VTransformer3DModel",
-            "Krea2Transformer2DModel",
-            "LatteTransformer3DModel",
-            "LongCatAudioDiTTransformer",
-            "LongCatAudioDiTVae",
-            "LongCatImageTransformer2DModel",
-            "LTX2LatentUpsamplerModel",
-            "LTX2TextConnectors",
-            "LTX2VideoDiffusionDecoderModel",
-            "LTX2VideoTransformer3DModel",
-            "LTX2Vocoder",
-            "LTX2VocoderWithBWE",
-            "LTXLatentUpsamplerModel",
-            "LTXVideoTransformer3DModel",
-            "Lumina2Transformer2DModel",
-            "LuminaNextDiT2DModel",
-            "MiniMaxH3ImageTransformer2DModel",
-            "MiniMaxH3Transformer3DModel",
-            "MiniMaxMusic3ConditionEncoder",
-            "MiniMaxMusic3RVQDepthDecoder",
-            "MiniMaxMusic3Transformer1DModel",
-            "MiniMaxMusic3Vocoder",
-            "MMAudioVAE",
-            "MMAudioVocoder",
-            "MochiTransformer3DModel",
-            "ModelMixin",
-            "MotifVideoTransformer3DModel",
-            "MotionAdapter",
-            "MultiAdapter",
-            "MultiControlNetModel",
-            "NucleusMoEImageTransformer2DModel",
-            "OmniGenTransformer2DModel",
-            "OvisImageTransformer2DModel",
-            "PAN2Transformer3DModel",
-            "ParallelConfig",
-            "PH3ImageTextConnector",
-            "PImageOSSTextConnector",
-            "PixArtTransformer2DModel",
-            "PriorTransformer",
-            "PRXTransformer2DModel",
-            "QwenImage21Transformer2DModel",
-            "QwenImageControlNetModel",
-            "QwenImageMultiControlNetModel",
-            "QwenImageTransformer2DModel",
-            "ReduxImageEncoder",
-            "RFD4ProteinaAutoencoder",
-            "RFD4ProteinaTransformer",
-            "SanaControlNetModel",
-            "SanaTransformer2DModel",
-            "SanaVideoTransformer3DModel",
-            "SanaWMLTX2RefinerTransformer3DModel",
-            "SanaWMTransformer3DModel",
-            "SD3ControlNetModel",
-            "SD3MultiControlNetModel",
-            "SD3Transformer2DModel",
-            "SkyReelsV2Transformer3DModel",
-            "SparseControlNetModel",
-            "StableAudio3DiTModel",
-            "StableAudio3DurationEmbedder",
-            "StableAudioDiTModel",
-            "StableAudioProjectionModel",
-            "StableCascadeUNet",
-            "StableUnCLIPImageNormalizer",
-            "T2IAdapter",
-            "T5FilmDecoder",
-            "TensorParallelConfig",
-            "Transformer2DModel",
-            "TransformerTemporalModel",
-            "UNet1DModel",
-            "UNet2DConditionModel",
-            "UNet2DModel",
-            "UNet3DConditionModel",
-            "UNetControlNetXSModel",
-            "UNetMotionModel",
-            "UNetSpatioTemporalConditionModel",
-            "UVit2DModel",
-            "VQModel",
-            "WanAnimate2Transformer3DModel",
-            "WanAnimateTransformer3DModel",
-            "WanTransformer3DModel",
-            "WanVACETransformer3DModel",
-            "ZImageControlNetModel",
-            "ZImageTransformer2DModel",
-            "attention_backend",
-        ]
-    )
-    _import_structure["modular_pipelines"].extend(
-        [
-            "AutoPipelineBlocks",
-            "ComponentsManager",
-            "ComponentSpec",
-            "ConditionalPipelineBlocks",
-            "ConfigSpec",
-            "InputParam",
-            "LoopSequentialPipelineBlocks",
-            "ModularPipeline",
-            "ModularPipelineBlocks",
-            "OutputParam",
-            "SequentialPipelineBlocks",
-        ]
-    )
-    _import_structure["optimization"] = [
-        "get_constant_schedule",
-        "get_constant_schedule_with_warmup",
-        "get_cosine_schedule_with_warmup",
-        "get_cosine_with_hard_restarts_schedule_with_warmup",
-        "get_linear_schedule_with_warmup",
-        "get_polynomial_decay_schedule_with_warmup",
-        "get_scheduler",
+)
+_import_structure["image_processor"] = [
+    "InpaintProcessor",
+    "IPAdapterMaskProcessor",
+    "PixArtImageProcessor",
+    "VaeImageProcessor",
+    "VaeImageProcessorLDM3D",
+]
+_import_structure["models"].extend(
+    [
+        "AceStepAudioTokenDetokenizer",
+        "AceStepAudioTokenizer",
+        "AceStepConditionEncoder",
+        "AceStepTransformer1DModel",
+        "AllegroTransformer3DModel",
+        "AnimaTextConditioner",
+        "AnyFlowFARTransformer3DModel",
+        "AnyFlowTransformer3DModel",
+        "AsymmetricAutoencoderKL",
+        "AttentionBackendName",
+        "AudioLDM2ProjectionModel",
+        "AudioLDM2UNet2DConditionModel",
+        "AuraFlowTransformer2DModel",
+        "AutoencoderDC",
+        "AutoencoderKL",
+        "AutoencoderKLAllegro",
+        "AutoencoderKLCogVideoX",
+        "AutoencoderKLCosmos",
+        "AutoencoderKLFlux2",
+        "AutoencoderKLHunyuanImage",
+        "AutoencoderKLHunyuanImageRefiner",
+        "AutoencoderKLHunyuanVideo",
+        "AutoencoderKLHunyuanVideo15",
+        "AutoencoderKLKVAE",
+        "AutoencoderKLKVAEAudio",
+        "AutoencoderKLKVAEVideo",
+        "AutoencoderKLLTX2Audio",
+        "AutoencoderKLLTX2Video",
+        "AutoencoderKLLTXVideo",
+        "AutoencoderKLMagvit",
+        "AutoencoderKLMiniMaxH3",
+        "AutoencoderKLMiniMaxH3Audio",
+        "AutoencoderKLMiniMaxH3Image",
+        "AutoencoderKLMochi",
+        "AutoencoderKLPH3Image",
+        "AutoencoderKLPImageOSS",
+        "AutoencoderKLQwenImage",
+        "AutoencoderKLQwenImage21",
+        "AutoencoderKLTemporalDecoder",
+        "AutoencoderKLWan",
+        "AutoencoderOobleck",
+        "AutoencoderRAE",
+        "AutoencoderSAME",
+        "AutoencoderTiny",
+        "AutoencoderVidTok",
+        "AutoModel",
+        "BriaFibo2Transformer2DModel",
+        "BriaFiboTransformer2DModel",
+        "BriaTransformer2DModel",
+        "CacheMixin",
+        "ChromaTransformer2DModel",
+        "ChronoEditTransformer3DModel",
+        "CLIPImageProjection",
+        "CogVideoXTransformer3DModel",
+        "CogView3PlusTransformer2DModel",
+        "CogView4Transformer2DModel",
+        "ConsisIDTransformer3DModel",
+        "ConsistencyDecoderVAE",
+        "ContextParallelConfig",
+        "ControlNetModel",
+        "ControlNetUnionModel",
+        "ControlNetXSAdapter",
+        "Cosmos3AVAEAudioTokenizer",
+        "Cosmos3OmniTransformer",
+        "CosmosControlNetModel",
+        "CosmosTransformer3DModel",
+        "DiTTransformer2DModel",
+        "DreamLiteTransformer2DModel",
+        "DreamLiteUNetModel",
+        "EasyAnimateTransformer3DModel",
+        "ErnieImageTransformer2DModel",
+        "Flux2Transformer2DModel",
+        "Flux3Transformer2DModel",
+        "FluxControlNetModel",
+        "FluxMultiControlNetModel",
+        "FluxTransformer2DModel",
+        "GlmImageTransformer2DModel",
+        "HeliosTransformer3DModel",
+        "HiDreamImageTransformer2DModel",
+        "HunyuanDiT2DControlNetModel",
+        "HunyuanDiT2DModel",
+        "HunyuanDiT2DMultiControlNetModel",
+        "HunyuanImageTransformer2DModel",
+        "HunyuanVideo15Transformer3DModel",
+        "HunyuanVideoFramepackTransformer3DModel",
+        "HunyuanVideoTransformer3DModel",
+        "I2VGenXLUNet",
+        "Ideogram4Transformer2DModel",
+        "JoyImageEditPlusTransformer3DModel",
+        "JoyImageEditTransformer3DModel",
+        "Kandinsky3UNet",
+        "Kandinsky5Transformer3DModel",
+        "Kandinsky6SRLatentUpscalerBank",
+        "Kandinsky6SRTransformer3DModel",
+        "Kandinsky6SRVAE",
+        "Kandinsky6Transformer3DModel",
+        "KandinskyS2VTransformer3DModel",
+        "Krea2Transformer2DModel",
+        "LatteTransformer3DModel",
+        "LongCatAudioDiTTransformer",
+        "LongCatAudioDiTVae",
+        "LongCatImageTransformer2DModel",
+        "LTX2LatentUpsamplerModel",
+        "LTX2TextConnectors",
+        "LTX2VideoDiffusionDecoderModel",
+        "LTX2VideoTransformer3DModel",
+        "LTX2Vocoder",
+        "LTX2VocoderWithBWE",
+        "LTXLatentUpsamplerModel",
+        "LTXVideoTransformer3DModel",
+        "Lumina2Transformer2DModel",
+        "LuminaNextDiT2DModel",
+        "MiniMaxH3ImageTransformer2DModel",
+        "MiniMaxH3Transformer3DModel",
+        "MiniMaxMusic3ConditionEncoder",
+        "MiniMaxMusic3RVQDepthDecoder",
+        "MiniMaxMusic3Transformer1DModel",
+        "MiniMaxMusic3Vocoder",
+        "MMAudioVAE",
+        "MMAudioVocoder",
+        "MochiTransformer3DModel",
+        "ModelMixin",
+        "MotifVideoTransformer3DModel",
+        "MotionAdapter",
+        "MultiAdapter",
+        "MultiControlNetModel",
+        "NucleusMoEImageTransformer2DModel",
+        "OmniGenTransformer2DModel",
+        "OvisImageTransformer2DModel",
+        "PAN2Transformer3DModel",
+        "ParallelConfig",
+        "PH3ImageTextConnector",
+        "PImageOSSTextConnector",
+        "PixArtTransformer2DModel",
+        "PriorTransformer",
+        "PRXTransformer2DModel",
+        "QwenImage21Transformer2DModel",
+        "QwenImageControlNetModel",
+        "QwenImageMultiControlNetModel",
+        "QwenImageTransformer2DModel",
+        "ReduxImageEncoder",
+        "RFD4ProteinaAutoencoder",
+        "RFD4ProteinaTransformer",
+        "SanaControlNetModel",
+        "SanaTransformer2DModel",
+        "SanaVideoTransformer3DModel",
+        "SanaWMLTX2RefinerTransformer3DModel",
+        "SanaWMTransformer3DModel",
+        "SD3ControlNetModel",
+        "SD3MultiControlNetModel",
+        "SD3Transformer2DModel",
+        "SkyReelsV2Transformer3DModel",
+        "SparseControlNetModel",
+        "StableAudio3DiTModel",
+        "StableAudio3DurationEmbedder",
+        "StableAudioDiTModel",
+        "StableAudioProjectionModel",
+        "StableCascadeUNet",
+        "StableUnCLIPImageNormalizer",
+        "T2IAdapter",
+        "T5FilmDecoder",
+        "TensorParallelConfig",
+        "Transformer2DModel",
+        "TransformerTemporalModel",
+        "UNet1DModel",
+        "UNet2DConditionModel",
+        "UNet2DModel",
+        "UNet3DConditionModel",
+        "UNetControlNetXSModel",
+        "UNetMotionModel",
+        "UNetSpatioTemporalConditionModel",
+        "UVit2DModel",
+        "VQModel",
+        "WanAnimate2Transformer3DModel",
+        "WanAnimateTransformer3DModel",
+        "WanTransformer3DModel",
+        "WanVACETransformer3DModel",
+        "ZImageControlNetModel",
+        "ZImageTransformer2DModel",
+        "attention_backend",
     ]
-    _import_structure["pipelines"].extend(
-        [
-            "AudioPipelineOutput",
-            "AutoPipelineForImage2Image",
-            "AutoPipelineForInpainting",
-            "AutoPipelineForText2Audio",
-            "AutoPipelineForText2Image",
-            "ConsistencyModelPipeline",
-            "DanceDiffusionPipeline",
-            "DDIMPipeline",
-            "DDPMPipeline",
-            "DiffusionPipeline",
-            "DiTPipeline",
-            "ImagePipelineOutput",
-            "KarrasVePipeline",
-            "LDMPipeline",
-            "LDMSuperResolutionPipeline",
-            "PNDMPipeline",
-            "RePaintPipeline",
-            "RFD4ProteinaPipeline",
-            "ScoreSdeVePipeline",
-            "StableDiffusionMixin",
-        ]
-    )
-    _import_structure["quantizers"] = ["DiffusersQuantizer"]
-    _import_structure["schedulers"].extend(
-        [
-            "AmusedScheduler",
-            "BlockRefinementScheduler",
-            "BlockRefinementSchedulerOutput",
-            "CMStochasticIterativeScheduler",
-            "CogVideoXDDIMScheduler",
-            "CogVideoXDPMScheduler",
-            "DDIMInverseScheduler",
-            "DDIMParallelScheduler",
-            "DDIMScheduler",
-            "DDPMParallelScheduler",
-            "DDPMScheduler",
-            "DDPMWuerstchenScheduler",
-            "DEISMultistepScheduler",
-            "DiscreteDDIMScheduler",
-            "DiscreteDDIMSchedulerOutput",
-            "DPMSolverMultistepInverseScheduler",
-            "DPMSolverMultistepScheduler",
-            "DPMSolverSinglestepScheduler",
-            "EDMDPMSolverMultistepScheduler",
-            "EDMEulerScheduler",
-            "EntropyBoundScheduler",
-            "EntropyBoundSchedulerOutput",
-            "EulerAncestralDiscreteScheduler",
-            "EulerDiscreteScheduler",
-            "FlowMapEulerDiscreteScheduler",
-            "FlowMatchEulerDiscreteScheduler",
-            "FlowMatchHeunDiscreteScheduler",
-            "FlowMatchLCMScheduler",
-            "HeliosDMDScheduler",
-            "HeliosScheduler",
-            "HeunDiscreteScheduler",
-            "IPNDMScheduler",
-            "KarrasVeScheduler",
-            "KDPM2AncestralDiscreteScheduler",
-            "KDPM2DiscreteScheduler",
-            "LCMScheduler",
-            "LTXEulerAncestralRFScheduler",
-            "MiniMaxH3Scheduler",
-            "PiflowScheduler",
-            "PNDMScheduler",
-            "RePaintScheduler",
-            "RFD4ProteinaScheduler",
-            "SASolverScheduler",
-            "SchedulerMixin",
-            "SCMScheduler",
-            "ScoreSdeVeScheduler",
-            "TCDScheduler",
-            "UnCLIPScheduler",
-            "UniPCMultistepScheduler",
-            "VQDiffusionScheduler",
-        ]
-    )
-    _import_structure["training_utils"] = ["EMAModel"]
-    _import_structure["video_processor"] = ["VideoProcessor"]
+)
+_import_structure["modular_pipelines"].extend(
+    [
+        "AutoPipelineBlocks",
+        "ComponentsManager",
+        "ComponentSpec",
+        "ConditionalPipelineBlocks",
+        "ConfigSpec",
+        "InputParam",
+        "LoopSequentialPipelineBlocks",
+        "ModularPipeline",
+        "ModularPipelineBlocks",
+        "OutputParam",
+        "SequentialPipelineBlocks",
+    ]
+)
+_import_structure["optimization"] = [
+    "get_constant_schedule",
+    "get_constant_schedule_with_warmup",
+    "get_cosine_schedule_with_warmup",
+    "get_cosine_with_hard_restarts_schedule_with_warmup",
+    "get_linear_schedule_with_warmup",
+    "get_polynomial_decay_schedule_with_warmup",
+    "get_scheduler",
+]
+_import_structure["pipelines"].extend(
+    [
+        "AudioPipelineOutput",
+        "AutoPipelineForImage2Image",
+        "AutoPipelineForInpainting",
+        "AutoPipelineForText2Audio",
+        "AutoPipelineForText2Image",
+        "ConsistencyModelPipeline",
+        "DanceDiffusionPipeline",
+        "DDIMPipeline",
+        "DDPMPipeline",
+        "DiffusionPipeline",
+        "DiTPipeline",
+        "ImagePipelineOutput",
+        "KarrasVePipeline",
+        "LDMPipeline",
+        "LDMSuperResolutionPipeline",
+        "PNDMPipeline",
+        "RePaintPipeline",
+        "RFD4ProteinaPipeline",
+        "ScoreSdeVePipeline",
+        "StableDiffusionMixin",
+    ]
+)
+_import_structure["quantizers"] = ["DiffusersQuantizer"]
+_import_structure["schedulers"].extend(
+    [
+        "AmusedScheduler",
+        "BlockRefinementScheduler",
+        "BlockRefinementSchedulerOutput",
+        "CMStochasticIterativeScheduler",
+        "CogVideoXDDIMScheduler",
+        "CogVideoXDPMScheduler",
+        "DDIMInverseScheduler",
+        "DDIMParallelScheduler",
+        "DDIMScheduler",
+        "DDPMParallelScheduler",
+        "DDPMScheduler",
+        "DDPMWuerstchenScheduler",
+        "DEISMultistepScheduler",
+        "DiscreteDDIMScheduler",
+        "DiscreteDDIMSchedulerOutput",
+        "DPMSolverMultistepInverseScheduler",
+        "DPMSolverMultistepScheduler",
+        "DPMSolverSinglestepScheduler",
+        "EDMDPMSolverMultistepScheduler",
+        "EDMEulerScheduler",
+        "EntropyBoundScheduler",
+        "EntropyBoundSchedulerOutput",
+        "EulerAncestralDiscreteScheduler",
+        "EulerDiscreteScheduler",
+        "FlowMapEulerDiscreteScheduler",
+        "FlowMatchEulerDiscreteScheduler",
+        "FlowMatchHeunDiscreteScheduler",
+        "FlowMatchLCMScheduler",
+        "HeliosDMDScheduler",
+        "HeliosScheduler",
+        "HeunDiscreteScheduler",
+        "IPNDMScheduler",
+        "KarrasVeScheduler",
+        "KDPM2AncestralDiscreteScheduler",
+        "KDPM2DiscreteScheduler",
+        "LCMScheduler",
+        "LTXEulerAncestralRFScheduler",
+        "MiniMaxH3Scheduler",
+        "PiflowScheduler",
+        "PNDMScheduler",
+        "RePaintScheduler",
+        "RFD4ProteinaScheduler",
+        "SASolverScheduler",
+        "SchedulerMixin",
+        "SCMScheduler",
+        "ScoreSdeVeScheduler",
+        "TCDScheduler",
+        "UnCLIPScheduler",
+        "UniPCMultistepScheduler",
+        "VQDiffusionScheduler",
+    ]
+)
+_import_structure["training_utils"] = ["EMAModel"]
+_import_structure["video_processor"] = ["VideoProcessor"]
 
 try:
-    if not (is_torch_available() and is_scipy_available()):
+    if not is_scipy_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from .utils import dummy_torch_and_scipy_objects  # noqa F403
+    from .utils import dummy_scipy_objects  # noqa F403
 
-    _import_structure["utils.dummy_torch_and_scipy_objects"] = [
-        name for name in dir(dummy_torch_and_scipy_objects) if not name.startswith("_")
+    _import_structure["utils.dummy_scipy_objects"] = [
+        name for name in dir(dummy_scipy_objects) if not name.startswith("_")
     ]
 
 else:
     _import_structure["schedulers"].extend(["LMSDiscreteScheduler"])
 
 try:
-    if not (is_torch_available() and is_torchsde_available()):
+    if not is_torchsde_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from .utils import dummy_torch_and_torchsde_objects  # noqa F403
+    from .utils import dummy_torchsde_objects  # noqa F403
 
-    _import_structure["utils.dummy_torch_and_torchsde_objects"] = [
-        name for name in dir(dummy_torch_and_torchsde_objects) if not name.startswith("_")
+    _import_structure["utils.dummy_torchsde_objects"] = [
+        name for name in dir(dummy_torchsde_objects) if not name.startswith("_")
     ]
 
 else:
     _import_structure["schedulers"].extend(["CosineDPMSolverMultistepScheduler", "DPMSolverSDEScheduler"])
 
 try:
-    if not (is_torch_available() and is_transformers_available()):
+    if not is_transformers_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from .utils import dummy_torch_and_transformers_objects  # noqa F403
+    from .utils import dummy_transformers_objects  # noqa F403
 
-    _import_structure["utils.dummy_torch_and_transformers_objects"] = [
-        name for name in dir(dummy_torch_and_transformers_objects) if not name.startswith("_")
+    _import_structure["utils.dummy_transformers_objects"] = [
+        name for name in dir(dummy_transformers_objects) if not name.startswith("_")
     ]
 
 else:
@@ -960,26 +871,26 @@ else:
 
 
 try:
-    if not (is_torch_available() and is_transformers_available() and is_opencv_available()):
+    if not (is_transformers_available() and is_opencv_available()):
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from .utils import dummy_torch_and_transformers_and_opencv_objects  # noqa F403
+    from .utils import dummy_transformers_and_opencv_objects  # noqa F403
 
-    _import_structure["utils.dummy_torch_and_transformers_and_opencv_objects"] = [
-        name for name in dir(dummy_torch_and_transformers_and_opencv_objects) if not name.startswith("_")
+    _import_structure["utils.dummy_transformers_and_opencv_objects"] = [
+        name for name in dir(dummy_transformers_and_opencv_objects) if not name.startswith("_")
     ]
 
 else:
     _import_structure["pipelines"].extend(["ConsisIDPipeline"])
 
 try:
-    if not (is_torch_available() and is_transformers_available() and is_sentencepiece_available()):
+    if not (is_transformers_available() and is_sentencepiece_available()):
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from .utils import dummy_torch_and_transformers_and_sentencepiece_objects  # noqa F403
+    from .utils import dummy_transformers_and_sentencepiece_objects  # noqa F403
 
-    _import_structure["utils.dummy_torch_and_transformers_and_sentencepiece_objects"] = [
-        name for name in dir(dummy_torch_and_transformers_and_sentencepiece_objects) if not name.startswith("_")
+    _import_structure["utils.dummy_transformers_and_sentencepiece_objects"] = [
+        name for name in dir(dummy_transformers_and_sentencepiece_objects) if not name.startswith("_")
     ]
 
 else:
@@ -987,26 +898,26 @@ else:
 
 
 try:
-    if not (is_torch_available() and is_librosa_available()):
+    if not is_librosa_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from .utils import dummy_torch_and_librosa_objects  # noqa F403
+    from .utils import dummy_librosa_objects  # noqa F403
 
-    _import_structure["utils.dummy_torch_and_librosa_objects"] = [
-        name for name in dir(dummy_torch_and_librosa_objects) if not name.startswith("_")
+    _import_structure["utils.dummy_librosa_objects"] = [
+        name for name in dir(dummy_librosa_objects) if not name.startswith("_")
     ]
 
 else:
     _import_structure["pipelines"].extend(["AudioDiffusionPipeline", "Mel"])
 
 try:
-    if not (is_transformers_available() and is_torch_available() and is_note_seq_available()):
+    if not (is_transformers_available() and is_note_seq_available()):
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from .utils import dummy_transformers_and_torch_and_note_seq_objects  # noqa F403
+    from .utils import dummy_transformers_and_note_seq_objects  # noqa F403
 
-    _import_structure["utils.dummy_transformers_and_torch_and_note_seq_objects"] = [
-        name for name in dir(dummy_transformers_and_torch_and_note_seq_objects) if not name.startswith("_")
+    _import_structure["utils.dummy_transformers_and_note_seq_objects"] = [
+        name for name in dir(dummy_transformers_and_note_seq_objects) if not name.startswith("_")
     ]
 
 
@@ -1014,7 +925,7 @@ else:
     _import_structure["pipelines"].extend(["SpectrogramDiffusionPipeline"])
 
 try:
-    if not (is_note_seq_available()):
+    if not is_note_seq_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
     from .utils import dummy_note_seq_objects  # noqa F403
@@ -1072,21 +983,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     else:
         from .quantizers.quantization_config import NVIDIAModelOptConfig
 
-    try:
-        if not is_torch_available():
-            raise OptionalDependencyNotAvailable()
-    except OptionalDependencyNotAvailable:
-        from .utils.dummy_nunchaku_lite_objects import *
-    else:
-        from .quantizers.quantization_config import NunchakuLiteQuantizationConfig
-
-    try:
-        if not is_torch_available():
-            raise OptionalDependencyNotAvailable()
-    except OptionalDependencyNotAvailable:
-        from .utils.dummy_bfl_objects import *
-    else:
-        from .quantizers.quantization_config import BFLQuantizationConfig
+    from .quantizers.quantization_config import BFLQuantizationConfig, NunchakuLiteQuantizationConfig
 
     try:
         if not is_auto_round_available():
@@ -1104,357 +1001,351 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     else:
         from .quantizers.quantization_config import SDNQConfig
 
-    try:
-        if not is_torch_available():
-            raise OptionalDependencyNotAvailable()
-    except OptionalDependencyNotAvailable:
-        from .utils.dummy_pt_objects import *  # noqa F403
-    else:
-        from .guiders import (
-            AdaptiveProjectedGuidance,
-            AdaptiveProjectedMixGuidance,
-            AutoGuidance,
-            BaseGuidance,
-            ClassifierFreeGuidance,
-            ClassifierFreeZeroStarGuidance,
-            FrequencyDecoupledGuidance,
-            LTX2Guidance,
-            PerturbedAttentionGuidance,
-            SkipLayerGuidance,
-            SmoothedEnergyGuidance,
-            TangentialClassifierFreeGuidance,
-        )
-        from .hooks import (
-            FasterCacheConfig,
-            FirstBlockCacheConfig,
-            HookRegistry,
-            LayerSkipConfig,
-            MagCacheConfig,
-            PyramidAttentionBroadcastConfig,
-            SeaCacheConfig,
-            SmoothedEnergyGuidanceConfig,
-            TaylorSeerCacheConfig,
-            TextKVCacheConfig,
-            apply_faster_cache,
-            apply_first_block_cache,
-            apply_layer_skip,
-            apply_mag_cache,
-            apply_pyramid_attention_broadcast,
-            apply_sea_cache,
-            apply_taylorseer_cache,
-            apply_text_kv_cache,
-        )
-        from .image_processor import (
-            InpaintProcessor,
-            IPAdapterMaskProcessor,
-            PixArtImageProcessor,
-            VaeImageProcessor,
-            VaeImageProcessorLDM3D,
-        )
-        from .models import (
-            AceStepAudioTokenDetokenizer,
-            AceStepAudioTokenizer,
-            AceStepConditionEncoder,
-            AceStepTransformer1DModel,
-            AllegroTransformer3DModel,
-            AnimaTextConditioner,
-            AnyFlowFARTransformer3DModel,
-            AnyFlowTransformer3DModel,
-            AsymmetricAutoencoderKL,
-            AttentionBackendName,
-            AudioLDM2ProjectionModel,
-            AudioLDM2UNet2DConditionModel,
-            AuraFlowTransformer2DModel,
-            AutoencoderDC,
-            AutoencoderKL,
-            AutoencoderKLAllegro,
-            AutoencoderKLCogVideoX,
-            AutoencoderKLCosmos,
-            AutoencoderKLFlux2,
-            AutoencoderKLHunyuanImage,
-            AutoencoderKLHunyuanImageRefiner,
-            AutoencoderKLHunyuanVideo,
-            AutoencoderKLHunyuanVideo15,
-            AutoencoderKLKVAE,
-            AutoencoderKLKVAEAudio,
-            AutoencoderKLKVAEVideo,
-            AutoencoderKLLTX2Audio,
-            AutoencoderKLLTX2Video,
-            AutoencoderKLLTXVideo,
-            AutoencoderKLMagvit,
-            AutoencoderKLMiniMaxH3,
-            AutoencoderKLMiniMaxH3Audio,
-            AutoencoderKLMiniMaxH3Image,
-            AutoencoderKLMochi,
-            AutoencoderKLPH3Image,
-            AutoencoderKLPImageOSS,
-            AutoencoderKLQwenImage,
-            AutoencoderKLQwenImage21,
-            AutoencoderKLTemporalDecoder,
-            AutoencoderKLWan,
-            AutoencoderOobleck,
-            AutoencoderRAE,
-            AutoencoderSAME,
-            AutoencoderTiny,
-            AutoencoderVidTok,
-            AutoModel,
-            BriaFibo2Transformer2DModel,
-            BriaFiboTransformer2DModel,
-            BriaTransformer2DModel,
-            CacheMixin,
-            ChromaTransformer2DModel,
-            ChronoEditTransformer3DModel,
-            CLIPImageProjection,
-            CogVideoXTransformer3DModel,
-            CogView3PlusTransformer2DModel,
-            CogView4Transformer2DModel,
-            ConsisIDTransformer3DModel,
-            ConsistencyDecoderVAE,
-            ContextParallelConfig,
-            ControlNetModel,
-            ControlNetUnionModel,
-            ControlNetXSAdapter,
-            Cosmos3AVAEAudioTokenizer,
-            Cosmos3OmniTransformer,
-            CosmosControlNetModel,
-            CosmosTransformer3DModel,
-            DiTTransformer2DModel,
-            DreamLiteTransformer2DModel,
-            DreamLiteUNetModel,
-            EasyAnimateTransformer3DModel,
-            ErnieImageTransformer2DModel,
-            Flux2Transformer2DModel,
-            Flux3Transformer2DModel,
-            FluxControlNetModel,
-            FluxMultiControlNetModel,
-            FluxTransformer2DModel,
-            GlmImageTransformer2DModel,
-            HeliosTransformer3DModel,
-            HiDreamImageTransformer2DModel,
-            HunyuanDiT2DControlNetModel,
-            HunyuanDiT2DModel,
-            HunyuanDiT2DMultiControlNetModel,
-            HunyuanImageTransformer2DModel,
-            HunyuanVideo15Transformer3DModel,
-            HunyuanVideoFramepackTransformer3DModel,
-            HunyuanVideoTransformer3DModel,
-            I2VGenXLUNet,
-            Ideogram4Transformer2DModel,
-            JoyImageEditPlusTransformer3DModel,
-            JoyImageEditTransformer3DModel,
-            Kandinsky3UNet,
-            Kandinsky5Transformer3DModel,
-            Kandinsky6SRLatentUpscalerBank,
-            Kandinsky6SRTransformer3DModel,
-            Kandinsky6SRVAE,
-            Kandinsky6Transformer3DModel,
-            KandinskyS2VTransformer3DModel,
-            Krea2Transformer2DModel,
-            LatteTransformer3DModel,
-            LongCatAudioDiTTransformer,
-            LongCatAudioDiTVae,
-            LongCatImageTransformer2DModel,
-            LTX2LatentUpsamplerModel,
-            LTX2TextConnectors,
-            LTX2VideoDiffusionDecoderModel,
-            LTX2VideoTransformer3DModel,
-            LTX2Vocoder,
-            LTX2VocoderWithBWE,
-            LTXLatentUpsamplerModel,
-            LTXVideoTransformer3DModel,
-            Lumina2Transformer2DModel,
-            LuminaNextDiT2DModel,
-            MiniMaxH3ImageTransformer2DModel,
-            MiniMaxH3Transformer3DModel,
-            MiniMaxMusic3ConditionEncoder,
-            MiniMaxMusic3RVQDepthDecoder,
-            MiniMaxMusic3Transformer1DModel,
-            MiniMaxMusic3Vocoder,
-            MMAudioVAE,
-            MMAudioVocoder,
-            MochiTransformer3DModel,
-            ModelMixin,
-            MotifVideoTransformer3DModel,
-            MotionAdapter,
-            MultiAdapter,
-            MultiControlNetModel,
-            NucleusMoEImageTransformer2DModel,
-            OmniGenTransformer2DModel,
-            OvisImageTransformer2DModel,
-            PAN2Transformer3DModel,
-            ParallelConfig,
-            PH3ImageTextConnector,
-            PImageOSSTextConnector,
-            PixArtTransformer2DModel,
-            PriorTransformer,
-            PRXTransformer2DModel,
-            QwenImage21Transformer2DModel,
-            QwenImageControlNetModel,
-            QwenImageMultiControlNetModel,
-            QwenImageTransformer2DModel,
-            ReduxImageEncoder,
-            RFD4ProteinaAutoencoder,
-            RFD4ProteinaTransformer,
-            SanaControlNetModel,
-            SanaTransformer2DModel,
-            SanaVideoTransformer3DModel,
-            SanaWMLTX2RefinerTransformer3DModel,
-            SanaWMTransformer3DModel,
-            SD3ControlNetModel,
-            SD3MultiControlNetModel,
-            SD3Transformer2DModel,
-            SkyReelsV2Transformer3DModel,
-            SparseControlNetModel,
-            StableAudio3DiTModel,
-            StableAudio3DurationEmbedder,
-            StableAudioDiTModel,
-            StableAudioProjectionModel,
-            StableUnCLIPImageNormalizer,
-            T2IAdapter,
-            T5FilmDecoder,
-            TensorParallelConfig,
-            Transformer2DModel,
-            TransformerTemporalModel,
-            UNet1DModel,
-            UNet2DConditionModel,
-            UNet2DModel,
-            UNet3DConditionModel,
-            UNetControlNetXSModel,
-            UNetMotionModel,
-            UNetSpatioTemporalConditionModel,
-            UVit2DModel,
-            VQModel,
-            WanAnimate2Transformer3DModel,
-            WanAnimateTransformer3DModel,
-            WanTransformer3DModel,
-            WanVACETransformer3DModel,
-            ZImageControlNetModel,
-            ZImageTransformer2DModel,
-            attention_backend,
-        )
-        from .modular_pipelines import (
-            AutoPipelineBlocks,
-            ComponentsManager,
-            ComponentSpec,
-            ConditionalPipelineBlocks,
-            ConfigSpec,
-            InputParam,
-            LoopSequentialPipelineBlocks,
-            ModularPipeline,
-            ModularPipelineBlocks,
-            OutputParam,
-            SequentialPipelineBlocks,
-        )
-        from .optimization import (
-            get_constant_schedule,
-            get_constant_schedule_with_warmup,
-            get_cosine_schedule_with_warmup,
-            get_cosine_with_hard_restarts_schedule_with_warmup,
-            get_linear_schedule_with_warmup,
-            get_polynomial_decay_schedule_with_warmup,
-            get_scheduler,
-        )
-        from .pipelines import (
-            AudioPipelineOutput,
-            AutoPipelineForImage2Image,
-            AutoPipelineForInpainting,
-            AutoPipelineForText2Audio,
-            AutoPipelineForText2Image,
-            BlipDiffusionControlNetPipeline,
-            BlipDiffusionPipeline,
-            ConsistencyModelPipeline,
-            DanceDiffusionPipeline,
-            DDIMPipeline,
-            DDPMPipeline,
-            DiffusionPipeline,
-            DiTPipeline,
-            ImagePipelineOutput,
-            KarrasVePipeline,
-            LDMPipeline,
-            LDMSuperResolutionPipeline,
-            PNDMPipeline,
-            RePaintPipeline,
-            RFD4ProteinaPipeline,
-            ScoreSdeVePipeline,
-            StableDiffusionMixin,
-        )
-        from .quantizers import DiffusersQuantizer
-        from .schedulers import (
-            AmusedScheduler,
-            BlockRefinementScheduler,
-            BlockRefinementSchedulerOutput,
-            CMStochasticIterativeScheduler,
-            CogVideoXDDIMScheduler,
-            CogVideoXDPMScheduler,
-            DDIMInverseScheduler,
-            DDIMParallelScheduler,
-            DDIMScheduler,
-            DDPMParallelScheduler,
-            DDPMScheduler,
-            DDPMWuerstchenScheduler,
-            DEISMultistepScheduler,
-            DiscreteDDIMScheduler,
-            DiscreteDDIMSchedulerOutput,
-            DPMSolverMultistepInverseScheduler,
-            DPMSolverMultistepScheduler,
-            DPMSolverSinglestepScheduler,
-            EDMDPMSolverMultistepScheduler,
-            EDMEulerScheduler,
-            EntropyBoundScheduler,
-            EntropyBoundSchedulerOutput,
-            EulerAncestralDiscreteScheduler,
-            EulerDiscreteScheduler,
-            FlowMapEulerDiscreteScheduler,
-            FlowMatchEulerDiscreteScheduler,
-            FlowMatchHeunDiscreteScheduler,
-            FlowMatchLCMScheduler,
-            HeliosDMDScheduler,
-            HeliosScheduler,
-            HeunDiscreteScheduler,
-            IPNDMScheduler,
-            KarrasVeScheduler,
-            KDPM2AncestralDiscreteScheduler,
-            KDPM2DiscreteScheduler,
-            LCMScheduler,
-            LTXEulerAncestralRFScheduler,
-            MiniMaxH3Scheduler,
-            PiflowScheduler,
-            PNDMScheduler,
-            RePaintScheduler,
-            RFD4ProteinaScheduler,
-            SASolverScheduler,
-            SchedulerMixin,
-            SCMScheduler,
-            ScoreSdeVeScheduler,
-            TCDScheduler,
-            UnCLIPScheduler,
-            UniPCMultistepScheduler,
-            VQDiffusionScheduler,
-        )
-        from .training_utils import EMAModel
-        from .video_processor import VideoProcessor
+    from .guiders import (
+        AdaptiveProjectedGuidance,
+        AdaptiveProjectedMixGuidance,
+        AutoGuidance,
+        BaseGuidance,
+        ClassifierFreeGuidance,
+        ClassifierFreeZeroStarGuidance,
+        FrequencyDecoupledGuidance,
+        LTX2Guidance,
+        PerturbedAttentionGuidance,
+        SkipLayerGuidance,
+        SmoothedEnergyGuidance,
+        TangentialClassifierFreeGuidance,
+    )
+    from .hooks import (
+        FasterCacheConfig,
+        FirstBlockCacheConfig,
+        HookRegistry,
+        LayerSkipConfig,
+        MagCacheConfig,
+        PyramidAttentionBroadcastConfig,
+        SeaCacheConfig,
+        SmoothedEnergyGuidanceConfig,
+        TaylorSeerCacheConfig,
+        TextKVCacheConfig,
+        apply_faster_cache,
+        apply_first_block_cache,
+        apply_layer_skip,
+        apply_mag_cache,
+        apply_pyramid_attention_broadcast,
+        apply_sea_cache,
+        apply_taylorseer_cache,
+        apply_text_kv_cache,
+    )
+    from .image_processor import (
+        InpaintProcessor,
+        IPAdapterMaskProcessor,
+        PixArtImageProcessor,
+        VaeImageProcessor,
+        VaeImageProcessorLDM3D,
+    )
+    from .models import (
+        AceStepAudioTokenDetokenizer,
+        AceStepAudioTokenizer,
+        AceStepConditionEncoder,
+        AceStepTransformer1DModel,
+        AllegroTransformer3DModel,
+        AnimaTextConditioner,
+        AnyFlowFARTransformer3DModel,
+        AnyFlowTransformer3DModel,
+        AsymmetricAutoencoderKL,
+        AttentionBackendName,
+        AudioLDM2ProjectionModel,
+        AudioLDM2UNet2DConditionModel,
+        AuraFlowTransformer2DModel,
+        AutoencoderDC,
+        AutoencoderKL,
+        AutoencoderKLAllegro,
+        AutoencoderKLCogVideoX,
+        AutoencoderKLCosmos,
+        AutoencoderKLFlux2,
+        AutoencoderKLHunyuanImage,
+        AutoencoderKLHunyuanImageRefiner,
+        AutoencoderKLHunyuanVideo,
+        AutoencoderKLHunyuanVideo15,
+        AutoencoderKLKVAE,
+        AutoencoderKLKVAEAudio,
+        AutoencoderKLKVAEVideo,
+        AutoencoderKLLTX2Audio,
+        AutoencoderKLLTX2Video,
+        AutoencoderKLLTXVideo,
+        AutoencoderKLMagvit,
+        AutoencoderKLMiniMaxH3,
+        AutoencoderKLMiniMaxH3Audio,
+        AutoencoderKLMiniMaxH3Image,
+        AutoencoderKLMochi,
+        AutoencoderKLPH3Image,
+        AutoencoderKLPImageOSS,
+        AutoencoderKLQwenImage,
+        AutoencoderKLQwenImage21,
+        AutoencoderKLTemporalDecoder,
+        AutoencoderKLWan,
+        AutoencoderOobleck,
+        AutoencoderRAE,
+        AutoencoderSAME,
+        AutoencoderTiny,
+        AutoencoderVidTok,
+        AutoModel,
+        BriaFibo2Transformer2DModel,
+        BriaFiboTransformer2DModel,
+        BriaTransformer2DModel,
+        CacheMixin,
+        ChromaTransformer2DModel,
+        ChronoEditTransformer3DModel,
+        CLIPImageProjection,
+        CogVideoXTransformer3DModel,
+        CogView3PlusTransformer2DModel,
+        CogView4Transformer2DModel,
+        ConsisIDTransformer3DModel,
+        ConsistencyDecoderVAE,
+        ContextParallelConfig,
+        ControlNetModel,
+        ControlNetUnionModel,
+        ControlNetXSAdapter,
+        Cosmos3AVAEAudioTokenizer,
+        Cosmos3OmniTransformer,
+        CosmosControlNetModel,
+        CosmosTransformer3DModel,
+        DiTTransformer2DModel,
+        DreamLiteTransformer2DModel,
+        DreamLiteUNetModel,
+        EasyAnimateTransformer3DModel,
+        ErnieImageTransformer2DModel,
+        Flux2Transformer2DModel,
+        Flux3Transformer2DModel,
+        FluxControlNetModel,
+        FluxMultiControlNetModel,
+        FluxTransformer2DModel,
+        GlmImageTransformer2DModel,
+        HeliosTransformer3DModel,
+        HiDreamImageTransformer2DModel,
+        HunyuanDiT2DControlNetModel,
+        HunyuanDiT2DModel,
+        HunyuanDiT2DMultiControlNetModel,
+        HunyuanImageTransformer2DModel,
+        HunyuanVideo15Transformer3DModel,
+        HunyuanVideoFramepackTransformer3DModel,
+        HunyuanVideoTransformer3DModel,
+        I2VGenXLUNet,
+        Ideogram4Transformer2DModel,
+        JoyImageEditPlusTransformer3DModel,
+        JoyImageEditTransformer3DModel,
+        Kandinsky3UNet,
+        Kandinsky5Transformer3DModel,
+        Kandinsky6SRLatentUpscalerBank,
+        Kandinsky6SRTransformer3DModel,
+        Kandinsky6SRVAE,
+        Kandinsky6Transformer3DModel,
+        KandinskyS2VTransformer3DModel,
+        Krea2Transformer2DModel,
+        LatteTransformer3DModel,
+        LongCatAudioDiTTransformer,
+        LongCatAudioDiTVae,
+        LongCatImageTransformer2DModel,
+        LTX2LatentUpsamplerModel,
+        LTX2TextConnectors,
+        LTX2VideoDiffusionDecoderModel,
+        LTX2VideoTransformer3DModel,
+        LTX2Vocoder,
+        LTX2VocoderWithBWE,
+        LTXLatentUpsamplerModel,
+        LTXVideoTransformer3DModel,
+        Lumina2Transformer2DModel,
+        LuminaNextDiT2DModel,
+        MiniMaxH3ImageTransformer2DModel,
+        MiniMaxH3Transformer3DModel,
+        MiniMaxMusic3ConditionEncoder,
+        MiniMaxMusic3RVQDepthDecoder,
+        MiniMaxMusic3Transformer1DModel,
+        MiniMaxMusic3Vocoder,
+        MMAudioVAE,
+        MMAudioVocoder,
+        MochiTransformer3DModel,
+        ModelMixin,
+        MotifVideoTransformer3DModel,
+        MotionAdapter,
+        MultiAdapter,
+        MultiControlNetModel,
+        NucleusMoEImageTransformer2DModel,
+        OmniGenTransformer2DModel,
+        OvisImageTransformer2DModel,
+        PAN2Transformer3DModel,
+        ParallelConfig,
+        PH3ImageTextConnector,
+        PImageOSSTextConnector,
+        PixArtTransformer2DModel,
+        PriorTransformer,
+        PRXTransformer2DModel,
+        QwenImage21Transformer2DModel,
+        QwenImageControlNetModel,
+        QwenImageMultiControlNetModel,
+        QwenImageTransformer2DModel,
+        ReduxImageEncoder,
+        RFD4ProteinaAutoencoder,
+        RFD4ProteinaTransformer,
+        SanaControlNetModel,
+        SanaTransformer2DModel,
+        SanaVideoTransformer3DModel,
+        SanaWMLTX2RefinerTransformer3DModel,
+        SanaWMTransformer3DModel,
+        SD3ControlNetModel,
+        SD3MultiControlNetModel,
+        SD3Transformer2DModel,
+        SkyReelsV2Transformer3DModel,
+        SparseControlNetModel,
+        StableAudio3DiTModel,
+        StableAudio3DurationEmbedder,
+        StableAudioDiTModel,
+        StableAudioProjectionModel,
+        StableUnCLIPImageNormalizer,
+        T2IAdapter,
+        T5FilmDecoder,
+        TensorParallelConfig,
+        Transformer2DModel,
+        TransformerTemporalModel,
+        UNet1DModel,
+        UNet2DConditionModel,
+        UNet2DModel,
+        UNet3DConditionModel,
+        UNetControlNetXSModel,
+        UNetMotionModel,
+        UNetSpatioTemporalConditionModel,
+        UVit2DModel,
+        VQModel,
+        WanAnimate2Transformer3DModel,
+        WanAnimateTransformer3DModel,
+        WanTransformer3DModel,
+        WanVACETransformer3DModel,
+        ZImageControlNetModel,
+        ZImageTransformer2DModel,
+        attention_backend,
+    )
+    from .modular_pipelines import (
+        AutoPipelineBlocks,
+        ComponentsManager,
+        ComponentSpec,
+        ConditionalPipelineBlocks,
+        ConfigSpec,
+        InputParam,
+        LoopSequentialPipelineBlocks,
+        ModularPipeline,
+        ModularPipelineBlocks,
+        OutputParam,
+        SequentialPipelineBlocks,
+    )
+    from .optimization import (
+        get_constant_schedule,
+        get_constant_schedule_with_warmup,
+        get_cosine_schedule_with_warmup,
+        get_cosine_with_hard_restarts_schedule_with_warmup,
+        get_linear_schedule_with_warmup,
+        get_polynomial_decay_schedule_with_warmup,
+        get_scheduler,
+    )
+    from .pipelines import (
+        AudioPipelineOutput,
+        AutoPipelineForImage2Image,
+        AutoPipelineForInpainting,
+        AutoPipelineForText2Audio,
+        AutoPipelineForText2Image,
+        BlipDiffusionControlNetPipeline,
+        BlipDiffusionPipeline,
+        ConsistencyModelPipeline,
+        DanceDiffusionPipeline,
+        DDIMPipeline,
+        DDPMPipeline,
+        DiffusionPipeline,
+        DiTPipeline,
+        ImagePipelineOutput,
+        KarrasVePipeline,
+        LDMPipeline,
+        LDMSuperResolutionPipeline,
+        PNDMPipeline,
+        RePaintPipeline,
+        RFD4ProteinaPipeline,
+        ScoreSdeVePipeline,
+        StableDiffusionMixin,
+    )
+    from .quantizers import DiffusersQuantizer
+    from .schedulers import (
+        AmusedScheduler,
+        BlockRefinementScheduler,
+        BlockRefinementSchedulerOutput,
+        CMStochasticIterativeScheduler,
+        CogVideoXDDIMScheduler,
+        CogVideoXDPMScheduler,
+        DDIMInverseScheduler,
+        DDIMParallelScheduler,
+        DDIMScheduler,
+        DDPMParallelScheduler,
+        DDPMScheduler,
+        DDPMWuerstchenScheduler,
+        DEISMultistepScheduler,
+        DiscreteDDIMScheduler,
+        DiscreteDDIMSchedulerOutput,
+        DPMSolverMultistepInverseScheduler,
+        DPMSolverMultistepScheduler,
+        DPMSolverSinglestepScheduler,
+        EDMDPMSolverMultistepScheduler,
+        EDMEulerScheduler,
+        EntropyBoundScheduler,
+        EntropyBoundSchedulerOutput,
+        EulerAncestralDiscreteScheduler,
+        EulerDiscreteScheduler,
+        FlowMapEulerDiscreteScheduler,
+        FlowMatchEulerDiscreteScheduler,
+        FlowMatchHeunDiscreteScheduler,
+        FlowMatchLCMScheduler,
+        HeliosDMDScheduler,
+        HeliosScheduler,
+        HeunDiscreteScheduler,
+        IPNDMScheduler,
+        KarrasVeScheduler,
+        KDPM2AncestralDiscreteScheduler,
+        KDPM2DiscreteScheduler,
+        LCMScheduler,
+        LTXEulerAncestralRFScheduler,
+        MiniMaxH3Scheduler,
+        PiflowScheduler,
+        PNDMScheduler,
+        RePaintScheduler,
+        RFD4ProteinaScheduler,
+        SASolverScheduler,
+        SchedulerMixin,
+        SCMScheduler,
+        ScoreSdeVeScheduler,
+        TCDScheduler,
+        UnCLIPScheduler,
+        UniPCMultistepScheduler,
+        VQDiffusionScheduler,
+    )
+    from .training_utils import EMAModel
+    from .video_processor import VideoProcessor
 
     try:
-        if not (is_torch_available() and is_scipy_available()):
+        if not is_scipy_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from .utils.dummy_torch_and_scipy_objects import *  # noqa F403
+        from .utils.dummy_scipy_objects import *  # noqa F403
     else:
         from .schedulers import LMSDiscreteScheduler
 
     try:
-        if not (is_torch_available() and is_torchsde_available()):
+        if not is_torchsde_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from .utils.dummy_torch_and_torchsde_objects import *  # noqa F403
+        from .utils.dummy_torchsde_objects import *  # noqa F403
     else:
         from .schedulers import CosineDPMSolverMultistepScheduler, DPMSolverSDEScheduler
 
     try:
-        if not (is_torch_available() and is_transformers_available()):
+        if not is_transformers_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from .utils.dummy_torch_and_transformers_objects import *  # noqa F403
+        from .utils.dummy_transformers_objects import *  # noqa F403
     else:
         from .modular_pipelines import (
             AnimaAutoBlocks,
@@ -1853,39 +1744,39 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         )
 
     try:
-        if not (is_torch_available() and is_transformers_available() and is_sentencepiece_available()):
+        if not (is_transformers_available() and is_sentencepiece_available()):
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from .utils.dummy_torch_and_transformers_and_sentencepiece_objects import *  # noqa F403
+        from .utils.dummy_transformers_and_sentencepiece_objects import *  # noqa F403
     else:
         from .pipelines import KolorsImg2ImgPipeline, KolorsPAGPipeline, KolorsPipeline
 
     try:
-        if not (is_torch_available() and is_transformers_available() and is_opencv_available()):
+        if not (is_transformers_available() and is_opencv_available()):
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from .utils.dummy_torch_and_transformers_and_opencv_objects import *  # noqa F403
+        from .utils.dummy_transformers_and_opencv_objects import *  # noqa F403
     else:
         from .pipelines import ConsisIDPipeline
 
     try:
-        if not (is_torch_available() and is_librosa_available()):
+        if not is_librosa_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from .utils.dummy_torch_and_librosa_objects import *  # noqa F403
+        from .utils.dummy_librosa_objects import *  # noqa F403
     else:
         from .pipelines import AudioDiffusionPipeline, Mel
 
     try:
-        if not (is_transformers_available() and is_torch_available() and is_note_seq_available()):
+        if not (is_transformers_available() and is_note_seq_available()):
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from .utils.dummy_transformers_and_torch_and_note_seq_objects import *  # noqa F403
+        from .utils.dummy_transformers_and_note_seq_objects import *  # noqa F403
     else:
         from .pipelines import SpectrogramDiffusionPipeline
 
     try:
-        if not (is_note_seq_available()):
+        if not is_note_seq_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
         from .utils.dummy_note_seq_objects import *  # noqa F403

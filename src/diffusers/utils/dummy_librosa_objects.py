@@ -3,30 +3,30 @@ from ..utils import DummyObject, requires_backends
 
 
 class AudioDiffusionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "librosa"]
+    _backends = ["librosa"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "librosa"])
+        requires_backends(self, ["librosa"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "librosa"])
+        requires_backends(cls, ["librosa"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "librosa"])
+        requires_backends(cls, ["librosa"])
 
 
 class Mel(metaclass=DummyObject):
-    _backends = ["torch", "librosa"]
+    _backends = ["librosa"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "librosa"])
+        requires_backends(self, ["librosa"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "librosa"])
+        requires_backends(cls, ["librosa"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "librosa"])
+        requires_backends(cls, ["librosa"])

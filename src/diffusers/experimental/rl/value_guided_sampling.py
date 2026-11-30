@@ -18,7 +18,7 @@ import tqdm
 
 from ...models.unets.unet_1d import UNet1DModel
 from ...pipelines import DiffusionPipeline
-from ...utils.dummy_pt_objects import DDPMScheduler
+from ...schedulers import DDPMScheduler
 from ...utils.torch_utils import randn_tensor
 
 

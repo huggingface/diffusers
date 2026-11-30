@@ -14,13 +14,12 @@ from ...utils import (
     get_module_from_name,
     is_accelerate_available,
     is_gguf_available,
-    is_torch_available,
     logging,
 )
 from ...utils.torch_utils import get_device
 
 
-if is_torch_available() and is_gguf_available():
+if is_gguf_available():
     import torch
 
     from .utils import (

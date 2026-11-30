@@ -20,15 +20,13 @@ https://github.com/huggingface/transformers/blob/52cb4034ada381fe1ffe8d428a1076e
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
 
-from ..utils import is_torch_available
 from .quantization_config import QuantizationConfigMixin
 
 
 if TYPE_CHECKING:
     from ..models.modeling_utils import ModelMixin
 
-if is_torch_available():
-    import torch
+import torch
 
 
 class DiffusersQuantizer(ABC):

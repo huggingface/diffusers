@@ -21,18 +21,15 @@ from typing import Any
 
 import numpy as np
 
-from .import_utils import is_torch_available
-
 
 def is_tensor(x) -> bool:
     """
     Tests if `x` is a `torch.Tensor` or `np.ndarray`.
     """
-    if is_torch_available():
-        import torch
+    import torch
 
-        if isinstance(x, torch.Tensor):
-            return True
+    if isinstance(x, torch.Tensor):
+        return True
 
     return isinstance(x, np.ndarray)
 
@@ -53,15 +50,14 @@ class BaseOutput(OrderedDict):
         This is necessary to synchronize gradients when using `torch.nn.parallel.DistributedDataParallel` with
         `static_graph=True` with modules that output `ModelOutput` subclasses.
         """
-        if is_torch_available():
-            import torch.utils._pytree
+        import torch.utils._pytree
 
-            torch.utils._pytree.register_pytree_node(
-                cls,
-                torch.utils._pytree._dict_flatten,
-                lambda values, context: cls(**torch.utils._pytree._dict_unflatten(values, context)),
-                serialized_type_name=f"{cls.__module__}.{cls.__name__}",
-            )
+        torch.utils._pytree.register_pytree_node(
+            cls,
+            torch.utils._pytree._dict_flatten,
+            lambda values, context: cls(**torch.utils._pytree._dict_unflatten(values, context)),
+            serialized_type_name=f"{cls.__module__}.{cls.__name__}",
+        )
 
     def __post_init__(self) -> None:
         class_fields = fields(self)

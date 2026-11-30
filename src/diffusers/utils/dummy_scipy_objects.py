@@ -2,16 +2,16 @@
 from ..utils import DummyObject, requires_backends
 
 
-class BFLQuantizationConfig(metaclass=DummyObject):
-    _backends = ["torch"]
+class LMSDiscreteScheduler(metaclass=DummyObject):
+    _backends = ["scipy"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch"])
+        requires_backends(self, ["scipy"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch"])
+        requires_backends(cls, ["scipy"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch"])
+        requires_backends(cls, ["scipy"])

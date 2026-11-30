@@ -19,13 +19,12 @@ https://github.com/huggingface/transformers/blob/c409cd81777fb27aadc043ed3d8339d
 import inspect
 from inspect import signature
 
-from ...utils import is_accelerate_available, is_bitsandbytes_available, is_torch_available, logging
+import torch
+import torch.nn as nn
+
+from ...utils import is_accelerate_available, is_bitsandbytes_available, logging
 from ..quantization_config import QuantizationMethod
 
-
-if is_torch_available():
-    import torch
-    import torch.nn as nn
 
 if is_bitsandbytes_available():
     import bitsandbytes as bnb

@@ -29,7 +29,6 @@ from ..utils import (
     is_optimum_quanto_available,
     is_peft_available,
     is_safetensors_available,
-    is_torch_available,
     is_torchao_available,
     is_transformers_available,
     is_xformers_available,
@@ -73,11 +72,10 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
 
         pt_version = "not installed"
         pt_cuda_available = "NA"
-        if is_torch_available():
-            import torch
+        import torch
 
-            pt_version = torch.__version__
-            pt_cuda_available = torch.cuda.is_available()
+        pt_version = torch.__version__
+        pt_cuda_available = torch.cuda.is_available()
 
         transformers_version = "not installed"
         if is_transformers_available():

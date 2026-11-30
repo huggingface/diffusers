@@ -5,7 +5,6 @@ from ....utils import (
     OptionalDependencyNotAvailable,
     _LazyModule,
     get_objects_from_module,
-    is_torch_available,
     is_transformers_available,
 )
 
@@ -14,12 +13,12 @@ _dummy_objects = {}
 _import_structure = {}
 
 try:
-    if not (is_transformers_available() and is_torch_available()):
+    if not is_transformers_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from ....utils import dummy_torch_and_transformers_objects  # noqa F403
+    from ....utils import dummy_transformers_objects  # noqa F403
 
-    _dummy_objects.update(get_objects_from_module(dummy_torch_and_transformers_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_transformers_objects))
 else:
     _import_structure["pipeline_output"] = ["TextToVideoSDPipelineOutput"]
     _import_structure["pipeline_text_to_video_synth"] = ["TextToVideoSDPipeline"]
@@ -30,10 +29,10 @@ else:
 
 if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     try:
-        if not (is_transformers_available() and is_torch_available()):
+        if not is_transformers_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from ....utils.dummy_torch_and_transformers_objects import *  # noqa F403
+        from ....utils.dummy_transformers_objects import *  # noqa F403
     else:
         from .pipeline_output import TextToVideoSDPipelineOutput
         from .pipeline_text_to_video_synth import TextToVideoSDPipeline

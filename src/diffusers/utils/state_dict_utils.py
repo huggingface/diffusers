@@ -18,12 +18,9 @@ State dict utilities: utility methods for converting state dicts easily
 import enum
 from typing import Any
 
-from .import_utils import is_torch_available
+import torch
+
 from .logging import get_logger
-
-
-if is_torch_available():
-    import torch
 
 
 logger = get_logger(__name__)

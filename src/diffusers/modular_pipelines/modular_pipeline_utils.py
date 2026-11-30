@@ -25,13 +25,12 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from ..configuration_utils import ConfigMixin, FrozenDict
 from ..loaders.single_file_utils import _is_single_file_path_or_url
-from ..utils import DIFFUSERS_LOAD_ID_FIELDS, _resolve_dtype, is_sdnq_available, is_torch_available, logging
+from ..utils import DIFFUSERS_LOAD_ID_FIELDS, _resolve_dtype, is_sdnq_available, logging
 from ..utils.constants import DIFFUSERS_SDNQ_TRANSFORMERS
 from ..utils.import_utils import _is_distribution_installed
 
 
-if is_torch_available():
-    pass
+pass
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
