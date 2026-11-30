@@ -36,6 +36,11 @@ def _check_combined_mesh(rank, world_size, rendezvous, include_tp):
                     context_parallel_config=ContextParallelConfig(ulysses_degree=2, mesh=mesh),
                     tensor_parallel_config=TensorParallelConfig(tp_degree=2),
                 )
+            with pytest.raises(ValueError, match="exceeds the world size"):
+                ParallelConfig(
+                    context_parallel_config=ContextParallelConfig(ulysses_degree=2),
+                    tensor_parallel_config=TensorParallelConfig(tp_degree=2),
+                )
             return
 
         config = ParallelConfig(

@@ -1735,13 +1735,6 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         # Validate before installing hooks so a failed setup leaves the model usable.
         if cp_config is not None and tp_config is not None:
             tp_degree = tp_config._tp_degree
-            requested = cp_config.ring_degree * cp_config.ulysses_degree * tp_degree
-            if requested > world_size:
-                raise ValueError(
-                    f"Combining context and tensor parallelism needs `ring_degree` ({cp_config.ring_degree}) * "
-                    f"`ulysses_degree` ({cp_config.ulysses_degree}) * `tp_degree` ({tp_degree}) = {requested} "
-                    f"devices, which exceeds the world size ({world_size})."
-                )
             num_heads = getattr(self.config, "num_attention_heads", None)
             divisor = tp_degree * cp_config.ulysses_degree
             if num_heads is not None and not cp_config.ulysses_anything and num_heads % divisor != 0:

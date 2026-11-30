@@ -236,6 +236,16 @@ class ParallelConfig:
                         f"{dim_names}). Leave `mesh` unset to have it built from `ring_degree`/`ulysses_degree`/"
                         f"`tp_degree`."
                     )
+            elif dist.is_available() and dist.is_initialized():
+                # Without a process group the world size is unknown, and `init_device_mesh` raises later instead.
+                world_size = dist.get_world_size()
+                requested = cp_config.ring_degree * cp_config.ulysses_degree * tp_config.tp_degree
+                if requested > world_size:
+                    raise ValueError(
+                        f"Combining context and tensor parallelism needs `ring_degree` ({cp_config.ring_degree}) * "
+                        f"`ulysses_degree` ({cp_config.ulysses_degree}) * `tp_degree` ({tp_config.tp_degree}) = "
+                        f"{requested} devices, which exceeds the world size ({world_size})."
+                    )
 
     @property
     def _is_combined(self) -> bool:
