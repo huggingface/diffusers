@@ -100,7 +100,7 @@ transformer.to(device)
 transformer.enable_parallelism(config=TensorParallelConfig(tp_degree=world_size))
 ```
 
-The LoRA must be fused before the model is sharded, so the model is sharded in memory with [`~ModelMixin.enable_parallelism`] rather than loaded with `parallel_config`, and every rank needs memory for the full checkpoint. The adapter can't be changed after sharding. To use another adapter, load the model again.
+The LoRA must be fused before the model is sharded, so the model is sharded in memory with [`~ModelMixin.enable_parallelism`] rather than loaded with `parallel_config`, and every rank needs memory for the full checkpoint. The adapter can't be changed after sharding yet. To use another adapter, load the model again.
 
 ## Limitations
 
