@@ -475,7 +475,6 @@ class PRXBlock(nn.Module):
         temb: torch.Tensor,
         image_rotary_emb: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
-        attention_kwargs: dict[str, Any] | None = None,
         **kwargs: dict[str, Any],
     ) -> torch.Tensor:
         r"""
@@ -493,9 +492,6 @@ class PRXBlock(nn.Module):
                 Rotary positional embeddings applied inside attention.
             attention_mask (`torch.Tensor`, *optional*):
                 Boolean mask for text tokens of shape `(B, L_txt)`, where `0` marks padding.
-            attention_kwargs (`dict`, *optional*):
-                Arguments for the attention processor. An explicit `attention_mask` takes precedence over a mask in
-                this dictionary.
             **kwargs:
                 Additional keyword arguments for API compatibility.
 
@@ -510,15 +506,12 @@ class PRXBlock(nn.Module):
 
         hidden_states_mod = (1 + attn_scale) * self.img_pre_norm(hidden_states) + attn_shift
 
-        processor_kwargs = {
-            **(attention_kwargs or {}),
-            "hidden_states": hidden_states_mod,
-            "encoder_hidden_states": encoder_hidden_states,
-            "image_rotary_emb": image_rotary_emb,
-        }
-        if attention_mask is not None:
-            processor_kwargs["attention_mask"] = attention_mask
-        attn_out = self.attention(**processor_kwargs)
+        attn_out = self.attention(
+            hidden_states=hidden_states_mod,
+            encoder_hidden_states=encoder_hidden_states,
+            attention_mask=attention_mask,
+            image_rotary_emb=image_rotary_emb,
+        )
 
         hidden_states = hidden_states + attn_gate * attn_out
 
@@ -820,8 +813,7 @@ class PRXTransformer2DModel(ModelMixin, ConfigMixin, AttentionMixin):
             attention_mask (`torch.Tensor`, *optional*):
                 Boolean mask of shape `(B, L_txt)`, where `0` marks padding in the text sequence.
             attention_kwargs (`dict`, *optional*):
-                Arguments for the attention processors. The default processor accepts `attention_mask` in the same
-                text-only format as the explicit `attention_mask` parameter, which takes precedence if provided.
+                Additional arguments passed to attention layers.
             return_dict (`bool`, *optional*, defaults to `True`):
                 Whether to return a `Transformer2DModelOutput` or a tuple.
 
@@ -862,7 +854,6 @@ class PRXTransformer2DModel(ModelMixin, ConfigMixin, AttentionMixin):
                     vec,
                     pe,
                     attention_mask,
-                    attention_kwargs,
                 )
             else:
                 img = block(
@@ -871,7 +862,6 @@ class PRXTransformer2DModel(ModelMixin, ConfigMixin, AttentionMixin):
                     temb=vec,
                     image_rotary_emb=pe,
                     attention_mask=attention_mask,
-                    attention_kwargs=attention_kwargs,
                 )
 
         # Final layer and convert back to image

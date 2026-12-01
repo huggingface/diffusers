@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import inspect
 import math
 from typing import Any
 
@@ -277,15 +276,6 @@ class HeliosAttention(torch.nn.Module, AttentionModuleMixin):
         original_context_length: int = None,
         **kwargs,
     ) -> torch.Tensor:
-        if kwargs:
-            parameters = inspect.signature(self.processor.__call__).parameters
-            if not any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
-                unused_kwargs = [name for name in kwargs if name not in parameters]
-                if unused_kwargs:
-                    logger.warning(
-                        f"attention_kwargs {unused_kwargs} are not expected by {self.processor.__class__.__name__} and will be ignored."
-                    )
-                kwargs = {name: value for name, value in kwargs.items() if name in parameters}
         return self.processor(
             self,
             hidden_states,
@@ -442,7 +432,6 @@ class HeliosTransformerBlock(nn.Module):
         temb: torch.Tensor,
         rotary_emb: torch.Tensor,
         original_context_length: int = None,
-        attention_kwargs: dict[str, Any] | None = None,
     ) -> torch.Tensor:
         if temb.ndim == 4:
             shift_msa, scale_msa, gate_msa, c_shift_msa, c_scale_msa, c_gate_msa = (
@@ -462,17 +451,12 @@ class HeliosTransformerBlock(nn.Module):
 
         # 1. Self-attention
         norm_hidden_states = (self.norm1(hidden_states.float()) * (1 + scale_msa) + shift_msa).type_as(hidden_states)
-        self_attention_kwargs = {
-            name: value
-            for name, value in (attention_kwargs or {}).items()
-            if name
-            not in ("attn", "hidden_states", "encoder_hidden_states", "rotary_emb", "original_context_length", "scale")
-        }
         attn_output = self.attn1(
             norm_hidden_states,
-            rotary_emb=rotary_emb,
-            original_context_length=original_context_length,
-            **self_attention_kwargs,
+            None,
+            None,
+            rotary_emb,
+            original_context_length,
         )
         hidden_states = (hidden_states.float() + attn_output * gate_msa).type_as(hidden_states)
 
@@ -719,10 +703,9 @@ class HeliosTransformer3DModel(
                 Whether or not to return a [`~models.transformer_2d.Transformer2DModelOutput`] instead of a plain
                 tuple.
             attention_kwargs (`dict`, *optional*):
-                Arguments for the video self-attention processors. The default processor accepts `attention_mask`, a
-                boolean key-padding mask of shape `(batch_size, 1, 1, num_video_tokens)` with `True` for valid keys.
-                Supply the complete sequence in long, mid, short history, then current video patch order. An optional
-                `scale` is applied to the LoRA layers.
+                A kwargs dictionary that if specified is passed along to the `AttentionProcessor` as defined under
+                `self.processor` in
+                [diffusers.models.attention_processor](https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/attention_processor.py).
 
         Returns:
             If `return_dict` is True, an [`~models.transformer_2d.Transformer2DModelOutput`] is returned, otherwise a
@@ -848,7 +831,6 @@ class HeliosTransformer3DModel(
                     timestep_proj,
                     rotary_emb,
                     original_context_length,
-                    attention_kwargs,
                 )
         else:
             for block in self.blocks:
@@ -858,7 +840,6 @@ class HeliosTransformer3DModel(
                     timestep_proj,
                     rotary_emb,
                     original_context_length,
-                    attention_kwargs=attention_kwargs,
                 )
 
         # 7. Normalization

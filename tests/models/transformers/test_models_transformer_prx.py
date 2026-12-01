@@ -13,7 +13,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import pytest
 import torch
 
 from diffusers.models.transformers.transformer_prx import PRXTransformer2DModel
@@ -82,37 +81,7 @@ class PRXTransformerTesterConfig(BaseModelTesterConfig):
 
 
 class TestPRXTransformer(PRXTransformerTesterConfig, ModelTesterMixin):
-    @pytest.mark.parametrize("gradient_checkpointing", [False, True])
-    def test_attention_kwargs_preserve_text_mask(self, gradient_checkpointing):
-        init_dict = {
-            **self.get_init_dict(),
-            "hidden_size": 32,
-            "num_heads": 2,
-            "depth": 1,
-            "mlp_ratio": 1.0,
-            "axes_dim": [8, 8],
-        }
-        model = self.model_class(**init_dict).to(torch_device)
-        if gradient_checkpointing:
-            model.enable_gradient_checkpointing()
-        inputs = self.get_dummy_inputs()
-        text_mask = torch.ones_like(inputs["encoder_hidden_states"][..., 0], dtype=torch.bool)
-        text_mask[..., :8] = False
-
-        with torch.no_grad():
-            hidden_size = init_dict["hidden_size"]
-            model.blocks[0].modulation.lin.bias[2 * hidden_size : 3 * hidden_size].fill_(1)
-            expected = model(**inputs, attention_mask=text_mask).sample
-            unmasked = model(**inputs).sample
-            explicit_mask = model(
-                **inputs, attention_mask=text_mask, attention_kwargs={"attention_mask": torch.ones_like(text_mask)}
-            ).sample
-
-        actual = model(**inputs, attention_kwargs={"attention_mask": text_mask}).sample
-        torch.testing.assert_close(actual, expected)
-        torch.testing.assert_close(explicit_mask, expected)
-        assert not torch.allclose(unmasked, expected)
-        actual.square().mean().backward()
+    pass
 
 
 class TestPRXTransformerTraining(PRXTransformerTesterConfig, TrainingTesterMixin):

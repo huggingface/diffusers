@@ -63,8 +63,8 @@ class MyModelAttention(nn.Module, AttentionModuleMixin):
         self.to_out = nn.ModuleList([nn.Linear(heads * dim_head, query_dim), nn.Dropout(0.0)])
         self.set_processor(MyModelAttnProcessor())
 
-    def forward(self, hidden_states, **attention_kwargs):
-        return self.processor(self, hidden_states, **attention_kwargs)
+    def forward(self, hidden_states, attention_mask=None, **kwargs):
+        return self.processor(self, hidden_states, attention_mask, **kwargs)
 ```
 
 ### Attention masks
@@ -75,12 +75,6 @@ What you pass as `attn_mask=` to `dispatch_attention_fn` determines which backen
 - **Padding mask → bool `(B, L)` or `(B, 1, 1, L)`.** Only pass when the batch actually contains padding. If all sequences are the same length and padded to max length, set the mask to `None` — many backends (flash, sage, aiter) raise `ValueError` on any non-None mask, and even SDPA-based backends pay unnecessary overhead processing a no-op mask. See `pipeline_qwenimage.py` `encode_prompt` for the pattern: `if mask.all(): mask = None`. Some models are also trained without a mask — pass `None` for these even when padding is present (SD, Flux etc). When a mask is needed, use bool format — it stays compatible with the `*_varlen` kernels via `_normalize_attn_mask` (`attention_dispatch.py:639`), which reduces bool masks to `cu_seqlens`. Dense additive-float masks *cannot* be reduced this way and so lose the varlen path.
 - **Other mask types (structural, BlockMask, etc.)** — if the model requires a different mask pattern, figure out how to support as many backends as possible (e.g. use `window_size` kwarg for sliding window on flash, `BlockMask` for Flex) and document which backends are supported for that model.
 - **Don't declare `attention_mask` (or `encoder_hidden_states_mask`) in the forward signature if you ignore it.** "For API stability with other transformers" is not a reason; readers assume a declared param is honored, and downstream pipelines will pass padding masks that silently get dropped. Some existing models in the repo carry unused mask params for historical reasons — e.g. `QwenDoubleStreamAttnProcessor2_0.__call__` declares `encoder_hidden_states_mask` but never reads it (the joint mask is routed through `attention_mask` instead), and the block-level forward in `transformer_qwenimage.py` declares it but always receives `None`. This is a legacy behavior and should not be replicated in new models.
-
-For an optional caller-supplied processor mask, use `attention_kwargs={"attention_mask": mask}` (or the model's
-existing `joint_attention_kwargs` or `cross_attention_kwargs`). Forward the kwargs to the relevant blocks and
-processors in both regular and gradient-checkpointed calls. Route the mask only to the attention stream whose key
-sequence it describes, and keep model-built masks and existing model inputs working. Consume LoRA `scale` before
-calling the processor.
 
 ### Grouped-query attention
 

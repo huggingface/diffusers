@@ -119,39 +119,6 @@ class WanVACETransformer3DTesterConfig(BaseModelTesterConfig):
 class TestWanVACETransformer3D(WanVACETransformer3DTesterConfig, ModelTesterMixin):
     """Core model tests for Wan VACE Transformer 3D."""
 
-    @pytest.mark.parametrize("gradient_checkpointing", [False, True])
-    def test_attention_kwargs_masks_main_and_control_video_tokens(self, gradient_checkpointing):
-        model = self.model_class(**self.get_init_dict()).to(torch_device)
-        model.set_attention_backend("native")
-        if gradient_checkpointing:
-            model.enable_gradient_checkpointing()
-
-        inputs = self.get_dummy_inputs()
-        patch_frames, patch_height, patch_width = model.config.patch_size
-        inputs["control_hidden_states"] = inputs["control_hidden_states"][:, :, :patch_frames]
-        num_video_tokens = inputs["hidden_states"][0, 0].numel() // (patch_frames * patch_height * patch_width)
-        attention_mask = torch.ones((1, 1, 1, num_video_tokens), dtype=torch.bool, device=torch_device)
-        attention_mask[..., 0] = False
-        attention_kwargs = {"attention_mask": attention_mask}
-
-        with torch.no_grad():
-            expected = model(**inputs, attention_kwargs=attention_kwargs).sample[:, :, patch_frames:]
-            expected_unmasked = model(**inputs).sample[:, :, patch_frames:]
-
-        for input_name in ("hidden_states", "control_hidden_states"):
-            perturbed = inputs[input_name].clone()
-            perturbed[:, :, :patch_frames, :patch_height, :patch_width] += 10
-            perturbed.requires_grad_()
-            perturbed_inputs = {**inputs, input_name: perturbed}
-            with torch.no_grad():
-                unmasked = model(**perturbed_inputs).sample[:, :, patch_frames:]
-                assert (unmasked - expected_unmasked).abs().max() > 1e-4
-
-            output = model(**perturbed_inputs, attention_kwargs=attention_kwargs).sample[:, :, patch_frames:]
-            torch.testing.assert_close(output, expected)
-            output.square().mean().backward()
-            assert torch.count_nonzero(perturbed.grad[:, :, :patch_frames, :patch_height, :patch_width]) == 0
-
     def test_model_parallelism(self, tmp_path):
         # Skip: Device mismatch between cuda:0 and cuda:1 in VACE control flow
         pytest.skip("Model parallelism not yet supported for WanVACE")

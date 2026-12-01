@@ -13,7 +13,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import pytest
 import torch
 
 from diffusers import ConsisIDTransformer3DModel
@@ -105,32 +104,7 @@ class ConsisIDTransformerTesterConfig(BaseModelTesterConfig):
 
 
 class TestConsisIDTransformer(ConsisIDTransformerTesterConfig, ModelTesterMixin):
-    @pytest.mark.parametrize("gradient_checkpointing", [False, True])
-    def test_attention_kwargs_mask_joint_attention(self, gradient_checkpointing):
-        model = self.model_class(**self.get_init_dict()).to(torch_device)
-        if gradient_checkpointing:
-            model.enable_gradient_checkpointing()
-
-        inputs = self.get_dummy_inputs(batch_size=1)
-        _, num_frames, _, height, width = inputs["hidden_states"].shape
-        patch_size = model.config.patch_size
-        num_video_tokens = num_frames * (height // patch_size) * (width // patch_size)
-        num_text_tokens = inputs["encoder_hidden_states"].shape[1]
-        attention_mask = torch.ones(1, 1, 1, num_text_tokens + num_video_tokens, dtype=torch.bool, device=torch_device)
-        attention_mask[..., 0] = False
-        attention_kwargs = {"attention_mask": attention_mask}
-
-        encoder_hidden_states = inputs["encoder_hidden_states"].clone()
-        encoder_hidden_states[:, 0, 0] += 20
-        changed_inputs = {**inputs, "encoder_hidden_states": encoder_hidden_states}
-
-        with torch.no_grad():
-            expected = model(**inputs, attention_kwargs=attention_kwargs).sample
-            unmasked = model(**changed_inputs).sample
-        actual = model(**changed_inputs, attention_kwargs=attention_kwargs).sample
-        torch.testing.assert_close(actual, expected)
-        assert not torch.allclose(unmasked, expected)
-        actual.square().mean().backward()
+    pass
 
 
 class TestConsisIDTransformerMemory(ConsisIDTransformerTesterConfig, MemoryTesterMixin):

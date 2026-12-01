@@ -136,34 +136,6 @@ class HeliosTransformer3DTesterConfig(BaseModelTesterConfig):
 class TestHeliosTransformer3D(HeliosTransformer3DTesterConfig, ModelTesterMixin):
     """Core model tests for Helios Transformer 3D."""
 
-    @pytest.mark.parametrize("gradient_checkpointing", [False, True])
-    def test_attention_kwargs_mask_video_history(self, gradient_checkpointing):
-        model = self.model_class(**self.get_init_dict()).to(torch_device)
-        model.set_attention_backend("native")
-        if gradient_checkpointing:
-            model.enable_gradient_checkpointing()
-
-        inputs = {**self.get_dummy_inputs(), "latents_history_mid": None, "latents_history_long": None}
-        history = inputs["latents_history_short"]
-        _, _, num_frames, height, width = inputs["hidden_states"].shape
-        patch_frames, patch_height, patch_width = model.config.patch_size
-        tokens_per_frame = (height // patch_height) * (width // patch_width)
-        history_tokens = (history.shape[2] // patch_frames) * tokens_per_frame
-        current_tokens = (num_frames // patch_frames) * tokens_per_frame
-        attention_mask = torch.arange(history_tokens + current_tokens, device=torch_device) >= history_tokens
-        attention_kwargs = {"attention_mask": attention_mask[None, None, None, :]}
-        changed_history = (-history).requires_grad_()
-        changed_inputs = {**inputs, "latents_history_short": changed_history}
-
-        with torch.no_grad():
-            expected = model(**inputs, attention_kwargs=attention_kwargs).sample
-            unmasked = model(**changed_inputs).sample
-        actual = model(**changed_inputs, attention_kwargs=attention_kwargs).sample
-        torch.testing.assert_close(actual, expected)
-        assert not torch.allclose(unmasked, expected)
-        actual.square().mean().backward()
-        torch.testing.assert_close(changed_history.grad, torch.zeros_like(changed_history))
-
 
 class TestHeliosTransformer3DMemory(HeliosTransformer3DTesterConfig, MemoryTesterMixin):
     """Memory optimization tests for Helios Transformer 3D."""
