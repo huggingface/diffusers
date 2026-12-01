@@ -791,7 +791,7 @@ class TensorParallelTPUTesterMixin:
     tp_world_size = 4
 
     def test_tensor_parallel_tpu_inference(self, atol=1e-3, rtol=1e-3):
-        from torch_tpu._internal.distributed.launchers.singlehost_wrapper import prepare_tpu_environment
+        from torch.tpu import distributed as tpu_distributed
         from torch_tpu._internal.utils import hardware
 
         if getattr(self.model_class, "_tp_plan", None) is None:
@@ -814,7 +814,7 @@ class TensorParallelTPUTesterMixin:
         tpu_env = ("TORCH_TPU_TOPOLOGY", "TORCH_TPU_SLICEBUILDER_ADDRESSES")
         for key in tpu_env:
             os.environ.pop(key, None)
-        prepare_tpu_environment(world_size)
+        tpu_distributed.set_tpu_launch_env(nproc_per_node=world_size)
         return_dict = mp.Manager().dict()
         try:
             mp.spawn(
@@ -846,7 +846,7 @@ class TensorParallelTPUTesterMixin:
     @pytest.mark.parametrize("parallelism", ["tensor_parallel", "tensor_parallel_submesh"], ids=["mesh", "submesh"])
     def test_tensor_parallel_tpu_rng_sync(self, tmp_path, parallelism, loading, atol=2e-2, rtol=2e-2):
         """Loading with a TP config gives every rank of the TP mesh the same default RNG, and only those ranks."""
-        from torch_tpu._internal.distributed.launchers.singlehost_wrapper import prepare_tpu_environment
+        from torch.tpu import distributed as tpu_distributed
         from torch_tpu._internal.utils import hardware
 
         world_size = self.tp_world_size
@@ -856,7 +856,7 @@ class TensorParallelTPUTesterMixin:
         tpu_env = ("TORCH_TPU_TOPOLOGY", "TORCH_TPU_SLICEBUILDER_ADDRESSES")
         for key in tpu_env:
             os.environ.pop(key, None)
-        prepare_tpu_environment(world_size)
+        tpu_distributed.set_tpu_launch_env(nproc_per_node=world_size)
         try:
             # Inputs, and so the reference, stay on CPU: touching the TPU here would bind every chip to this process.
             _check_parallel_rng_sync(
