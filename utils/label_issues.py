@@ -56,17 +56,16 @@ uses diffusers.
   A real checkpoint is one that people actually use, such as released weights or a published fine-tune or LoRA. \
 A checkpoint made for testing is not real, for example `hf-internal-testing/tiny-*` or one built with random \
 weights.
-  Note: a reproduction with random tensors or a dummy checkpoint is fine when it comes on top of a failure shown \
-with a real checkpoint, as extra analysis, or when the issue explains why a real one cannot be given.
+  Note: a reproduction with random tensors or a dummy checkpoint is fine as additional information, next to a \
+failure shown with a real checkpoint. It does not replace one.
   A user-facing bug gets exactly one of these three labels, listed from highest to lowest priority:
   - "user-facing: official-example": the reporter ran an example we provide, without changes: a snippet from the \
 diffusers docs, a pipeline docstring example, or the usage snippet on a model card.
   - "user-facing: common": the reporter's own code, with a setup that many users would run.
   - "user-facing: less-common": the reporter's own code, with a setup that few users would run, such as a rarely \
-used config option or an unusual combination of components or arguments. Use what you know about the \
-library to judge this, such as which dtype, scheduler and options a model is normally run with. Examples: running \
-a model in float16 when all of its documented examples use bfloat16; running Flux with `UniPCMultistepScheduler` \
-instead of the `FlowMatchEulerDiscreteScheduler` its checkpoints ship with.
+used config option or an unusual combination of components or arguments. Use your own knowledge and judgement. \
+For example, a pipeline usually comes with a recommended dtype, so running a bfloat16 model in float16 is less \
+common.
 - regression: something that worked in an earlier version no longer works. Evidence: the issue says it used to \
 work, names the version it last worked in, or names the commit or PR that changed the behavior. A failing \
 example on its own is not a regression, since it may never have worked. Use this together with a user-facing \
@@ -75,11 +74,8 @@ label, or on its own.
 Additional rules:
 - If the issue is a bug and does not contain a Python code block (``` delimited) that reproduces the issue, include the label "needs-code-example".
 - If the issue is a bug and says the problem came up in real use, for example in a Context section, but its \
-reproduction only uses random weights, toy configs or made-up inputs and the issue does not show the failure with a \
-real checkpoint, include the label "needs-real-example" and do not apply a user-facing label. Describing a real \
-run in words, without its code or its output, does not count as showing it. Do not apply "needs-real-example" when \
-the issue gives the error or output from the real run and explains why the reproduction is reduced, for example \
-because the failure is intermittent or depends on a device.
+reproduction only uses random weights, toy configs or made-up inputs, include the label "needs-real-example" and \
+do not apply a user-facing label. Describing the real run in words does not count as showing it.
 
 Respond with ONLY a JSON object with three fields:
 - "labels": a list of label strings from the categories above
