@@ -42,7 +42,7 @@ Component labels:
 
 Feature labels:
 - quantization: Related to model quantization
-- compile: Related to torch.compile
+- torch.compile: Related to torch.compile
 - attention-backends: Related to attention backends
 - context-parallel: Related to context parallel attention
 - tensor-parallel: Related to tensor parallelism
@@ -111,7 +111,7 @@ VALID_LABELS = {
     "schedulers",
     "modular-pipelines",
     "quantization",
-    "compile",
+    "torch.compile",
     "attention-backends",
     "context-parallel",
     "tensor-parallel",
@@ -124,7 +124,7 @@ VALID_LABELS = {
     "needs-code-example",
     "needs-real-example",
     "needs-env-info",
-    "new-pipeline/model",
+    "New pipeline/model",
     "user-facing: official-example",
     "user-facing: common",
     "user-facing: less-common",
@@ -229,7 +229,7 @@ def main():
         if model_name:
             existing = get_existing_components()
             if not any(model_name.lower() in name for name in existing):
-                labels.append("new-pipeline/model")
+                labels.append("New pipeline/model")
 
         if "bug" in labels and "Diffusers version:" not in body:
             labels.append("needs-env-info")
