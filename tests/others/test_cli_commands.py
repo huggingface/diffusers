@@ -247,6 +247,10 @@ class TestRunCommand:
     @require_torch
     # `--attention-backend` only exposes Hub-hosted kernels, all of which need `kernels>=0.12`.
     @require_kernels_version_greater_or_equal("0.12")
+    @pytest.mark.skipif(
+        torch.cuda.is_available() and torch.cuda.get_device_capability() < (8, 0),
+        reason="An SM80 or newer GPU is required for the flash_hub backend.",
+    )
     def test_attention_backend_arg(self):
         from diffusers.models.attention_dispatch import AttentionBackendName
 
