@@ -225,6 +225,10 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
             f"Parameters declared in `not_params` unexpectedly present in the pipeline inputs: {unsupported_parameters}"
         )
 
+    def test_init_pipeline_class(self):
+        pipe = self.pipeline_blocks_class().init_pipeline()
+        assert type(pipe) is self.pipeline_class
+
     def test_no_input_is_both_required_and_has_a_default(self):
         # `InputParam` warns and drops `required` when a declaration is both required and has a default (see the
         # pitfalls list in `.ai/references/modular.md`). Building the blocks and reading their `inputs` constructs
