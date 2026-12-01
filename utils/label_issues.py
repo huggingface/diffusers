@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -137,14 +138,15 @@ PRIORITY_LABELS = USER_FACING_LABELS | {"regression"}
 
 def get_existing_components():
     pipelines_dir = os.path.join("src", "diffusers", "pipelines")
+    modular_pipelines_dir = os.path.join("src", "diffusers", "modular_pipelines")
     models_dir = os.path.join("src", "diffusers", "models")
 
     names = set()
-    for d in [pipelines_dir, models_dir]:
+    for d in [pipelines_dir, modular_pipelines_dir, models_dir]:
         if os.path.isdir(d):
             for entry in os.listdir(d):
                 if not entry.startswith("_") and not entry.startswith("."):
-                    names.add(entry.replace(".py", "").lower())
+                    names.add(re.sub(r"[^a-z0-9]", "", entry.replace(".py", "").lower()))
 
     return names
 
@@ -226,9 +228,10 @@ def main():
             labels = [l for l in labels if l not in USER_FACING_LABELS]
         print(result.get("reason"), file=sys.stderr)
 
-        if model_name:
+        if model_name and "feature-request" in labels:
             existing = get_existing_components()
-            if not any(model_name.lower() in name for name in existing):
+            model_name = re.sub(r"[^a-z0-9]", "", model_name.lower())
+            if not any(model_name in name for name in existing):
                 labels.append("New pipeline/model")
 
         if "bug" in labels and "Diffusers version:" not in body:
