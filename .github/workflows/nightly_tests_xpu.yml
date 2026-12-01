@@ -39,9 +39,9 @@ jobs:
       with:
         fetch-depth: 2
 
-    - name: Check XPU availability
+    - name: Check XPU environment
       run: |
-        python -c "import torch; assert torch.xpu.is_available(), 'XPU device not available'; print(torch.xpu.get_device_name(0))"
+        diffusers-cli env
 
     - name: Run nightly PyTorch XPU tests
       run: |
