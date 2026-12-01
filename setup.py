@@ -128,11 +128,13 @@ _deps = [
     "onnx",
     "optimum_quanto>=0.2.6",
     "gguf>=0.10.0",
+    "comfy-kitchen>=0.2.41",
     "auto-round>=0.13.0",
     "torchao>=0.15.0",
     "bitsandbytes>=0.43.3",
     "nvidia_modelopt[hf]>=0.33.1",
     "sdnq>=0.2.2",
+    "entropack>=0.1.9",
     "regex!=2019.12.17",
     "requests",
     "tensorboard",
@@ -248,10 +250,12 @@ extras["torch"] = deps_list("torch", "accelerate")
 
 extras["bitsandbytes"] = deps_list("bitsandbytes", "accelerate")
 extras["gguf"] = deps_list("gguf", "accelerate")
+extras["comfy"] = deps_list("comfy-kitchen", "accelerate")
 extras["optimum_quanto"] = deps_list("optimum_quanto", "accelerate")
 extras["torchao"] = deps_list("torchao", "accelerate")
 extras["nvidia_modelopt"] = deps_list("nvidia_modelopt[hf]")
 extras["sdnq"] = deps_list("sdnq")
+extras["entropack"] = deps_list("entropack", "accelerate")
 extras["flashpack"] = deps_list("flashpack")
 
 extras["dev"] = extras["quality"] + extras["test"] + extras["training"] + extras["docs"] + extras["torch"]
