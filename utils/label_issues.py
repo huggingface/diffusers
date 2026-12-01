@@ -53,17 +53,15 @@ image or video, or loading a checkpoint or LoRA.
 Context section describing the project; the reporter is a public member of, or has merged PRs in, a project that \
 uses diffusers.
   Evidence against: the problem was found by reading or auditing the code; the reproduction is contrived.
-  A real checkpoint is one that people actually use: weights released by the model's authors, or a fine-tune or \
-LoRA published for real use. A checkpoint made for testing is not real. That covers the common \
-`hf-internal-testing/tiny-*` and `tiny-random-*` ones, and any dummy the reporter built themselves, for example \
-with random weights or a toy config.
+  A real checkpoint is one that people actually use, such as released weights or a published fine-tune or LoRA. \
+A checkpoint made for testing is not real, for example `hf-internal-testing/tiny-*` or one built with random \
+weights.
   Note: a reproduction with random tensors or a dummy checkpoint is fine when it comes on top of a failure shown \
 with a real checkpoint, as extra analysis, or when the issue explains why a real one cannot be given.
   A user-facing bug gets exactly one of these three labels, listed from highest to lowest priority:
   - "user-facing: official-example": the reporter ran an example we provide, without changes: a snippet from the \
 diffusers docs, a pipeline docstring example, or the usage snippet on a model card.
-  - "user-facing: common": the reporter's own code, with a setup that many users would run. A setup that our docs \
-recommend for that model or feature counts as common.
+  - "user-facing: common": the reporter's own code, with a setup that many users would run.
   - "user-facing: less-common": the reporter's own code, with a setup that few users would run, such as a rarely \
 used config option or an unusual combination of components or arguments. Use what you know about the \
 library to judge this, such as which dtype, scheduler and options a model is normally run with. Examples: running \
