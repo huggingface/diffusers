@@ -38,3 +38,14 @@ jobs:
           echo "$LABELS" | python -c "import json,sys; print('\n'.join(json.load(sys.stdin)))" | while IFS= read -r label; do
             gh issue edit "$ISSUE_NUMBER" --add-label "$label"
           done
+          # The labeler decides the type. When it picks one, drop any other type label the issue template applied.
+          OTHER_TYPES=$(echo "$LABELS" | python -c "
+          import json, sys
+          types = ['bug', 'feature-request', 'performance', 'documentation', 'training', 'feedback', 'question']
+          labels = json.load(sys.stdin)
+          if any(t in labels for t in types):
+              print(','.join(t for t in types if t not in labels))
+          ")
+          if [ -n "$OTHER_TYPES" ]; then
+            gh issue edit "$ISSUE_NUMBER" --remove-label "$OTHER_TYPES"
+          fi
