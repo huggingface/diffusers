@@ -21,7 +21,7 @@ jobs:
       contents: read
     name: Setup PR Tests
     runs-on:
-      group: aws-general-8-plus
+      group: aws-highmemory-32-plus
     container:
       image: diffusers/diffusers-pytorch-cpu
       options: --shm-size "16gb" --ipc host -v /mnt/hf_cache:/mnt/cache/
@@ -84,7 +84,7 @@ jobs:
       matrix:
         include: ${{ fromJson(needs.setup_pr_tests.outputs.matrix) }}
     runs-on:
-      group: aws-general-8-plus
+      group: aws-highmemory-32-plus
     container:
       image: diffusers/diffusers-pytorch-cpu
       options: --shm-size "16gb" --ipc host -v /mnt/hf_cache:/mnt/cache/
@@ -114,7 +114,7 @@ jobs:
       env:
         HF_OIDC_RESOURCE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'Diffusers-CI-Bot' || '' }}
       run: |
-        pytest -n 2 --dist=loadfile -m "${{ matrix.markers }}" --make-reports=${{ matrix.name }}_tests_cpu ${{ matrix.paths }}
+        pytest -n 8 --dist=loadfile -m "${{ matrix.markers }}" --make-reports=${{ matrix.name }}_tests_cpu ${{ matrix.paths }}
 
     - name: Failure short reports
       if: ${{ failure() }}
@@ -139,7 +139,7 @@ jobs:
         config:
           - name: Hub tests for models, schedulers, and pipelines
             framework: hub_tests_pytorch
-            runner: aws-general-8-plus
+            runner: aws-highmemory-32-plus
             image: diffusers/diffusers-pytorch-cpu
             report: torch_hub
 
@@ -171,7 +171,7 @@ jobs:
     - name: Run Hub tests for models, schedulers, and pipelines on a staging env
       if: ${{ matrix.config.framework == 'hub_tests_pytorch' }}
       run: |
-        HUGGINGFACE_CO_STAGING=true pytest \
+        HUGGINGFACE_CO_STAGING=true pytest -n 8 --dist=loadfile \
           -m "is_staging_test" \
           --make-reports=tests_${{ matrix.config.report }} \
           tests
