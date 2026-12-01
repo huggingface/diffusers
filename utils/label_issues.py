@@ -45,8 +45,8 @@ Feature labels:
 - torchao: Related to torchao quantization backend
 - bitsandbytes: Related to bitsandbytes quantization backend
 
-Priority labels (bugs only; apply one only when the issue gives clear evidence for it; when the evidence does not \
-clearly support a level, choose the lower one or none):
+Priority labels (bugs only, and never for training or documentation issues; apply one only when the issue gives \
+clear evidence for it; when the evidence does not clearly support a level, choose the lower one or none):
 - user-facing: the reporter ran into the problem while doing a real task with the library, such as generating an \
 image or video, or loading a checkpoint or LoRA.
   Evidence for: a real checkpoint or LoRA is named; a traceback or output from an actual run; output images; a \
@@ -209,7 +209,7 @@ def main():
 
         labels = [l for l in result["labels"] if l in VALID_LABELS]
         model_name = result.get("model_name")
-        if "bug" not in labels:
+        if "bug" not in labels or "training" in labels or "documentation" in labels:
             labels = [l for l in labels if l not in PRIORITY_LABELS and l != "needs-real-example"]
         # The priority level waits until the reporter shows the failure with a real checkpoint.
         if "needs-real-example" in labels:
