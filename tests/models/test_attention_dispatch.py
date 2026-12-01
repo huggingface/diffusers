@@ -33,6 +33,7 @@ from diffusers.models.attention_dispatch import (
 )
 from diffusers.models.attention_dispatch import attention_backend as attention_backend_ctx
 from diffusers.models.transformers.transformer_flux import FluxAttention
+from diffusers.utils import is_comfy_kitchen_available
 
 from ..testing_utils import (
     IS_ROCM_SYSTEM,
@@ -351,6 +352,87 @@ class TestAiterSageHubKernel:
         assert not torch.equal(out, ref)
         cos = F.cosine_similarity(out.float().flatten(), ref.float().flatten(), dim=0)
         assert cos > 0.99
+
+
+@is_attention
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required for the comfy_kitchen_int8 backend.")
+@pytest.mark.skipif(not is_comfy_kitchen_available(), reason="`comfy-kitchen` is not available.")
+class TestComfyKitchenInt8:
+    @staticmethod
+    def _qkv(seq_q=1024, seq_kv=1024, heads_q=4, heads_kv=4, head_dim=128, dtype=torch.bfloat16):
+        torch.manual_seed(0)
+        q = torch.randn(2, seq_q, heads_q, head_dim, device="cuda", dtype=dtype)
+        k = torch.randn(2, seq_kv, heads_kv, head_dim, device="cuda", dtype=dtype)
+        v = torch.randn(2, seq_kv, heads_kv, head_dim, device="cuda", dtype=dtype)
+        return q, k, v
+
+    @staticmethod
+    def _assert_close_to_native(query, key, value, **kwargs):
+        with torch.no_grad():
+            out = dispatch_attention_fn(query, key, value, backend=AttentionBackendName.COMFY_KITCHEN_INT8, **kwargs)
+            ref = dispatch_attention_fn(query, key, value, backend=AttentionBackendName.NATIVE, **kwargs)
+        assert out.shape == ref.shape
+        assert out.dtype == ref.dtype
+        assert not torch.equal(out, ref)
+        cos = F.cosine_similarity(out.float().flatten(), ref.float().flatten(), dim=0)
+        assert cos > 0.99
+
+    @pytest.mark.parametrize(
+        "qkv_kwargs",
+        [
+            {},
+            {"head_dim": 48},
+            {"head_dim": 64},
+            {"head_dim": 256},
+            {"dtype": torch.float16},
+            {"dtype": torch.float32},
+            {"seq_kv": 77},
+        ],
+        ids=["default", "head_dim_48", "head_dim_64", "head_dim_256", "fp16", "fp32", "cross_attention"],
+    )
+    def test_output_close_to_native(self, qkv_kwargs):
+        self._assert_close_to_native(*self._qkv(**qkv_kwargs))
+
+    @pytest.mark.parametrize("mask_shape", [(2, 1024), (2, 1, 1, 1024), (2, 1, 1024, 1024)])
+    @pytest.mark.parametrize("additive", [False, True])
+    def test_attn_mask_close_to_native(self, mask_shape, additive):
+        mask = torch.ones(mask_shape, device="cuda", dtype=torch.bool)
+        mask[1, ..., 700:] = False
+        if additive:
+            mask = torch.zeros(mask_shape, device="cuda", dtype=torch.bfloat16).masked_fill(~mask, float("-inf"))
+        self._assert_close_to_native(*self._qkv(), attn_mask=mask)
+
+    def test_masked_keys_do_not_change_output(self):
+        query, key, value = self._qkv()
+        mask = torch.ones(2, 1024, device="cuda", dtype=torch.bool)
+        mask[:, 700:] = False
+        changed_value = value.clone()
+        changed_value[:, 700:] = -value[:, 700:]
+        kwargs = {"attn_mask": mask, "backend": AttentionBackendName.COMFY_KITCHEN_INT8}
+        with torch.no_grad():
+            out = dispatch_attention_fn(query, key, value, **kwargs)
+            changed_out = dispatch_attention_fn(query, key, changed_value, **kwargs)
+            unmasked_out = dispatch_attention_fn(query, key, value, backend=AttentionBackendName.COMFY_KITCHEN_INT8)
+        assert torch.equal(out, changed_out)
+        assert not torch.equal(out, unmasked_out)
+
+    def test_grouped_query_attention_close_to_native(self):
+        self._assert_close_to_native(*self._qkv(heads_q=8, heads_kv=2), enable_gqa=True)
+
+    @pytest.mark.parametrize(
+        "qkv_kwargs, call_kwargs, match",
+        [
+            ({}, {"is_causal": True}, "is_causal"),
+            ({}, {"dropout_p": 0.1}, "dropout_p"),
+            ({"head_dim": 512}, {}, "head_dim"),
+        ],
+        ids=["causal", "dropout", "head_dim_512"],
+    )
+    def test_unsupported_inputs_raise(self, qkv_kwargs, call_kwargs, match):
+        with pytest.raises(ValueError, match=match):
+            dispatch_attention_fn(
+                *self._qkv(**qkv_kwargs), backend=AttentionBackendName.COMFY_KITCHEN_INT8, **call_kwargs
+            )
 
 
 @is_attention

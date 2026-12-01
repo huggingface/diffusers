@@ -4563,7 +4563,7 @@ def _xformers_attention(
 
 @_AttentionBackendRegistry.register(
     AttentionBackendName.COMFY_KITCHEN_INT8,
-    constraints=[_check_attn_mask_or_causal, _check_device_cuda, _check_shape],
+    constraints=[_check_device_cuda, _check_shape],
 )
 def _comfy_kitchen_int8_attention(
     query: torch.Tensor,
@@ -4573,11 +4573,12 @@ def _comfy_kitchen_int8_attention(
     dropout_p: float = 0.0,
     is_causal: bool = False,
     scale: float | None = None,
-    enable_gqa: bool = False,
     _parallel_config: "ParallelConfig" | None = None,
 ) -> torch.Tensor:
-    if query.shape[-1] > 256 or is_causal or dropout_p > 0.0:
-        return _native_attention(query, key, value, attn_mask, dropout_p, is_causal, scale, enable_gqa)
+    if is_causal:
+        raise ValueError("`is_causal` is not supported for Comfy Kitchen INT8 attention")
+    if dropout_p > 0.0:
+        raise ValueError("`dropout_p` is not supported for Comfy Kitchen INT8 attention")
 
     if attn_mask is not None and attn_mask.ndim == 2 and attn_mask.shape == (query.shape[0], key.shape[1]):
         attn_mask = attn_mask.unsqueeze(1).unsqueeze(1)
