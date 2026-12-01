@@ -9,6 +9,7 @@ from .utils import (
     is_accelerate_available,
     is_auto_round_available,
     is_bitsandbytes_available,
+    is_entropack_available,
     is_gguf_available,
     is_librosa_available,
     is_note_seq_available,
@@ -43,10 +44,11 @@ _import_structure = {
     "modular_pipelines": [],
     "pipelines": [],
     "quantizers.pipe_quant_config": ["PipelineQuantizationConfig"],
-    "quantizers.quantization_config": [],
+    "quantizers.quantization_config": ["EntroPackConfig"],
     "schedulers": [],
     "utils": [
         "OptionalDependencyNotAvailable",
+        "is_entropack_available",
         "is_inflect_available",
         "is_invisible_watermark_available",
         "is_librosa_available",
@@ -262,6 +264,7 @@ else:
             "AutoencoderKLMiniMaxH3Image",
             "AutoencoderKLMochi",
             "AutoencoderKLPH3Image",
+            "AutoencoderKLPImageOSS",
             "AutoencoderKLQwenImage",
             "AutoencoderKLQwenImage21",
             "AutoencoderKLTemporalDecoder",
@@ -358,6 +361,7 @@ else:
             "PAN2Transformer3DModel",
             "ParallelConfig",
             "PH3ImageTextConnector",
+            "PImageOSSTextConnector",
             "PixArtTransformer2DModel",
             "PriorTransformer",
             "PRXTransformer2DModel",
@@ -611,6 +615,8 @@ else:
             "PAN2SafetyChecker",
             "PH3ImageBlocks",
             "PH3ImageModularPipeline",
+            "PImageOSSBlocks",
+            "PImageOSSModularPipeline",
             "PikaH3FlexBlocks",
             "PikaH3FlexModularPipeline",
             "QwenImage21AutoBlocks",
@@ -1032,6 +1038,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .utils.dummy_bitsandbytes_objects import *
     else:
         from .quantizers.quantization_config import BitsAndBytesConfig
+    from .quantizers.quantization_config import EntroPackConfig
 
     try:
         if not is_gguf_available():
@@ -1180,6 +1187,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AutoencoderKLMiniMaxH3Image,
             AutoencoderKLMochi,
             AutoencoderKLPH3Image,
+            AutoencoderKLPImageOSS,
             AutoencoderKLQwenImage,
             AutoencoderKLQwenImage21,
             AutoencoderKLTemporalDecoder,
@@ -1276,6 +1284,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PAN2Transformer3DModel,
             ParallelConfig,
             PH3ImageTextConnector,
+            PImageOSSTextConnector,
             PixArtTransformer2DModel,
             PriorTransformer,
             PRXTransformer2DModel,
@@ -1509,6 +1518,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PH3ImageModularPipeline,
             PikaH3FlexBlocks,
             PikaH3FlexModularPipeline,
+            PImageOSSBlocks,
+            PImageOSSModularPipeline,
             QwenImage21AutoBlocks,
             QwenImage21ModularPipeline,
             QwenImage21TurboAutoBlocks,

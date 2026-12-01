@@ -438,6 +438,14 @@ def is_torchao(test_case):
     return pytest.mark.torchao(test_case)
 
 
+def is_entropack(test_case):
+    """
+    Decorator marking a test as an EntroPack quantization test. These tests can be filtered using:
+        pytest -m "not entropack" to skip pytest -m entropack to run only these tests
+    """
+    return pytest.mark.entropack(test_case)
+
+
 def is_gguf(test_case):
     """
     Decorator marking a test as a GGUF quantization test. These tests can be filtered using:
@@ -1692,7 +1700,7 @@ if is_torch_available():
             modules_with_group_offloading = set()
             unmatched_modules = []
             for name, submodule in module.named_children():
-                if name in block_modules_set:
+                if name in block_modules_set and not isinstance(submodule, torch.nn.ModuleList):
                     new_prefix = f"{module_prefix}{name}." if module_prefix else f"{name}."
                     submodule_files = _get_expected_safetensors_files(
                         submodule, offload_to_disk_path, offload_type, num_blocks_per_group, block_modules, new_prefix
