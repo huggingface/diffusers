@@ -178,6 +178,11 @@ class TestZImageInpaintPipeline(ZImageInpaintPipelineTesterConfig, PipelineTeste
         generated_slice = torch.cat([generated_slice[:8], generated_slice[-8:]])
         assert_tensors_close(generated_slice, expected_slice, atol=5e-2)
 
+    def test_height_width_differ_from_image(self):
+        pipe = self.get_pipeline().to(torch_device)
+        image = self.run_pipe(pipe, height=64, width=48)
+        assert image.shape == (1, 3, 64, 48)
+
     def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-1):
         # Z-Image pads the batch to a common sequence length, so batched and single runs diverge slightly more.
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
