@@ -22,13 +22,28 @@ Quantization techniques reduce memory and computational costs by representing we
 
 [[autodoc]] quantizers.PipelineQuantizationConfig
 
+## BFLQuantizationConfig
+
+[[autodoc]] quantizers.quantization_config.BFLQuantizationConfig
+
 ## BitsAndBytesConfig
 
 [[autodoc]] quantizers.quantization_config.BitsAndBytesConfig
 
+## EntroPackConfig
+
+[[autodoc]] quantizers.quantization_config.EntroPackConfig
+
 ## GGUFQuantizationConfig
 
 [[autodoc]] quantizers.quantization_config.GGUFQuantizationConfig
+
+## ComfyQuantizationConfig
+
+Load prequantized single-file checkpoints with Comfy-Kitchen. See the [Comfy quantization guide](../quantization/comfy)
+for usage, validated formats, and checkpoint limitations.
+
+[[autodoc]] quantizers.quantization_config.ComfyQuantizationConfig
 
 ## NunchakuLiteQuantizationConfig
 

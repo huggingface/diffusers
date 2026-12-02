@@ -24,6 +24,7 @@ from diffusers.models.attention import AttentionMixin, AttentionModuleMixin
 from diffusers.models.attention_dispatch import AttentionBackendName, _AttentionBackendRegistry, attention_backend
 from diffusers.models.attention_processor import Attention, AttnProcessor
 from diffusers.utils import is_kernels_available, is_torch_version
+from diffusers.utils.constants import DIFFUSERS_TRUST_REMOTE_KERNELS
 
 from ...testing_utils import assert_tensors_close, backend_empty_cache, is_attention, is_torch_compile, torch_device
 from .utils import _maybe_cast_to_bf16
@@ -37,10 +38,17 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _CUDA_AVAILABLE = torch.cuda.is_available()
+_IS_SM80_OR_NEWER = _CUDA_AVAILABLE and torch.cuda.get_device_capability() >= (8, 0)
 # Every build variant of `kernels-community/sage-blackwell` declares `archs: ["12.0a"]`, so the
 # kernel only loads on SM120 (consumer/workstation Blackwell). `a` targets are architecture
 # specific, so neither SM100 nor SM121 is covered.
 _IS_SM120 = _CUDA_AVAILABLE and torch.cuda.get_device_capability() == (12, 0)
+# `kernels-community/aiter-sage-attention` is built for gfx1201 (RDNA4) only.
+_IS_GFX1201 = (
+    _CUDA_AVAILABLE
+    and torch.version.hip is not None
+    and torch.cuda.get_device_properties(0).gcnArchName.split(":")[0] == "gfx1201"
+)
 
 _PARAM_NATIVE_CUDNN = pytest.param(
     AttentionBackendName._NATIVE_CUDNN,
@@ -57,6 +65,9 @@ _PARAM_FLASH_HUB = pytest.param(
     marks=[
         pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for flash_hub backend."),
         pytest.mark.skipif(
+            not _IS_SM80_OR_NEWER, reason="An SM80 or newer GPU is required for the flash_hub backend."
+        ),
+        pytest.mark.skipif(
             not is_kernels_available(),
             reason="`kernels` package is required for flash_hub backend. Install with `pip install kernels`.",
         ),
@@ -68,6 +79,9 @@ _PARAM_FLASH_3_HUB = pytest.param(
     id="flash_3_hub",
     marks=[
         pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for _flash_3_hub backend."),
+        pytest.mark.skipif(
+            not _IS_SM80_OR_NEWER, reason="An SM80 or newer GPU is required for the _flash_3_hub backend."
+        ),
         pytest.mark.skipif(
             not is_kernels_available(),
             reason="`kernels` package is required for _flash_3_hub backend. Install with `pip install kernels`.",
@@ -81,6 +95,9 @@ _PARAM_FLASH_VARLEN_HUB = pytest.param(
     marks=[
         pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for flash_varlen_hub backend."),
         pytest.mark.skipif(
+            not _IS_SM80_OR_NEWER, reason="An SM80 or newer GPU is required for the flash_varlen_hub backend."
+        ),
+        pytest.mark.skipif(
             not is_kernels_available(),
             reason="`kernels` package is required for flash_varlen_hub backend. Install with `pip install kernels`.",
         ),
@@ -92,6 +109,9 @@ _PARAM_FLASH_3_VARLEN_HUB = pytest.param(
     id="flash_3_varlen_hub",
     marks=[
         pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for _flash_3_varlen_hub backend."),
+        pytest.mark.skipif(
+            not _IS_SM80_OR_NEWER, reason="An SM80 or newer GPU is required for the _flash_3_varlen_hub backend."
+        ),
         pytest.mark.skipif(
             not is_kernels_available(),
             reason="`kernels` package is required for _flash_3_varlen_hub backend. Install with `pip install kernels`.",
@@ -108,6 +128,10 @@ _PARAM_SAGE_HUB = pytest.param(
             not is_kernels_available(),
             reason="`kernels` package is required for sage_hub backend. Install with `pip install kernels`.",
         ),
+        pytest.mark.skipif(
+            not DIFFUSERS_TRUST_REMOTE_KERNELS,
+            reason="`DIFFUSERS_TRUST_REMOTE_KERNELS=true` is required for the sage_hub backend.",
+        ),
     ],
 )
 
@@ -122,6 +146,22 @@ _PARAM_SAGE_BLACKWELL_HUB = pytest.param(
             not is_kernels_available(),
             reason="`kernels` package is required for sage_blackwell_hub backend. Install with `pip install kernels`.",
         ),
+        pytest.mark.skipif(
+            not DIFFUSERS_TRUST_REMOTE_KERNELS,
+            reason="`DIFFUSERS_TRUST_REMOTE_KERNELS=true` is required for the sage_blackwell_hub backend.",
+        ),
+    ],
+)
+
+_PARAM_AITER_SAGE_HUB = pytest.param(
+    AttentionBackendName.AITER_SAGE_HUB,
+    id="aiter_sage_hub",
+    marks=[
+        pytest.mark.skipif(not _IS_GFX1201, reason="A gfx1201 GPU is required for the aiter_sage_hub backend."),
+        pytest.mark.skipif(
+            not is_kernels_available(),
+            reason="`kernels` package is required for aiter_sage_hub backend. Install with `pip install kernels`.",
+        ),
     ],
 )
 
@@ -134,6 +174,7 @@ _ALL_BACKEND_PARAMS = [
     _PARAM_FLASH_3_VARLEN_HUB,
     _PARAM_SAGE_HUB,
     _PARAM_SAGE_BLACKWELL_HUB,
+    _PARAM_AITER_SAGE_HUB,
 ]
 
 # Backends that perform non-deterministic operations and therefore cannot run when
@@ -433,6 +474,23 @@ class AttentionBackendTesterMixin:
     def teardown_method(self):
         gc.collect()
         backend_empty_cache(torch_device)
+
+    def test_set_attention_backend_does_not_change_registry(self):
+        model = self.model_class(**self.get_init_dict())
+        initial_backend, _ = _AttentionBackendRegistry.get_active_backend()
+        model_backend = (
+            AttentionBackendName.NATIVE
+            if initial_backend != AttentionBackendName.NATIVE
+            else AttentionBackendName._NATIVE_MATH
+        )
+
+        try:
+            model.set_attention_backend(model_backend.value)
+            active_backend, _ = _AttentionBackendRegistry.get_active_backend()
+            assert active_backend == initial_backend
+        finally:
+            model.reset_attention_backend()
+            _AttentionBackendRegistry.set_active_backend(initial_backend)
 
     @torch.no_grad()
     @pytest.mark.parametrize("backend", _ALL_BACKEND_PARAMS)

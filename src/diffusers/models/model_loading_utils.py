@@ -28,6 +28,7 @@ import safetensors
 import torch
 from huggingface_hub.utils import EntryNotFoundError
 
+from ..dependency_versions_table import deps
 from ..quantizers import DiffusersQuantizer
 from ..utils import (
     DEFAULT_HF_PARALLEL_LOADING_WORKERS,
@@ -42,10 +43,10 @@ from ..utils import (
     is_accelerate_version,
     is_gguf_available,
     is_torch_available,
-    is_torch_version,
     logging,
 )
 from ..utils.distributed_utils import is_torch_dist_rank_zero
+from ..utils.state_dict_utils import _TorchStateDict
 
 
 logger = logging.get_logger(__name__)
@@ -165,25 +166,29 @@ def load_state_dict(
     try:
         file_extension = os.path.basename(checkpoint_file).split(".")[-1]
         if file_extension == SAFETENSORS_FILE_EXTENSION:
-            if disable_mmap:
-                return safetensors.torch.load(open(checkpoint_file, "rb").read())
-            else:
-                return safetensors.torch.load_file(checkpoint_file, device=map_location)
+            # `pread` reads tensor bytes with pread(2) instead of mapping the file.
+            backend = "pread" if disable_mmap else "mmap"
+            with safetensors.safe_open(checkpoint_file, framework="pt", device=map_location, backend=backend) as f:
+                metadata = f.metadata() or {}
+                state_dict = f.get_tensors()
+            return _TorchStateDict(state_dict, metadata=metadata)
         elif file_extension == GGUF_FILE_EXTENSION:
             return load_gguf_checkpoint(checkpoint_file)
         else:
             extra_args = {}
-            weights_only_kwarg = {"weights_only": True} if is_torch_version(">=", "1.13") else {}
             # mmap can only be used with files serialized with zipfile-based format.
             if (
                 isinstance(checkpoint_file, str)
                 and map_location != "meta"
-                and is_torch_version(">=", "2.1.0")
                 and is_zipfile(checkpoint_file)
                 and not disable_mmap
             ):
                 extra_args = {"mmap": True}
-            return torch.load(checkpoint_file, map_location=map_location, **weights_only_kwarg, **extra_args)
+            state_dict = torch.load(checkpoint_file, map_location=map_location, weights_only=True, **extra_args)
+            # Textual inversion files may hold a bare tensor rather than a dict.
+            if isinstance(state_dict, dict):
+                return _TorchStateDict(state_dict)
+            return state_dict
     except Exception as e:
         try:
             with open(checkpoint_file) as f:
@@ -407,12 +412,7 @@ def _load_shard_file_tp(
     from ..hooks.tensor_parallel import _local_shard
 
     tp_mesh = tp_config._mesh
-    # `TensorParallelConfig._device` is derived from the default accelerator, which is not meaningful on
-    # Neuron; resolve it the way the Neuron pre-shard backend does.
-    if tp_mesh.device_type == "neuron":
-        device = torch.neuron.current_device()
-    else:
-        device = tp_config._device
+    device = tp_config._device
 
     mismatched_keys = []
 
@@ -453,7 +453,7 @@ def _load_shard_file_tp(
                     param = param.to(dtype)
 
             if spec is None:
-                set_module_tensor_to_device(model, key, device, value=param)
+                set_module_tensor_to_device(model, key, device, value=param, dtype=param.dtype)
                 continue
 
             path, _, param_name = key.rpartition(".")
@@ -549,8 +549,6 @@ def _load_state_dict_into_model(
     def load(module: torch.nn.Module, prefix: str = "", assign_to_params_buffers: bool = False):
         local_metadata = {}
         local_metadata["assign_to_params_buffers"] = assign_to_params_buffers
-        if assign_to_params_buffers and not is_torch_version(">=", "2.1"):
-            logger.info("You need to have torch>=2.1 in order to load the model with assign_to_params_buffers=True")
         args = (state_dict, prefix, local_metadata, True, [], [], error_msgs)
         module._load_from_state_dict(*args)
 
@@ -698,10 +696,9 @@ def _gguf_parse_value(_value, data_type):
     return _value
 
 
-def load_gguf_checkpoint(gguf_checkpoint_path, return_tensors=False):
+def load_gguf_checkpoint(gguf_checkpoint_path, return_tensors=True):
     """
-    Load a GGUF file and return a dictionary of parsed parameters containing tensors, the parsed tokenizer and config
-    attributes.
+    Load a GGUF file and return its tensors as a state dict, with the file's key/value fields as `metadata`.
 
     Args:
         gguf_checkpoint_path (`str`):
@@ -718,14 +715,22 @@ def load_gguf_checkpoint(gguf_checkpoint_path, return_tensors=False):
         from ..quantizers.gguf.utils import SUPPORTED_GGUF_QUANT_TYPES, GGUFParameter
     else:
         logger.error(
-            "Loading a GGUF checkpoint in PyTorch, requires both PyTorch and GGUF>=0.10.0 to be installed. Please see "
+            f"Loading a GGUF checkpoint in PyTorch, requires both PyTorch and `{deps['gguf']}` to be installed. Please see "
             "https://pytorch.org/ and https://github.com/ggerganov/llama.cpp/tree/master/gguf-py for installation instructions."
         )
-        raise ImportError("Please install torch and gguf>=0.10.0 to load a GGUF checkpoint in PyTorch.")
+        raise ImportError(f"Please install torch and `{deps['gguf']}` to load a GGUF checkpoint in PyTorch.")
 
     reader = GGUFReader(gguf_checkpoint_path)
 
+    metadata = {}
+    for name, field in reader.fields.items():
+        value = [_gguf_parse_value(field.parts[index], field.types) for index in field.data]
+        metadata[name] = value[0] if len(value) == 1 else value
+
     parsed_parameters = {}
+    if not return_tensors:
+        return _TorchStateDict(parsed_parameters, metadata=metadata)
+
     for tensor in reader.tensors:
         name = tensor.name
         quant_type = tensor.tensor_type
@@ -746,7 +751,7 @@ def load_gguf_checkpoint(gguf_checkpoint_path, return_tensors=False):
         weights = torch.from_numpy(tensor.data.copy())
         parsed_parameters[name] = GGUFParameter(weights, quant_type=quant_type) if is_gguf_quant else weights
 
-    return parsed_parameters
+    return _TorchStateDict(parsed_parameters, metadata=metadata)
 
 
 def _find_mismatched_keys(state_dict, model_state_dict, loaded_keys, ignore_mismatched_sizes):
