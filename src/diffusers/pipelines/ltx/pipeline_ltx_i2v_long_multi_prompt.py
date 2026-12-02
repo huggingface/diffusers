@@ -734,6 +734,22 @@ class LTXI2VLongMultiPromptPipeline(DiffusionPipeline, FromSingleFileMixin, LTXV
 
         return latents, negative_index_latents, latent_num_frames, latent_height, latent_width
 
+    def _prepare_timesteps(
+        self, num_inference_steps: int, sigmas: list[float] | torch.Tensor | None, device: torch.device
+    ) -> torch.Tensor:
+        if sigmas is not None:
+            sigmas = torch.tensor(sigmas, dtype=torch.float32) if not isinstance(sigmas, torch.Tensor) else sigmas
+            self.scheduler.set_timesteps(sigmas=sigmas, device=device)
+        else:
+            self.scheduler.set_timesteps(num_inference_steps=num_inference_steps, device=device)
+
+        timesteps = self.scheduler.timesteps
+        # Auto-generated schedules already keep the terminal sigma out of timesteps.
+        if sigmas is not None and len(sigmas) > 0 and sigmas[-1] == 0:
+            timesteps = timesteps[:-1]
+        self._num_timesteps = len(timesteps)
+        return timesteps
+
     # TODO: refactor this out
     @torch.no_grad()
     def vae_decode_tiled(
@@ -1176,13 +1192,7 @@ class LTXI2VLongMultiPromptPipeline(DiffusionPipeline, FromSingleFileMixin, LTXV
                 prompt_attention_mask = torch.cat([negative_prompt_attention_mask, prompt_attention_mask], dim=0)
 
             # 6.2 Window-level timesteps reset: fresh sampling for each temporal window
-            if sigmas is not None:
-                s = torch.tensor(sigmas, dtype=torch.float32) if not isinstance(sigmas, torch.Tensor) else sigmas
-                self.scheduler.set_timesteps(sigmas=s, device=device)
-                self._num_timesteps = len(sigmas)
-            else:
-                self.scheduler.set_timesteps(num_inference_steps=num_inference_steps, device=device)
-                self._num_timesteps = num_inference_steps
+            timesteps = self._prepare_timesteps(num_inference_steps, sigmas, device)
 
             # 6.3 Extract window latents [B,C,T,H,W]
             window_latents = latents[:, :, w_start:w_end]
@@ -1266,7 +1276,7 @@ class LTXI2VLongMultiPromptPipeline(DiffusionPipeline, FromSingleFileMixin, LTXV
             # 6.6 Denoising loop per full window (no spatial tiling)
             sigmas_current = self.scheduler.sigmas.to(device=latents_packed.device)
             if sigmas_current.shape[0] >= 2:
-                for i, t in enumerate(self.progress_bar(self.scheduler.timesteps[:-1])):
+                for i, t in enumerate(self.progress_bar(timesteps)):
                     if self.interrupt:
                         break
                     # Skip semantics: if sigma exceeds threshold, skip this step (do not call scheduler.step)
