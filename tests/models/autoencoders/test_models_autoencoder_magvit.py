@@ -112,3 +112,38 @@ class TestAutoencoderKLMagvitSlicingTiling(AutoencoderKLMagvitTesterConfig, Auto
     )
     def test_enable_disable_slicing(self):
         super().test_enable_disable_slicing()
+
+    def test_tiled_encode_keeps_the_last_tile(self):
+        """Tiled encoding has to use every tile, including the bottom-right one."""
+        # Keep the spatial compression at 2 so that a 16x16 input becomes an 8x8 latent split in 2x2 tiles.
+        model = AutoencoderKLMagvit(
+            in_channels=3,
+            out_channels=3,
+            latent_channels=4,
+            down_block_types=["SpatialDownBlock3D", "SpatialDownBlock3D"],
+            up_block_types=["SpatialUpBlock3D", "SpatialUpBlock3D"],
+            block_out_channels=[4, 8],
+            layers_per_block=1,
+            norm_num_groups=2,
+        )
+        model.eval()
+        model.enable_tiling(
+            tile_sample_min_height=8,
+            tile_sample_min_width=8,
+            tile_sample_stride_height=4,
+            tile_sample_stride_width=4,
+        )
+
+        x = randn_tensor(
+            (1, 3, 4, 16, 16), generator=torch.Generator("cpu").manual_seed(0), device=torch_device
+        )
+        with torch.no_grad():
+            base = model.encode(x).latent_dist.mode()
+
+            # Only the bottom-right tile changes, so the latent has to change as well.
+            perturbed = x.clone()
+            perturbed[:, :, :, 12:, 12:] += 3.0
+            out = model.encode(perturbed).latent_dist.mode()
+
+        assert base.shape == out.shape
+        assert (base - out).abs().max() > 1e-2, "the bottom-right tile does not reach the tiled latent"
