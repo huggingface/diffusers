@@ -27,7 +27,7 @@ import tempfile
 import wave
 from argparse import Namespace
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlparse
 
 import numpy as np
@@ -35,11 +35,11 @@ import torch
 from huggingface_hub.utils import httpx
 from PIL import Image
 
-from ...modular_pipelines import InputParam, LoopSequentialPipelineBlocks, ModularPipeline, ModularPipelineBlocks
+from ...modular_pipelines import ModularPipeline, insert_step_callback
 from ...utils import export_to_video, load_image, load_video, logging, numpy_to_pil
 from ...utils.constants import DIFFUSERS_REQUEST_TIMEOUT
 from ..run import _as_audio_arrays, _as_pil_list, _load_pipeline, _lora_specs
-from .manifest import OUTPUT_FIELDS, GMSError, Manifest, blocks_signature
+from .manifest import OUTPUT_FIELDS, GMSError, Manifest
 from .scheduler import GenerationJob
 
 
@@ -145,32 +145,6 @@ class _Canceled(BaseException):
     """Stops a modular pipeline from its step callback. Not an `Exception`, so the blocks don't log it as an error."""
 
 
-# TODO(DN6): remove once modular pipelines stream their steps with `pipe.stream()` (#14159).
-class _StepCallback(ModularPipelineBlocks):
-    """Calls `callback_on_step_end` after each denoising step of a modular pipeline, as a `DiffusionPipeline` does.
-
-    Modular pipelines have no `num_timesteps` attribute, so the step count is passed in `callback_kwargs`.
-    """
-
-    @property
-    def inputs(self):
-        return [InputParam("callback_on_step_end", type_hint=Callable), InputParam("timesteps")]
-
-    def __call__(self, components, block_state, i, t):
-        if block_state.callback_on_step_end is not None:
-            block_state.callback_on_step_end(components, i, t, {"num_timesteps": len(block_state.timesteps)})
-        return components, block_state
-
-
-def _denoise_loops(block: ModularPipelineBlocks) -> list[LoopSequentialPipelineBlocks]:
-    loops = []
-    if isinstance(block, LoopSequentialPipelineBlocks) and "denoiser" in block.sub_blocks:
-        loops.append(block)
-    for sub_block in getattr(block, "sub_blocks", {}).values():
-        loops.extend(_denoise_loops(sub_block))
-    return loops
-
-
 class DiffusersBackend:
     def __init__(self, args: Namespace, manifest: Manifest):
         self.pipeline = _load_pipeline(args)
@@ -180,20 +154,17 @@ class DiffusersBackend:
         self._startup_adapters = {adapter_name: scale for _, adapter_name, _, scale in _lora_specs(args)}
         self._modular = isinstance(self.pipeline, ModularPipeline)
         if self._modular:
-            # `pipeline.blocks` returns a copy, and the pipeline is already built, so the loops are edited in place.
-            loops = _denoise_loops(self.pipeline._blocks)
-            if not loops:
+            try:
+                insert_step_callback(self.pipeline)
+                self._reports_steps = True
+            except ValueError as e:
                 logger.warning(
-                    f"Found no denoising loop with a `denoiser` block in {type(self.pipeline).__name__}, so "
-                    "generations report no step progress and only stop on cancel or --generation-timeout once the "
-                    "pipeline returns."
+                    f"{e} Generations report no step progress and only stop on cancel or --generation-timeout once "
+                    "the pipeline returns."
                 )
-            for loop in loops:
-                loop.sub_blocks["step_callback"] = _StepCallback()
-            parameters = blocks_signature(self.pipeline.blocks).parameters
+                self._reports_steps = False
         else:
-            parameters = inspect.signature(type(self.pipeline).__call__).parameters
-        self._reports_steps = "callback_on_step_end" in parameters
+            self._reports_steps = "callback_on_step_end" in inspect.signature(type(self.pipeline).__call__).parameters
         self._sample_rate = None
         if any(spec["type"] == "audio" for task in manifest.tasks.values() for spec in task["outputs"].values()):
             self._sample_rate = _sample_rate(self.pipeline)

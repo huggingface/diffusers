@@ -81,7 +81,7 @@ common names such as `steps` and `seed`.
 
 Create a generation. The response is a Generation object: its `id`, `status`, `progress` and, once it completes, its
 `outputs`. `Prefer: wait` holds the response until the generation finishes, for up to 120 seconds here (the server caps
-it at 300):
+it at `--max-wait`, 5 minutes by default):
 
 ```bash
 curl localhost:8000/v1/generations -H 'Prefer: wait=120' -d '{
