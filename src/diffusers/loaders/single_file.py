@@ -328,7 +328,7 @@ class FromSingleFileMixin:
                 "`original_config_file` argument is deprecated and will be removed in future versions."
                 "please use the `original_config` argument instead."
             )
-            deprecate("original_config_file", "1.0.0", deprecation_message)
+            deprecate("original_config_file", "0.45.0", deprecation_message)
             original_config = original_config_file
 
         force_download = kwargs.pop("force_download", False)
