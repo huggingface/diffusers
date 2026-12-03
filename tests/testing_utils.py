@@ -2,6 +2,7 @@ import functools
 import glob
 import importlib
 import importlib.metadata
+import importlib.util
 import inspect
 import io
 import logging
@@ -34,6 +35,7 @@ from diffusers.utils.import_utils import (
     is_accelerate_available,
     is_auto_round_available,
     is_bitsandbytes_available,
+    is_comfy_kitchen_available,
     is_compel_available,
     is_flashpack_available,
     is_gguf_available,
@@ -437,6 +439,14 @@ def is_torchao(test_case):
     return pytest.mark.torchao(test_case)
 
 
+def is_entropack(test_case):
+    """
+    Decorator marking a test as an EntroPack quantization test. These tests can be filtered using:
+        pytest -m "not entropack" to skip pytest -m entropack to run only these tests
+    """
+    return pytest.mark.entropack(test_case)
+
+
 def is_gguf(test_case):
     """
     Decorator marking a test as a GGUF quantization test. These tests can be filtered using:
@@ -468,6 +478,18 @@ def is_sdnq(test_case):
         pytest -m "not sdnq" to skip pytest -m sdnq to run only these tests
     """
     return pytest.mark.sdnq(test_case)
+
+
+def is_comfy(test_case):
+    return pytest.mark.comfy(test_case)
+
+
+def is_bfl(test_case):
+    """
+    Decorator marking a test as a BFL (fp8r / nvfp4) quantization test. These tests can be filtered using:
+        pytest -m "not bfl" to skip pytest -m bfl to run only these tests
+    """
+    return pytest.mark.bfl(test_case)
 
 
 def is_context_parallel(test_case):
@@ -762,6 +784,10 @@ def require_sdnq(test_case):
     return pytest.mark.skipif(not is_sdnq_available(), reason="test requires sdnq")(test_case)
 
 
+def require_comfy_kitchen(test_case):
+    return pytest.mark.skipif(not is_comfy_kitchen_available(), reason="test requires comfy-kitchen")(test_case)
+
+
 def require_accelerate(test_case):
     """
     Decorator marking a test that requires accelerate. These tests are skipped when accelerate isn't installed.
@@ -774,6 +800,15 @@ def require_flashpack(test_case):
     Decorator marking a test that requires flashpack. These tests are skipped when flashpack isn't installed.
     """
     return pytest.mark.skipif(not is_flashpack_available(), reason="test requires flashpack")(test_case)
+
+
+def require_torchcodec(test_case):
+    """
+    Decorator marking a test that requires torchcodec. These tests are skipped when torchcodec isn't installed.
+    """
+    return pytest.mark.skipif(importlib.util.find_spec("torchcodec") is None, reason="test requires torchcodec")(
+        test_case
+    )
 
 
 def require_peft_version_greater(peft_version):
@@ -1674,7 +1709,7 @@ if is_torch_available():
             modules_with_group_offloading = set()
             unmatched_modules = []
             for name, submodule in module.named_children():
-                if name in block_modules_set:
+                if name in block_modules_set and not isinstance(submodule, torch.nn.ModuleList):
                     new_prefix = f"{module_prefix}{name}." if module_prefix else f"{name}."
                     submodule_files = _get_expected_safetensors_files(
                         submodule, offload_to_disk_path, offload_type, num_blocks_per_group, block_modules, new_prefix

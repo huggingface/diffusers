@@ -1,4 +1,4 @@
-__version__ = "0.41.0.dev0"
+__version__ = "0.44.0.dev0"
 
 from typing import TYPE_CHECKING
 
@@ -9,6 +9,7 @@ from .utils import (
     is_accelerate_available,
     is_auto_round_available,
     is_bitsandbytes_available,
+    is_entropack_available,
     is_gguf_available,
     is_librosa_available,
     is_note_seq_available,
@@ -43,10 +44,11 @@ _import_structure = {
     "modular_pipelines": [],
     "pipelines": [],
     "quantizers.pipe_quant_config": ["PipelineQuantizationConfig"],
-    "quantizers.quantization_config": [],
+    "quantizers.quantization_config": ["EntroPackConfig"],
     "schedulers": [],
     "utils": [
         "OptionalDependencyNotAvailable",
+        "is_entropack_available",
         "is_inflect_available",
         "is_invisible_watermark_available",
         "is_librosa_available",
@@ -135,6 +137,30 @@ else:
     _import_structure["quantizers.quantization_config"].append("NunchakuLiteQuantizationConfig")
 
 try:
+    if not is_torch_available():
+        raise OptionalDependencyNotAvailable()
+except OptionalDependencyNotAvailable:
+    from .utils import dummy_bfl_objects
+
+    _import_structure["utils.dummy_bfl_objects"] = [
+        name for name in dir(dummy_bfl_objects) if not name.startswith("_")
+    ]
+else:
+    _import_structure["quantizers.quantization_config"].append("BFLQuantizationConfig")
+
+try:
+    if not is_torch_available():
+        raise OptionalDependencyNotAvailable()
+except OptionalDependencyNotAvailable:
+    from .utils import dummy_comfy_objects
+
+    _import_structure["utils.dummy_comfy_objects"] = [
+        name for name in dir(dummy_comfy_objects) if not name.startswith("_")
+    ]
+else:
+    _import_structure["quantizers.quantization_config"].append("ComfyQuantizationConfig")
+
+try:
     if not is_auto_round_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
@@ -158,18 +184,6 @@ except OptionalDependencyNotAvailable:
 else:
     _import_structure["quantizers.quantization_config"].append("SDNQConfig")
 
-try:
-    if not is_onnx_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_onnx_objects  # noqa F403
-
-    _import_structure["utils.dummy_onnx_objects"] = [
-        name for name in dir(dummy_onnx_objects) if not name.startswith("_")
-    ]
-
-else:
-    _import_structure["pipelines"].extend(["OnnxRuntimeModel"])
 
 try:
     if not is_torch_available():
@@ -227,6 +241,9 @@ else:
     ]
     _import_structure["models"].extend(
         [
+            "AceStepAudioTokenDetokenizer",
+            "AceStepAudioTokenizer",
+            "AceStepConditionEncoder",
             "AceStepTransformer1DModel",
             "AllegroTransformer3DModel",
             "AnimaTextConditioner",
@@ -234,6 +251,8 @@ else:
             "AnyFlowTransformer3DModel",
             "AsymmetricAutoencoderKL",
             "AttentionBackendName",
+            "AudioLDM2ProjectionModel",
+            "AudioLDM2UNet2DConditionModel",
             "AuraFlowTransformer2DModel",
             "AutoencoderDC",
             "AutoencoderKL",
@@ -246,6 +265,7 @@ else:
             "AutoencoderKLHunyuanVideo",
             "AutoencoderKLHunyuanVideo15",
             "AutoencoderKLKVAE",
+            "AutoencoderKLKVAEAudio",
             "AutoencoderKLKVAEVideo",
             "AutoencoderKLLTX2Audio",
             "AutoencoderKLLTX2Video",
@@ -253,7 +273,10 @@ else:
             "AutoencoderKLMagvit",
             "AutoencoderKLMiniMaxH3",
             "AutoencoderKLMiniMaxH3Audio",
+            "AutoencoderKLMiniMaxH3Image",
             "AutoencoderKLMochi",
+            "AutoencoderKLPH3Image",
+            "AutoencoderKLPImageOSS",
             "AutoencoderKLQwenImage",
             "AutoencoderKLQwenImage21",
             "AutoencoderKLTemporalDecoder",
@@ -264,11 +287,13 @@ else:
             "AutoencoderTiny",
             "AutoencoderVidTok",
             "AutoModel",
+            "BriaFibo2Transformer2DModel",
             "BriaFiboTransformer2DModel",
             "BriaTransformer2DModel",
             "CacheMixin",
             "ChromaTransformer2DModel",
             "ChronoEditTransformer3DModel",
+            "CLIPImageProjection",
             "CogVideoXTransformer3DModel",
             "CogView3PlusTransformer2DModel",
             "CogView4Transformer2DModel",
@@ -288,6 +313,7 @@ else:
             "EasyAnimateTransformer3DModel",
             "ErnieImageTransformer2DModel",
             "Flux2Transformer2DModel",
+            "Flux3Transformer2DModel",
             "FluxControlNetModel",
             "FluxMultiControlNetModel",
             "FluxTransformer2DModel",
@@ -311,16 +337,23 @@ else:
             "Kandinsky6SRTransformer3DModel",
             "Kandinsky6SRVAE",
             "Kandinsky6Transformer3DModel",
+            "KandinskyS2VTransformer3DModel",
             "Krea2Transformer2DModel",
             "LatteTransformer3DModel",
             "LongCatAudioDiTTransformer",
             "LongCatAudioDiTVae",
             "LongCatImageTransformer2DModel",
+            "LTX2LatentUpsamplerModel",
+            "LTX2TextConnectors",
             "LTX2VideoDiffusionDecoderModel",
             "LTX2VideoTransformer3DModel",
+            "LTX2Vocoder",
+            "LTX2VocoderWithBWE",
+            "LTXLatentUpsamplerModel",
             "LTXVideoTransformer3DModel",
             "Lumina2Transformer2DModel",
             "LuminaNextDiT2DModel",
+            "MiniMaxH3ImageTransformer2DModel",
             "MiniMaxH3Transformer3DModel",
             "MiniMaxMusic3ConditionEncoder",
             "MiniMaxMusic3RVQDepthDecoder",
@@ -337,7 +370,10 @@ else:
             "NucleusMoEImageTransformer2DModel",
             "OmniGenTransformer2DModel",
             "OvisImageTransformer2DModel",
+            "PAN2Transformer3DModel",
             "ParallelConfig",
+            "PH3ImageTextConnector",
+            "PImageOSSTextConnector",
             "PixArtTransformer2DModel",
             "PriorTransformer",
             "PRXTransformer2DModel",
@@ -345,6 +381,9 @@ else:
             "QwenImageControlNetModel",
             "QwenImageMultiControlNetModel",
             "QwenImageTransformer2DModel",
+            "ReduxImageEncoder",
+            "RFD4ProteinaAutoencoder",
+            "RFD4ProteinaTransformer",
             "SanaControlNetModel",
             "SanaTransformer2DModel",
             "SanaVideoTransformer3DModel",
@@ -356,8 +395,11 @@ else:
             "SkyReelsV2Transformer3DModel",
             "SparseControlNetModel",
             "StableAudio3DiTModel",
+            "StableAudio3DurationEmbedder",
             "StableAudioDiTModel",
+            "StableAudioProjectionModel",
             "StableCascadeUNet",
+            "StableUnCLIPImageNormalizer",
             "T2IAdapter",
             "T5FilmDecoder",
             "TensorParallelConfig",
@@ -424,6 +466,7 @@ else:
             "LDMSuperResolutionPipeline",
             "PNDMPipeline",
             "RePaintPipeline",
+            "RFD4ProteinaPipeline",
             "ScoreSdeVePipeline",
             "StableDiffusionMixin",
         ]
@@ -472,6 +515,7 @@ else:
             "PiflowScheduler",
             "PNDMScheduler",
             "RePaintScheduler",
+            "RFD4ProteinaScheduler",
             "SASolverScheduler",
             "SchedulerMixin",
             "SCMScheduler",
@@ -540,6 +584,10 @@ else:
             "Flux2KleinBaseModularPipeline",
             "Flux2KleinModularPipeline",
             "Flux2ModularPipeline",
+            "Flux3AutoBlocks",
+            "Flux3DistilledAutoBlocks",
+            "Flux3DistilledModularPipeline",
+            "Flux3ModularPipeline",
             "FluxAutoBlocks",
             "FluxKontextAutoBlocks",
             "FluxKontextModularPipeline",
@@ -554,6 +602,10 @@ else:
             "HunyuanVideo15ModularPipeline",
             "Ideogram4AutoBlocks",
             "Ideogram4ModularPipeline",
+            "KandinskyS2VAutoBlocks",
+            "KandinskyS2VDistilledAutoBlocks",
+            "KandinskyS2VDistilledModularPipeline",
+            "KandinskyS2VModularPipeline",
             "Krea2AutoBlocks",
             "Krea2ModularPipeline",
             "Krea2TurboAutoBlocks",
@@ -565,9 +617,24 @@ else:
             "LTXAutoBlocks",
             "LTXModularPipeline",
             "MiniMaxH3Blocks",
+            "MiniMaxH3ImageBlocks",
+            "MiniMaxH3ImageModularPipeline",
             "MiniMaxH3ModularPipeline",
             "MiniMaxMusic3Blocks",
             "MiniMaxMusic3ModularPipeline",
+            "PAN2Blocks",
+            "PAN2ModularPipeline",
+            "PAN2SafetyChecker",
+            "PH3ImageBlocks",
+            "PH3ImageModularPipeline",
+            "PikaH3FlexBlocks",
+            "PikaH3FlexModularPipeline",
+            "PImageOSSBlocks",
+            "PImageOSSModularPipeline",
+            "QwenImage21AutoBlocks",
+            "QwenImage21ModularPipeline",
+            "QwenImage21TurboAutoBlocks",
+            "QwenImage21TurboModularPipeline",
             "QwenImageAutoBlocks",
             "QwenImageEditAutoBlocks",
             "QwenImageEditModularPipeline",
@@ -600,9 +667,6 @@ else:
     )
     _import_structure["pipelines"].extend(
         [
-            "AceStepAudioTokenDetokenizer",
-            "AceStepAudioTokenizer",
-            "AceStepConditionEncoder",
             "AceStepPipeline",
             "AllegroPipeline",
             "AltDiffusionImg2ImgPipeline",
@@ -620,12 +684,11 @@ else:
             "AnyFlowFARPipeline",
             "AnyFlowPipeline",
             "AudioLDM2Pipeline",
-            "AudioLDM2ProjectionModel",
-            "AudioLDM2UNet2DConditionModel",
             "AudioLDMPipeline",
             "AuraFlowPipeline",
             "BlipDiffusionControlNetPipeline",
             "BlipDiffusionPipeline",
+            "BriaFibo2Pipeline",
             "BriaFiboEditPipeline",
             "BriaFiboPipeline",
             "BriaPipeline",
@@ -633,7 +696,6 @@ else:
             "ChromaInpaintPipeline",
             "ChromaPipeline",
             "ChronoEditPipeline",
-            "CLIPImageProjection",
             "CogVideoXFunControlPipeline",
             "CogVideoXImageToVideoPipeline",
             "CogVideoXPipeline",
@@ -791,7 +853,6 @@ else:
             "QwenImageInpaintPipeline",
             "QwenImageLayeredPipeline",
             "QwenImagePipeline",
-            "ReduxImageEncoder",
             "SanaControlNetPipeline",
             "SanaImageToVideoPipeline",
             "SanaPAGPipeline",
@@ -812,11 +873,9 @@ else:
             "SkyReelsV2ImageToVideoPipeline",
             "SkyReelsV2Pipeline",
             "StableAudio3AudioToAudioPipeline",
-            "StableAudio3DurationEmbedder",
             "StableAudio3InpaintPipeline",
             "StableAudio3Pipeline",
             "StableAudioPipeline",
-            "StableAudioProjectionModel",
             "StableCascadeCombinedPipeline",
             "StableCascadeDecoderPipeline",
             "StableCascadePriorPipeline",
@@ -938,27 +997,6 @@ except OptionalDependencyNotAvailable:
 else:
     _import_structure["pipelines"].extend(["KolorsImg2ImgPipeline", "KolorsPAGPipeline", "KolorsPipeline"])
 
-try:
-    if not (is_torch_available() and is_transformers_available() and is_onnx_available()):
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from .utils import dummy_torch_and_transformers_and_onnx_objects  # noqa F403
-
-    _import_structure["utils.dummy_torch_and_transformers_and_onnx_objects"] = [
-        name for name in dir(dummy_torch_and_transformers_and_onnx_objects) if not name.startswith("_")
-    ]
-
-else:
-    _import_structure["pipelines"].extend(
-        [
-            "OnnxStableDiffusionImg2ImgPipeline",
-            "OnnxStableDiffusionInpaintPipeline",
-            "OnnxStableDiffusionInpaintPipelineLegacy",
-            "OnnxStableDiffusionPipeline",
-            "OnnxStableDiffusionUpscalePipeline",
-            "StableDiffusionOnnxPipeline",
-        ]
-    )
 
 try:
     if not (is_torch_available() and is_librosa_available()):
@@ -1012,6 +1050,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .utils.dummy_bitsandbytes_objects import *
     else:
         from .quantizers.quantization_config import BitsAndBytesConfig
+    from .quantizers.quantization_config import EntroPackConfig
 
     try:
         if not is_gguf_available():
@@ -1054,6 +1093,22 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .quantizers.quantization_config import NunchakuLiteQuantizationConfig
 
     try:
+        if not is_torch_available():
+            raise OptionalDependencyNotAvailable()
+    except OptionalDependencyNotAvailable:
+        from .utils.dummy_bfl_objects import *
+    else:
+        from .quantizers.quantization_config import BFLQuantizationConfig
+
+    try:
+        if not is_torch_available():
+            raise OptionalDependencyNotAvailable()
+    except OptionalDependencyNotAvailable:
+        from .utils.dummy_comfy_objects import *
+    else:
+        from .quantizers.quantization_config import ComfyQuantizationConfig
+
+    try:
         if not is_auto_round_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
@@ -1068,14 +1123,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .utils.dummy_sdnq_objects import *
     else:
         from .quantizers.quantization_config import SDNQConfig
-
-    try:
-        if not is_onnx_available():
-            raise OptionalDependencyNotAvailable()
-    except OptionalDependencyNotAvailable:
-        from .utils.dummy_onnx_objects import *  # noqa F403
-    else:
-        from .pipelines import OnnxRuntimeModel
 
     try:
         if not is_torch_available():
@@ -1125,6 +1172,9 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             VaeImageProcessorLDM3D,
         )
         from .models import (
+            AceStepAudioTokenDetokenizer,
+            AceStepAudioTokenizer,
+            AceStepConditionEncoder,
             AceStepTransformer1DModel,
             AllegroTransformer3DModel,
             AnimaTextConditioner,
@@ -1132,6 +1182,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AnyFlowTransformer3DModel,
             AsymmetricAutoencoderKL,
             AttentionBackendName,
+            AudioLDM2ProjectionModel,
+            AudioLDM2UNet2DConditionModel,
             AuraFlowTransformer2DModel,
             AutoencoderDC,
             AutoencoderKL,
@@ -1144,6 +1196,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AutoencoderKLHunyuanVideo,
             AutoencoderKLHunyuanVideo15,
             AutoencoderKLKVAE,
+            AutoencoderKLKVAEAudio,
             AutoencoderKLKVAEVideo,
             AutoencoderKLLTX2Audio,
             AutoencoderKLLTX2Video,
@@ -1151,7 +1204,10 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AutoencoderKLMagvit,
             AutoencoderKLMiniMaxH3,
             AutoencoderKLMiniMaxH3Audio,
+            AutoencoderKLMiniMaxH3Image,
             AutoencoderKLMochi,
+            AutoencoderKLPH3Image,
+            AutoencoderKLPImageOSS,
             AutoencoderKLQwenImage,
             AutoencoderKLQwenImage21,
             AutoencoderKLTemporalDecoder,
@@ -1162,11 +1218,13 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AutoencoderTiny,
             AutoencoderVidTok,
             AutoModel,
+            BriaFibo2Transformer2DModel,
             BriaFiboTransformer2DModel,
             BriaTransformer2DModel,
             CacheMixin,
             ChromaTransformer2DModel,
             ChronoEditTransformer3DModel,
+            CLIPImageProjection,
             CogVideoXTransformer3DModel,
             CogView3PlusTransformer2DModel,
             CogView4Transformer2DModel,
@@ -1186,6 +1244,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             EasyAnimateTransformer3DModel,
             ErnieImageTransformer2DModel,
             Flux2Transformer2DModel,
+            Flux3Transformer2DModel,
             FluxControlNetModel,
             FluxMultiControlNetModel,
             FluxTransformer2DModel,
@@ -1209,16 +1268,23 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             Kandinsky6SRTransformer3DModel,
             Kandinsky6SRVAE,
             Kandinsky6Transformer3DModel,
+            KandinskyS2VTransformer3DModel,
             Krea2Transformer2DModel,
             LatteTransformer3DModel,
             LongCatAudioDiTTransformer,
             LongCatAudioDiTVae,
             LongCatImageTransformer2DModel,
+            LTX2LatentUpsamplerModel,
+            LTX2TextConnectors,
             LTX2VideoDiffusionDecoderModel,
             LTX2VideoTransformer3DModel,
+            LTX2Vocoder,
+            LTX2VocoderWithBWE,
+            LTXLatentUpsamplerModel,
             LTXVideoTransformer3DModel,
             Lumina2Transformer2DModel,
             LuminaNextDiT2DModel,
+            MiniMaxH3ImageTransformer2DModel,
             MiniMaxH3Transformer3DModel,
             MiniMaxMusic3ConditionEncoder,
             MiniMaxMusic3RVQDepthDecoder,
@@ -1235,7 +1301,10 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             NucleusMoEImageTransformer2DModel,
             OmniGenTransformer2DModel,
             OvisImageTransformer2DModel,
+            PAN2Transformer3DModel,
             ParallelConfig,
+            PH3ImageTextConnector,
+            PImageOSSTextConnector,
             PixArtTransformer2DModel,
             PriorTransformer,
             PRXTransformer2DModel,
@@ -1243,6 +1312,9 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             QwenImageControlNetModel,
             QwenImageMultiControlNetModel,
             QwenImageTransformer2DModel,
+            ReduxImageEncoder,
+            RFD4ProteinaAutoencoder,
+            RFD4ProteinaTransformer,
             SanaControlNetModel,
             SanaTransformer2DModel,
             SanaVideoTransformer3DModel,
@@ -1254,7 +1326,10 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             SkyReelsV2Transformer3DModel,
             SparseControlNetModel,
             StableAudio3DiTModel,
+            StableAudio3DurationEmbedder,
             StableAudioDiTModel,
+            StableAudioProjectionModel,
+            StableUnCLIPImageNormalizer,
             T2IAdapter,
             T5FilmDecoder,
             TensorParallelConfig,
@@ -1307,7 +1382,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AutoPipelineForText2Image,
             BlipDiffusionControlNetPipeline,
             BlipDiffusionPipeline,
-            CLIPImageProjection,
             ConsistencyModelPipeline,
             DanceDiffusionPipeline,
             DDIMPipeline,
@@ -1320,6 +1394,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             LDMSuperResolutionPipeline,
             PNDMPipeline,
             RePaintPipeline,
+            RFD4ProteinaPipeline,
             ScoreSdeVePipeline,
             StableDiffusionMixin,
         )
@@ -1366,6 +1441,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PiflowScheduler,
             PNDMScheduler,
             RePaintScheduler,
+            RFD4ProteinaScheduler,
             SASolverScheduler,
             SchedulerMixin,
             SCMScheduler,
@@ -1417,6 +1493,10 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             Flux2KleinBaseModularPipeline,
             Flux2KleinModularPipeline,
             Flux2ModularPipeline,
+            Flux3AutoBlocks,
+            Flux3DistilledAutoBlocks,
+            Flux3DistilledModularPipeline,
+            Flux3ModularPipeline,
             FluxAutoBlocks,
             FluxKontextAutoBlocks,
             FluxKontextModularPipeline,
@@ -1431,6 +1511,10 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             HunyuanVideo15ModularPipeline,
             Ideogram4AutoBlocks,
             Ideogram4ModularPipeline,
+            KandinskyS2VAutoBlocks,
+            KandinskyS2VDistilledAutoBlocks,
+            KandinskyS2VDistilledModularPipeline,
+            KandinskyS2VModularPipeline,
             Krea2AutoBlocks,
             Krea2ModularPipeline,
             Krea2TurboAutoBlocks,
@@ -1442,9 +1526,24 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             LTXAutoBlocks,
             LTXModularPipeline,
             MiniMaxH3Blocks,
+            MiniMaxH3ImageBlocks,
+            MiniMaxH3ImageModularPipeline,
             MiniMaxH3ModularPipeline,
             MiniMaxMusic3Blocks,
             MiniMaxMusic3ModularPipeline,
+            PAN2Blocks,
+            PAN2ModularPipeline,
+            PAN2SafetyChecker,
+            PH3ImageBlocks,
+            PH3ImageModularPipeline,
+            PikaH3FlexBlocks,
+            PikaH3FlexModularPipeline,
+            PImageOSSBlocks,
+            PImageOSSModularPipeline,
+            QwenImage21AutoBlocks,
+            QwenImage21ModularPipeline,
+            QwenImage21TurboAutoBlocks,
+            QwenImage21TurboModularPipeline,
             QwenImageAutoBlocks,
             QwenImageEditAutoBlocks,
             QwenImageEditModularPipeline,
@@ -1475,9 +1574,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             ZImageModularPipeline,
         )
         from .pipelines import (
-            AceStepAudioTokenDetokenizer,
-            AceStepAudioTokenizer,
-            AceStepConditionEncoder,
             AceStepPipeline,
             AllegroPipeline,
             AltDiffusionImg2ImgPipeline,
@@ -1495,10 +1591,9 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AnyFlowFARPipeline,
             AnyFlowPipeline,
             AudioLDM2Pipeline,
-            AudioLDM2ProjectionModel,
-            AudioLDM2UNet2DConditionModel,
             AudioLDMPipeline,
             AuraFlowPipeline,
+            BriaFibo2Pipeline,
             BriaFiboEditPipeline,
             BriaFiboPipeline,
             BriaPipeline,
@@ -1506,7 +1601,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             ChromaInpaintPipeline,
             ChromaPipeline,
             ChronoEditPipeline,
-            CLIPImageProjection,
             CogVideoXFunControlPipeline,
             CogVideoXImageToVideoPipeline,
             CogVideoXPipeline,
@@ -1664,7 +1758,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             QwenImageInpaintPipeline,
             QwenImageLayeredPipeline,
             QwenImagePipeline,
-            ReduxImageEncoder,
             SanaControlNetPipeline,
             SanaImageToVideoPipeline,
             SanaPAGPipeline,
@@ -1684,11 +1777,9 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             SkyReelsV2ImageToVideoPipeline,
             SkyReelsV2Pipeline,
             StableAudio3AudioToAudioPipeline,
-            StableAudio3DurationEmbedder,
             StableAudio3InpaintPipeline,
             StableAudio3Pipeline,
             StableAudioPipeline,
-            StableAudioProjectionModel,
             StableCascadeCombinedPipeline,
             StableCascadeDecoderPipeline,
             StableCascadePriorPipeline,
@@ -1796,21 +1887,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .utils.dummy_torch_and_transformers_and_opencv_objects import *  # noqa F403
     else:
         from .pipelines import ConsisIDPipeline
-
-    try:
-        if not (is_torch_available() and is_transformers_available() and is_onnx_available()):
-            raise OptionalDependencyNotAvailable()
-    except OptionalDependencyNotAvailable:
-        from .utils.dummy_torch_and_transformers_and_onnx_objects import *  # noqa F403
-    else:
-        from .pipelines import (
-            OnnxStableDiffusionImg2ImgPipeline,
-            OnnxStableDiffusionInpaintPipeline,
-            OnnxStableDiffusionInpaintPipelineLegacy,
-            OnnxStableDiffusionPipeline,
-            OnnxStableDiffusionUpscalePipeline,
-            StableDiffusionOnnxPipeline,
-        )
 
     try:
         if not (is_torch_available() and is_librosa_available()):

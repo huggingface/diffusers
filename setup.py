@@ -99,7 +99,7 @@ _deps = [
     "datasets",
     "filelock",
     "ftfy",
-    "hf-doc-builder>=0.3.0",
+    "hf-doc-builder==0.6.0",
     "huggingface-hub>=1.32.0,<3.0",
     "requests-mock==1.10.0",
     "importlib_metadata",
@@ -115,11 +115,11 @@ _deps = [
     "numpy",
     "parameterized",
     "peft>=0.17.0",
-    "protobuf>=3.20.3,<4",
+    "protobuf>=3.20.3",
     "pytest",
     "pytest-timeout",
     "pytest-xdist",
-    "python>=3.10.0",
+    "python>=3.11.0",
     "ruff==0.9.10",
     "safetensors>=0.8.0",
     "sentencepiece>=0.1.91,!=0.1.92",
@@ -128,11 +128,13 @@ _deps = [
     "onnx",
     "optimum_quanto>=0.2.6",
     "gguf>=0.10.0",
+    "comfy-kitchen>=0.2.41",
     "auto-round>=0.13.0",
     "torchao>=0.15.0",
     "bitsandbytes>=0.43.3",
     "nvidia_modelopt[hf]>=0.33.1",
     "sdnq>=0.2.2",
+    "entropack>=0.1.9",
     "regex!=2019.12.17",
     "requests",
     "tensorboard",
@@ -248,10 +250,12 @@ extras["torch"] = deps_list("torch", "accelerate")
 
 extras["bitsandbytes"] = deps_list("bitsandbytes", "accelerate")
 extras["gguf"] = deps_list("gguf", "accelerate")
+extras["comfy"] = deps_list("comfy-kitchen", "accelerate")
 extras["optimum_quanto"] = deps_list("optimum_quanto", "accelerate")
 extras["torchao"] = deps_list("torchao", "accelerate")
 extras["nvidia_modelopt"] = deps_list("nvidia_modelopt[hf]")
 extras["sdnq"] = deps_list("sdnq")
+extras["entropack"] = deps_list("entropack", "accelerate")
 extras["flashpack"] = deps_list("flashpack")
 
 extras["dev"] = extras["quality"] + extras["test"] + extras["training"] + extras["docs"] + extras["torch"]
@@ -267,11 +271,11 @@ install_requires = [
     deps["Pillow"],
 ]
 
-version_range_max = max(sys.version_info[1], 10) + 1
+version_range_max = max(sys.version_info[1], 11) + 1
 
 setup(
     name="diffusers",
-    version="0.41.0.dev0",  # expected format is one of x.y.z.dev0, or x.y.z.rc1 or x.y.z (no to dashes, yes to dots)
+    version="0.44.0.dev0",  # expected format is one of x.y.z.dev0, or x.y.z.rc1 or x.y.z (no to dashes, yes to dots)
     description="State-of-the-art diffusion in PyTorch.",
     long_description=open("README.md", "r", encoding="utf-8").read(),
     long_description_content_type="text/markdown",
@@ -284,7 +288,7 @@ setup(
     packages=find_packages("src"),
     package_data={"diffusers": ["py.typed"]},
     include_package_data=True,
-    python_requires=">=3.10.0",
+    python_requires=">=3.11.0",
     install_requires=list(install_requires),
     extras_require=extras,
     entry_points={"console_scripts": ["diffusers-cli=diffusers.commands.diffusers_cli:main"]},
@@ -298,6 +302,6 @@ setup(
         "Topic :: Scientific/Engineering :: Artificial Intelligence",
         "Programming Language :: Python :: 3",
     ]
-    + [f"Programming Language :: Python :: 3.{i}" for i in range(8, version_range_max)],
+    + [f"Programming Language :: Python :: 3.{i}" for i in range(11, version_range_max)],
     cmdclass={"deps_table_update": DepsTableUpdateCommand},
 )
