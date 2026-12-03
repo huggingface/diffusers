@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import bisect
+import ctypes
 import hashlib
 import itertools
 import os
@@ -865,11 +866,30 @@ def _pin_cpu_tensors_in_place(module: torch.nn.Module) -> None:
         weakref.finalize(module, _release_host_ranges, held)
 
 
+def _clear_last_cuda_error() -> None:
+    # A failed `cudaHostRegister` leaves its error pending, and PyTorch would raise it at the next kernel launch.
+    # `torch.cuda.cudart()` does not expose `cudaGetLastError`, so call it on the runtime library that is loaded.
+    for library, name in (
+        ("libcudart.so.13", "cudaGetLastError"),
+        ("libcudart.so.12", "cudaGetLastError"),
+        ("libcudart.so.11.0", "cudaGetLastError"),
+        ("libamdhip64.so.7", "hipGetLastError"),
+        ("libamdhip64.so.6", "hipGetLastError"),
+    ):
+        try:
+            getattr(ctypes.CDLL(library), name)()
+            return
+        except (OSError, AttributeError):
+            continue
+
+
 def _register_host_range(cudart, mapping: tuple[int, int], keepalive: list[torch.Tensor]) -> bool:
     start, end = mapping
     # Read-only first: memory-mapped checkpoints are usually mapped without write permission.
     for flags in (_CUDA_HOST_REGISTER_READ_ONLY, 0):
-        if int(cudart.cudaHostRegister(start, end - start, flags)) == 0:
+        if int(cudart.cudaHostRegister(start, end - start, flags)) != 0:
+            _clear_last_cuda_error()
+        else:
             # The backing tensors (and so their mmap) live as long as the registration: unmapping a still-registered
             # range corrupts the runtime's host-memory tracking.
             _HOST_REGISTERED_RANGES[mapping] = [1, keepalive]
