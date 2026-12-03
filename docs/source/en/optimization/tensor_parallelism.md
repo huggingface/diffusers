@@ -139,13 +139,37 @@ self.to_out._tp_packed_row_blocks = [self.inner_dim, self.mlp_hidden_dim]
 
 The plan in [`transformer_flux2.py`](https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/transformers/transformer_flux2.py) uses both forms. The double-stream SwiGLU pair passes `blocks` directly. The fused single-stream QKV and MLP projection stores its sizes on the `Linear` in `Flux2ParallelSelfAttention.__init__`, because they depend on `mlp_ratio` and `mlp_mult_factor`.
 
+### Norms and rotary embeddings across heads
+
+Some models apply the QK-norm and the rotary embedding to the full `heads * head_dim` projection before splitting it into heads, such as LTX-Video and LTX-2 (`qk_norm="rms_norm_across_heads"`). Under tensor parallelism each rank only holds the columns of its own heads, so these need two more styles.
+
+| Style | Applies to | Each rank |
+|---|---|---|
+| `"rmsnorm_across_heads"` | a `torch.nn.RMSNorm` after a `"colwise"` projection | holds its slice of the norm weight and all-reduces the sum of squares, so it normalizes by the statistics of the full row |
+| `ShardOutput()` | a module without parameters, such as the rotary embedding | keeps its own contiguous chunk of each output tensor |
+
+`ShardOutput` takes the dim to cut as `dim`. When the dim depends on the config, omit it and set `_tp_output_shard_dim` on the module during `__init__` instead.
+
+```py
+# in src/diffusers/models/transformers/your_model.py
+from ...hooks.tensor_parallel import ShardOutput
+```
+
+```py
+# in the model's _tp_plan
+"transformer_blocks.*.attn1.norm_q": "rmsnorm_across_heads",
+"rope": ShardOutput(),
+```
+
+The attention processor must also reshape by `head_dim` rather than by the global head count, as in `query.unflatten(2, (-1, attn.head_dim))`, so it works on any number of local heads. The plan in [`transformer_ltx2.py`](https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/transformers/transformer_ltx2.py) uses both styles.
+
 ### What to leave out
 
-Modules left out of the plan are replicated on every rank. Leave out normalization layers, patch and text embeddings, and the final `norm_out` and `proj_out`. They're small, so sharding them saves little memory and adds communication. AdaLN modulation (`img_mod` and `txt_mod`) is usually small enough to leave out too. When it's large, like MiniMax-H3's `adaln_proj.linear`, shard it with `"rowwise_split_input"`.
+Modules left out of the plan are replicated on every rank. Leave out normalization layers (other than the QK-norms across heads above), patch and text embeddings, and the final `norm_out` and `proj_out`. They're small, so sharding them saves little memory and adds communication. AdaLN modulation (`img_mod` and `txt_mod`) is usually small enough to leave out too. When it's large, like MiniMax-H3's `adaln_proj.linear`, shard it with `"rowwise_split_input"`.
 
 ### Constraints and verification
 
-- `tp_degree` must divide `config.num_attention_heads`.
+- `tp_degree` must divide `config.num_attention_heads`, and the head count of every attention module whose `to_q` is `"colwise"`.
 - Every packed block must *individually* be divisible by `tp_degree`, not just their sum.
 
 [`~ModelMixin.from_pretrained`] and [`~ModelMixin.enable_parallelism`] check both before loading or sharding any weight.
