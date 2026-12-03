@@ -22,6 +22,7 @@ from ...testing_utils import (
 if is_gguf_available():
     import gguf
 
+    from diffusers.models.model_loading_utils import load_gguf_checkpoint
     from diffusers.quantizers.gguf.utils import GGUFParameter
 
 enable_full_determinism()
@@ -34,8 +35,6 @@ enable_full_determinism()
 @is_gguf
 @require_gguf_version_greater_or_equal("0.10.0")
 def test_load_gguf_checkpoint_bf16_tensor(tmp_path):
-    from diffusers.models.model_loading_utils import load_gguf_checkpoint
-
     path = str(tmp_path / "bf16.gguf")
     expected = torch.tensor([[0.5, -1.0, 2.0], [3.0, 0.0, -0.25]], dtype=torch.bfloat16)
     writer = gguf.GGUFWriter(path, arch="test")
