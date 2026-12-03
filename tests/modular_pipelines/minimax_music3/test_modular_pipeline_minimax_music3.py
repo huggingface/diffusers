@@ -111,8 +111,12 @@ class MiniMaxMusic3ModularPipelineTesterConfig(BaseModularPipelineTesterConfig):
 
 
 class TestMiniMaxMusic3ModularPipelineFast(MiniMaxMusic3ModularPipelineTesterConfig, ModularPipelineTesterMixin):
-    @pytest.mark.skip(reason=_SAMPLING_SKIP)
-    def test_float16_inference(self):
+    @pytest.mark.skip(reason="Nested denoising loop; `insert_step_callback` is not supported.")
+    def test_step_callback(self):
+        pass
+
+    @pytest.mark.skip(reason="Nested denoising loop; `insert_step_callback` is not supported.")
+    def test_step_callback_early_stop(self):
         pass
 
     @pytest.mark.skip(reason="The pipeline generates a single waveform per call; there is no num_images_per_prompt.")
