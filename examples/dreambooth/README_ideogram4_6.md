@@ -1,15 +1,15 @@
-# DreamBooth training example for Ideogram 4
+# DreamBooth training example for Ideogram 4.6 dev
 
 [DreamBooth](https://huggingface.co/papers/2208.12242) is a method to personalize image generation models given just a few (3~5) images of a subject/concept.
 [LoRA](https://huggingface.co/docs/peft/conceptual_guides/adapter#low-rank-adaptation-lora) is a popular parameter-efficient fine-tuning technique that allows you to achieve full-finetuning-like performance with a fraction of the learnable parameters.
 
-`train_dreambooth_lora_ideogram4.py` shows how to implement LoRA DreamBooth training for [Ideogram 4](https://github.com/huggingface/diffusers/blob/main/docs/source/en/api/pipelines/ideogram4.md).
+`train_dreambooth_lora_ideogram4_6.py` shows how to implement LoRA DreamBooth training for [Ideogram 4.6 dev](https://github.com/huggingface/diffusers/blob/main/docs/source/en/api/pipelines/ideogram4_6.md).
 
 > [!NOTE]
 > **About the model**
 >
-> Ideogram 4 is a flow-matching text-to-image model with a few characteristics that are relevant for training:
-> - It uses **two** transformers — a text-conditional `transformer` and an `unconditional_transformer` blended at inference via asymmetric classifier-free guidance. This trainer adds LoRA to the **conditional `transformer` only**; the unconditional one stays frozen.
+> Ideogram 4.6 dev is a flow-matching text-to-image model with a few characteristics that are relevant for training:
+> - Inference runs a single `transformer` pass per step, without classifier-free guidance. This trainer adds LoRA to that `transformer`.
 > - Text conditioning comes from a **Qwen3-VL** multimodal text encoder (a fixed set of decoder layers is concatenated into the per-token features).
 
 ## Running locally with PyTorch
@@ -31,7 +31,7 @@ pip install -e .
 Then cd in the `examples/dreambooth` folder and run
 
 ```bash
-pip install -r requirements_ideogram4.txt
+pip install -r requirements_ideogram4_6.txt
 ```
 
 Initialize an [🤗 Accelerate](https://github.com/huggingface/accelerate/) environment with:
@@ -44,20 +44,20 @@ We use the PEFT library as the backend for LoRA training; make sure `peft>=0.11.
 
 ### Quantized (nf4) base — QLoRA
 
-Ideogram 4 is a large model, so a pre-quantized **nf4** checkpoint (`bitsandbytes`) is a convenient base for low-memory LoRA training. When the base checkpoint is already quantized, the trainer detects it automatically — you do **not** need to pass `--bnb_quantization_config_path` (that flag is for quantizing a full-precision checkpoint on the fly). The LoRA adapter is trained on top of the frozen 4-bit base (QLoRA) and saved in full precision.
+Ideogram 4.6 dev is a large model, so a pre-quantized **nf4** checkpoint (`bitsandbytes`) is a convenient base for low-memory LoRA training. When the base checkpoint is already quantized, the trainer detects it automatically — you do **not** need to pass `--bnb_quantization_config_path` (that flag is for quantizing a full-precision checkpoint on the fly). The LoRA adapter is trained on top of the frozen 4-bit base (QLoRA) and saved in full precision.
 
 ### FP8 base — SDNQ checkpoint
 
-Ideogram 4 is also distributed as an **SDNQ fp8** checkpoint ([`Disty0/Ideogram-4-SDNQ-FP8`](https://huggingface.co/Disty0/Ideogram-4-SDNQ-FP8)), about half the size of the bf16 weights. Training from it requires the [`sdnq`](https://github.com/Disty0/sdnq) library (`pip install sdnq`), which registers the backend needed to load the checkpoint. There are two ways to train from it:
+The trainer also supports **SDNQ fp8** checkpoints (about half the size of the bf16 weights). Training from one requires the [`sdnq`](https://github.com/Disty0/sdnq) library (`pip install sdnq`), which registers the backend needed to load the checkpoint. There are two ways to train from it:
 
 **1. Train directly in fp8 — `--do_fp8_training`.** Pass `--do_fp8_training` with the SDNQ checkpoint as the base. The transformer is converted in place to SDNQ's training format and trained with fp8 scaled matmul on the forward and backward pass, keeping the weights in fp8 — the lowest-VRAM option. The LoRA adapter is still trained and saved in full precision.
 
 ```bash
-accelerate launch train_dreambooth_lora_ideogram4.py \
+accelerate launch train_dreambooth_lora_ideogram4_6.py \
   --pretrained_model_name_or_path="Disty0/Ideogram-4-SDNQ-FP8" \
   --do_fp8_training \
   --dataset_name="Norod78/Yarn-art-style" \
-  --output_dir="trained-ideogram4-lora-fp8" \
+  --output_dir="trained-ideogram4_6-lora-fp8" \
   --instance_prompt="$INSTANCE_PROMPT" \
   --resolution=1024 \
   --train_batch_size=1 \
@@ -82,9 +82,9 @@ accelerate launch train_dreambooth_lora_ideogram4.py \
 ## Prompt format
 
 > [!IMPORTANT]
-> Ideogram 4 is trained on structured **JSON captions** — a single-line JSON object that exhaustively describes the image — rather than free-form text. Plain text works, but the model understands the JSON structure natively, so captions in the schema generally train and generate best.
+> Ideogram 4.6 dev is trained on structured **JSON captions** — a single-line JSON object that exhaustively describes the image — rather than free-form text. Plain text works, but the model understands the JSON structure natively, so captions in the schema generally train and generate best.
 
-A caption is a JSON object; commonly used fields (see the upstream [ideogram-oss/ideogram4](https://github.com/ideogram-oss/ideogram4) prompt docs for the full schema) include:
+A caption is a JSON object; commonly used fields (see the upstream [ideogram-oss/ideogram-4-6](https://github.com/ideogram-oss/ideogram-4-6) prompt docs for the full schema) include:
 - `high_level_description` — a one-line summary of the whole image.
 - `compositional_deconstruction` — spatial layout, with a `background` string and an `elements` array; each element has a `type` (e.g. `"obj"`, `"text"`) and a `desc`.
 - `colour_palette` — an array of hex colors to steer the image's color scheme.
@@ -93,21 +93,21 @@ A caption is a JSON object; commonly used fields (see the upstream [ideogram-oss
 For best results, make each training caption describe its image as exhaustively as the schema allows.
 
 For `--caption_column` / `--instance_prompt` (and at inference):
-- **Recommended:** provide captions already in Ideogram 4's JSON caption schema.
-- Or pass `--upsample_prompt` to rewrite free-form captions into the JSON schema during caching. This loads the prompt-enhancer LM head (`--prompt_enhancer_head_id`, default [`diffusers/qwen3-vl-8b-instruct-lm-head`](https://huggingface.co/diffusers/qwen3-vl-8b-instruct-lm-head)) as the pipeline's `prompt_enhancer_head`; install `outlines` for schema-constrained output.
-- At inference, pass a short prompt with `prompt_upsampling=True` to rewrite it into the schema.
+- **Recommended:** provide captions already in Ideogram 4.6 dev's JSON caption schema.
+- Or pass `--upsample_prompt` to rewrite free-form captions into the JSON schema during caching with Ideogram's magic-prompt LoRA, loaded from the `magic_prompt_lora/` folder of `--pretrained_model_name_or_path` (needs `peft`).
+- At inference, rewrite a short prompt into the schema with `Ideogram46AutoPromptUpsampleStep` (see the [Ideogram 4.6 docs](https://huggingface.co/docs/diffusers/main/en/api/pipelines/ideogram4_6#prompt-upsampling)), or pass a caption that is already in it.
 
 ## Training example
 
 For this example we use the [`Norod78/Yarn-art-style`](https://huggingface.co/datasets/Norod78/Yarn-art-style) dataset:
 
 ```bash
-export MODEL_NAME="ideogram-ai/ideogram-4-nf4-diffusers"
-export OUTPUT_DIR="trained-ideogram4-lora"
-# Ideogram 4 expects a structured JSON caption (see "Prompt format" above).
+export MODEL_NAME="ideogram-ai/Ideogram-4.6-dev"
+export OUTPUT_DIR="trained-ideogram4_6-lora"
+# Ideogram 4.6 dev expects a structured JSON caption (see "Prompt format" above).
 export INSTANCE_PROMPT='{"high_level_description":"A puppy in a soft yarn-art style","compositional_deconstruction":{"background":"a plain cream studio backdrop","elements":[{"type":"obj","desc":"a small fluffy puppy crocheted from multicolored yarn, sitting upright and facing the viewer"}]}}'
 
-accelerate launch train_dreambooth_lora_ideogram4.py \
+accelerate launch train_dreambooth_lora_ideogram4_6.py \
   --pretrained_model_name_or_path=$MODEL_NAME \
   --dataset_name="Norod78/Yarn-art-style" \
   --output_dir=$OUTPUT_DIR \
@@ -127,7 +127,7 @@ accelerate launch train_dreambooth_lora_ideogram4.py \
 ```
 
 > [!IMPORTANT]
-> Pass `--disable_training_autocast` when training Ideogram 4. Its forward is sensitive to mixed-precision autocast (bf16 → gray/noisy, fp16 → NaN), so training under accelerate's autocast makes the LoRA learn against corrupted predictions and produce fried outputs at inference. The flag disables the autocast wrapper and casts the transformer inputs to the weight dtype explicitly, matching the (autocast-free) inference path.
+> Pass `--disable_training_autocast` when training Ideogram 4.6 dev. Its forward is sensitive to mixed-precision autocast (bf16 → gray/noisy, fp16 → NaN), so training under accelerate's autocast makes the LoRA learn against corrupted predictions and produce fried outputs at inference. The flag disables the autocast wrapper and casts the transformer inputs to the weight dtype explicitly, matching the (autocast-free) inference path.
 
 To track training with Weights & Biases add `--report_to="wandb"`, and to add periodic samples add `--validation_prompt="$INSTANCE_PROMPT" --validation_epochs=25` (a JSON caption, like the training prompt).
 
@@ -143,7 +143,7 @@ Many of these can be combined:
 - `--gradient_accumulation_steps` — accumulate gradients to use a smaller effective batch.
 - `--gradient_checkpointing` — recompute activations in the backward pass to save memory (slower).
 - `--use_8bit_adam` — 8-bit AdamW optimizer (`bitsandbytes`); only applies to the `adamw` optimizer.
-- `--resolution` — lower the training resolution (images are resized/cropped to this). Must be a multiple of 16; Ideogram 4 supports 256–2048.
+- `--resolution` — lower the training resolution (images are resized/cropped to this). Must be a multiple of 16; Ideogram 4.6 dev supports 256–2048.
 - `--rank` — lower the LoRA rank for fewer trainable parameters.
 
 ### Precision of saved LoRA layers
@@ -156,16 +156,14 @@ After training, load the base pipeline and your LoRA:
 
 ```python
 import torch
-from diffusers import Ideogram4Pipeline
+from diffusers import Ideogram46Pipeline
 
-pipeline = Ideogram4Pipeline.from_pretrained("ideogram-ai/ideogram-4-nf4-diffusers", dtype=torch.bfloat16)
+pipeline = Ideogram46Pipeline.from_pretrained("ideogram-ai/Ideogram-4.6-dev", dtype=torch.bfloat16)
 pipeline.to("cuda")
-pipeline.load_lora_weights("trained-ideogram4-lora", weight_name="pytorch_lora_weights.safetensors")
+pipeline.load_lora_weights("trained-ideogram4_6-lora", weight_name="pytorch_lora_weights.safetensors")
 
-# Ideogram 4 expects a structured JSON caption (or pass a short prompt with prompt_upsampling=True).
+# Ideogram 4.6 dev expects a structured JSON caption.
 prompt = '{"high_level_description":"A puppy in a soft yarn-art style","compositional_deconstruction":{"background":"a plain cream studio backdrop","elements":[{"type":"obj","desc":"a small fluffy puppy crocheted from multicolored yarn, sitting upright and facing the viewer"}]}}'
 image = pipeline(prompt, height=1024, width=1024).images[0]
-image.save("ideogram4_lora.png")
+image.save("ideogram4_6_lora.png")
 ```
-
-Ideogram 4 uses a guidance *schedule* by default; to use a constant scale instead, pass `guidance_scale=<value>, guidance_schedule=None` (exactly one of the two must be set, and a `guidance_schedule` must have length `num_inference_steps`).

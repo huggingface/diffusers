@@ -13,14 +13,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
 import torch
 
-from diffusers import Ideogram4Transformer2DModel
-from diffusers.models.transformers.transformer_ideogram4 import (
+from diffusers import Ideogram46Transformer2DModel
+from diffusers.models.transformers.transformer_ideogram4_6 import (
     IMAGE_POSITION_OFFSET,
+    INPUT_IMAGE_LATENT_INDICATOR,
     LLM_TOKEN_INDICATOR,
     OUTPUT_IMAGE_INDICATOR,
-    Ideogram4MRoPE,
+    SEQUENCE_PADDING_INDICATOR,
+    Ideogram46MRoPE,
 )
 from diffusers.utils.torch_utils import randn_tensor
 
@@ -38,30 +41,36 @@ from ..testing_utils import (
 enable_full_determinism()
 
 
-class Ideogram4TransformerTesterConfig(BaseModelTesterConfig):
+class Ideogram46TransformerTesterConfig(BaseModelTesterConfig):
     _hidden_size = 32
     _num_heads = 4
     _head_dim = _hidden_size // _num_heads  # 8
     _in_channels = 16
+    _ref_in_channels = 8
     _llm_features_dim = 24
     _max_text_tokens = 4
+    _num_reference_tokens = 4
     _num_image_tokens = 4
 
     @property
     def model_class(self):
-        return Ideogram4Transformer2DModel
+        return Ideogram46Transformer2DModel
 
     @property
     def main_input_name(self) -> str:
         return "hidden_states"
 
     @property
+    def _seq_len(self) -> int:
+        return self._max_text_tokens + self._num_reference_tokens + self._num_image_tokens
+
+    @property
     def output_shape(self) -> tuple[int, ...]:
-        return (1, self._max_text_tokens + self._num_image_tokens, self._in_channels)
+        return (1, self._seq_len, self._in_channels)
 
     @property
     def input_shape(self) -> tuple[int, ...]:
-        return (1, self._max_text_tokens + self._num_image_tokens, self._in_channels)
+        return (1, self._seq_len, self._in_channels)
 
     @property
     def model_split_percents(self) -> list:
@@ -74,6 +83,7 @@ class Ideogram4TransformerTesterConfig(BaseModelTesterConfig):
     def get_init_dict(self) -> dict:
         return {
             "in_channels": self._in_channels,
+            "ref_in_channels": self._ref_in_channels,
             "num_layers": 2,
             "attention_head_dim": self._head_dim,
             "num_attention_heads": self._num_heads,
@@ -88,13 +98,17 @@ class Ideogram4TransformerTesterConfig(BaseModelTesterConfig):
     def get_dummy_inputs(self) -> dict[str, torch.Tensor]:
         batch_size = 1
         max_text_tokens = self._max_text_tokens
+        num_reference_tokens = self._num_reference_tokens
         num_image_tokens = self._num_image_tokens
-        seq_len = max_text_tokens + num_image_tokens
+        seq_len = self._seq_len
+        # Packed layout: [text][reference latents][image].
+        ref_start = max_text_tokens
+        image_start = max_text_tokens + num_reference_tokens
 
         hidden_states = torch.zeros(
             batch_size, seq_len, self._in_channels, device=torch_device, dtype=self.torch_dtype
         )
-        hidden_states[:, max_text_tokens:] = randn_tensor(
+        hidden_states[:, image_start:] = randn_tensor(
             (batch_size, num_image_tokens, self._in_channels),
             generator=self.generator,
             device=torch_device,
@@ -111,27 +125,45 @@ class Ideogram4TransformerTesterConfig(BaseModelTesterConfig):
             dtype=self.torch_dtype,
         )
 
+        reference_hidden_states = torch.zeros(
+            batch_size, seq_len, self._ref_in_channels, device=torch_device, dtype=self.torch_dtype
+        )
+        reference_hidden_states[:, ref_start:image_start] = randn_tensor(
+            (batch_size, num_reference_tokens, self._ref_in_channels),
+            generator=self.generator,
+            device=torch_device,
+            dtype=self.torch_dtype,
+        )
+
         position_ids = torch.zeros(batch_size, seq_len, 3, dtype=torch.long, device=torch_device)
         text_pos = torch.arange(max_text_tokens, device=torch_device)
         position_ids[:, :max_text_tokens, 0] = text_pos
         position_ids[:, :max_text_tokens, 1] = text_pos
         position_ids[:, :max_text_tokens, 2] = text_pos
+        # Reference tokens get a 2x2 grid anchored right after the text positions.
+        ref_h = torch.tensor([0, 0, 1, 1], device=torch_device)
+        ref_w = torch.tensor([0, 1, 0, 1], device=torch_device)
+        position_ids[:, ref_start:image_start, 0] = max_text_tokens
+        position_ids[:, ref_start:image_start, 1] = ref_h + max_text_tokens
+        position_ids[:, ref_start:image_start, 2] = ref_w + max_text_tokens
         # Image tokens get a 2x2 grid with the IMAGE_POSITION_OFFSET applied.
         image_h = torch.tensor([0, 0, 1, 1], device=torch_device)
         image_w = torch.tensor([0, 1, 0, 1], device=torch_device)
-        position_ids[:, max_text_tokens:, 0] = IMAGE_POSITION_OFFSET
-        position_ids[:, max_text_tokens:, 1] = image_h + IMAGE_POSITION_OFFSET
-        position_ids[:, max_text_tokens:, 2] = image_w + IMAGE_POSITION_OFFSET
+        position_ids[:, image_start:, 0] = IMAGE_POSITION_OFFSET
+        position_ids[:, image_start:, 1] = image_h + IMAGE_POSITION_OFFSET
+        position_ids[:, image_start:, 2] = image_w + IMAGE_POSITION_OFFSET
 
         segment_ids = torch.ones(batch_size, seq_len, dtype=torch.long, device=torch_device)
         indicator = torch.empty(batch_size, seq_len, dtype=torch.long, device=torch_device)
         indicator[:, :max_text_tokens] = LLM_TOKEN_INDICATOR
-        indicator[:, max_text_tokens:] = OUTPUT_IMAGE_INDICATOR
+        indicator[:, ref_start:image_start] = INPUT_IMAGE_LATENT_INDICATOR
+        indicator[:, image_start:] = OUTPUT_IMAGE_INDICATOR
         timestep = torch.tensor([0.5], device=torch_device, dtype=self.torch_dtype)
 
         return {
             "hidden_states": hidden_states,
             "encoder_hidden_states": encoder_hidden_states,
+            "reference_hidden_states": reference_hidden_states,
             "timestep": timestep,
             "position_ids": position_ids,
             "segment_ids": segment_ids,
@@ -139,31 +171,57 @@ class Ideogram4TransformerTesterConfig(BaseModelTesterConfig):
         }
 
 
-class TestIdeogram4Transformer(Ideogram4TransformerTesterConfig, ModelTesterMixin):
-    """Core model tests for Ideogram 4 Transformer."""
+class TestIdeogram46Transformer(Ideogram46TransformerTesterConfig, ModelTesterMixin):
+    """Core model tests for Ideogram 4.6 dev Transformer."""
+
+    def _text_to_image_inputs(self):
+        # Turn the reference positions into padding, so the sample has no reference tokens.
+        inputs = self.get_dummy_inputs()
+        ref_start, image_start = self._max_text_tokens, self._max_text_tokens + self._num_reference_tokens
+        inputs["indicator"][:, ref_start:image_start] = SEQUENCE_PADDING_INDICATOR
+        inputs["segment_ids"][:, ref_start:image_start] = SEQUENCE_PADDING_INDICATOR
+        return inputs
+
+    def test_reference_hidden_states_is_optional(self):
+        model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
+        inputs = self._text_to_image_inputs()
+        with torch.no_grad():
+            with_zeros = model(
+                **{**inputs, "reference_hidden_states": torch.zeros_like(inputs["reference_hidden_states"])}
+            )
+            del inputs["reference_hidden_states"]
+            without = model(**inputs)
+        assert torch.equal(with_zeros.sample, without.sample)
+
+    def test_reference_positions_need_reference_hidden_states(self):
+        model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
+        inputs = self.get_dummy_inputs()
+        del inputs["reference_hidden_states"]
+        with pytest.raises(ValueError, match="no `reference_hidden_states`"):
+            model(**inputs)
 
 
-class TestIdeogram4TransformerMemory(Ideogram4TransformerTesterConfig, MemoryTesterMixin):
-    """Memory optimization tests for Ideogram 4 Transformer."""
+class TestIdeogram46TransformerMemory(Ideogram46TransformerTesterConfig, MemoryTesterMixin):
+    """Memory optimization tests for Ideogram 4.6 dev Transformer."""
 
 
-class TestIdeogram4TransformerTraining(Ideogram4TransformerTesterConfig, TrainingTesterMixin):
-    """Training tests for Ideogram 4 Transformer."""
+class TestIdeogram46TransformerTraining(Ideogram46TransformerTesterConfig, TrainingTesterMixin):
+    """Training tests for Ideogram 4.6 dev Transformer."""
 
     def test_gradient_checkpointing_is_applied(self):
-        expected_set = {"Ideogram4Transformer2DModel"}
+        expected_set = {"Ideogram46Transformer2DModel"}
         super().test_gradient_checkpointing_is_applied(expected_set=expected_set)
 
 
-class TestIdeogram4TransformerAttention(Ideogram4TransformerTesterConfig, AttentionTesterMixin):
-    """Attention processor tests for Ideogram 4 Transformer."""
+class TestIdeogram46TransformerAttention(Ideogram46TransformerTesterConfig, AttentionTesterMixin):
+    """Attention processor tests for Ideogram 4.6 dev Transformer."""
 
 
-def test_ideogram4_mrope_is_autocast_invariant():
-    # Ideogram4's image positions start at IMAGE_POSITION_OFFSET (65536), so the rotary matmul must
+def test_ideogram4_6_mrope_is_autocast_invariant():
+    # Ideogram 4.6 dev's image positions start at IMAGE_POSITION_OFFSET (65536), so the rotary matmul must
     # run in float32: under an ambient autocast it would otherwise execute in bfloat16 and round every
     # image position to the same value, collapsing all spatial information (the decoded image goes flat).
-    rope = Ideogram4MRoPE(head_dim=256, base=5_000_000, mrope_section=(24, 20, 20)).to(torch_device)
+    rope = Ideogram46MRoPE(head_dim=256, base=5_000_000, mrope_section=(24, 20, 20)).to(torch_device)
     position_ids = torch.tensor([[[0, 0, 0], [0, 0, 1], [0, 63, 63]]], device=torch_device) + IMAGE_POSITION_OFFSET
 
     cos_ref, sin_ref = rope(position_ids)
@@ -176,5 +234,5 @@ def test_ideogram4_mrope_is_autocast_invariant():
     assert torch.equal(sin_ac, sin_ref)
 
 
-class TestIdeogram4TransformerLoRA(Ideogram4TransformerTesterConfig, LoraTesterMixin):
+class TestIdeogram46TransformerLoRA(Ideogram46TransformerTesterConfig, LoraTesterMixin):
     pass

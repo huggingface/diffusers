@@ -21,9 +21,9 @@ except OptionalDependencyNotAvailable:
 
     _dummy_objects.update(get_objects_from_module(dummy_torch_and_transformers_objects))
 else:
-    _import_structure["pipeline_ideogram4"] = ["Ideogram4Pipeline"]
-    _import_structure["pipeline_output"] = ["Ideogram4PipelineOutput"]
-    _import_structure["prompt_enhancer"] = ["Ideogram4PromptEnhancerHead"]
+    _import_structure["pipeline_ideogram4_6"] = ["Ideogram46Pipeline"]
+    _import_structure["pipeline_output"] = ["Ideogram46PipelineOutput"]
+    _import_structure["prompt_enhancer"] = ["Ideogram46PromptEnhancerHead"]
 
 if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     try:
@@ -32,9 +32,9 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     except OptionalDependencyNotAvailable:
         from ...utils.dummy_torch_and_transformers_objects import *
     else:
-        from .pipeline_ideogram4 import Ideogram4Pipeline
-        from .pipeline_output import Ideogram4PipelineOutput
-        from .prompt_enhancer import Ideogram4PromptEnhancerHead
+        from .pipeline_ideogram4_6 import Ideogram46Pipeline
+        from .pipeline_output import Ideogram46PipelineOutput
+        from .prompt_enhancer import Ideogram46PromptEnhancerHead
 else:
     import sys
 

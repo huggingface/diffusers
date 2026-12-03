@@ -10,10 +10,10 @@ an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express o
 specific language governing permissions and limitations under the License.
 -->
 
-# Ideogram4Transformer2DModel
+# Ideogram46Transformer2DModel
 
-A transformer for image-like data from [Ideogram 4](https://github.com/ideogram-oss/ideogram-4). 
+A transformer for image-like data from [Ideogram 4.6 dev](https://github.com/ideogram-oss/ideogram-4-6). It extends the Ideogram 4 transformer with reference-image latent conditioning for image-to-image generation.
 
-## Ideogram4Transformer2DModel
+## Ideogram46Transformer2DModel
 
-[[autodoc]] Ideogram4Transformer2DModel
+[[autodoc]] Ideogram46Transformer2DModel

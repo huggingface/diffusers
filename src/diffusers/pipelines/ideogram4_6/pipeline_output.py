@@ -21,9 +21,9 @@ from ...utils import BaseOutput
 
 
 @dataclass
-class Ideogram4PipelineOutput(BaseOutput):
+class Ideogram46PipelineOutput(BaseOutput):
     """
-    Output class for the Ideogram 4 pipeline.
+    Output class for the Ideogram 4.6 dev pipeline.
 
     Args:
         images (`list[PIL.Image.Image]` or `np.ndarray`):

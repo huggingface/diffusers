@@ -12,19 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from ...loaders import Ideogram4LoraLoaderMixin
+from ...loaders import Ideogram46LoraLoaderMixin
 from ..modular_pipeline import ModularPipeline
 
 
-class Ideogram4ModularPipeline(ModularPipeline, Ideogram4LoraLoaderMixin):
+# Copied from diffusers.modular_pipelines.ideogram4.modular_pipeline.Ideogram4ModularPipeline with Ideogram4->Ideogram46, ideogram4->ideogram4_6
+class Ideogram46ModularPipeline(ModularPipeline, Ideogram46LoraLoaderMixin):
     """
-    A ModularPipeline for Ideogram4.
+    A ModularPipeline for Ideogram46.
 
     """
 
-    default_blocks_name = "Ideogram4AutoBlocks"
+    default_blocks_name = "Ideogram46AutoBlocks"
 
-    # Ideogram4 patchifies the VAE output by a factor of 2 before feeding the transformer.
+    # Ideogram46 patchifies the VAE output by a factor of 2 before feeding the transformer.
     @property
     def patch_size(self):
         return 2

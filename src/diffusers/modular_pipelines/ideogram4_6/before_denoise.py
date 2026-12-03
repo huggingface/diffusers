@@ -17,29 +17,26 @@ import math
 
 import torch
 
-from ...models.transformers.transformer_ideogram4 import (
+from ...models.transformers.transformer_ideogram4_6 import (
     IMAGE_POSITION_OFFSET,
+    INPUT_IMAGE_LATENT_INDICATOR,
     LLM_TOKEN_INDICATOR,
     OUTPUT_IMAGE_INDICATOR,
     SEQUENCE_PADDING_INDICATOR,
-    Ideogram4Transformer2DModel,
+    Ideogram46Transformer2DModel,
 )
 from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import logging
 from ...utils.torch_utils import randn_tensor
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
-from .modular_pipeline import Ideogram4ModularPipeline
+from .modular_pipeline import Ideogram46ModularPipeline
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
-# Default per-step guidance schedule (length must equal `num_inference_steps`): 7.0 for the main steps,
-# dropping to 3.0 for the final 3 "polish" steps.
-DEFAULT_GUIDANCE_SCHEDULE = (7.0,) * 45 + (3.0,) * 3
 
-
-# Copied from diffusers.pipelines.ideogram4.pipeline_ideogram4._logit_normal_sigmas
+# Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6._logit_normal_sigmas
 def _logit_normal_sigmas(
     num_inference_steps: int,
     mu: float,
@@ -49,13 +46,13 @@ def _logit_normal_sigmas(
     device: torch.device | None = None,
 ) -> torch.Tensor:
     r"""
-    Build a length-`num_inference_steps` sigma schedule using the Ideogram4 logit-normal flow-matching schedule.
+    Build a length-`num_inference_steps` sigma schedule using the Ideogram 4.6 dev logit-normal flow-matching schedule.
 
     Sigmas are returned in `[0, 1]` in decreasing order (sigma close to 1 corresponds to pure noise, sigma close to 0
     to clean data), matching diffusers conventions.
 
-    The Ideogram4 schedule applies `sigma(s) = 1 - logit_normal_cdf_inverse(1 - s)` to `s = linspace(0, 1, N + 1)` and
-    keeps the first `N` entries; a terminal zero is appended downstream by the scheduler.
+    The Ideogram 4.6 dev schedule applies `sigma(s) = 1 - logit_normal_cdf_inverse(1 - s)` to `s = linspace(0, 1, N + 1)`
+    and keeps the first `N` entries; a terminal zero is appended downstream by the scheduler.
     """
     intervals = torch.linspace(0.0, 1.0, num_inference_steps + 1, dtype=torch.float64)
     # Apply the inverse CDF of a normal then push through the logistic to obtain a logit-normal CDF inverse.
@@ -72,20 +69,21 @@ def _logit_normal_sigmas(
     return sigmas
 
 
-# Copied from diffusers.pipelines.ideogram4.pipeline_ideogram4._resolution_aware_mu
+# Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6._resolution_aware_mu
 def _resolution_aware_mu(
     height: int,
     width: int,
     base_mu: float,
+    alpha: float,
     base_resolution: tuple[int, int] = (512, 512),
 ) -> float:
-    """Shift the schedule mean as a function of image resolution."""
+    """Shift the schedule mean by `alpha * log(num_pixels / base_pixels)`."""
     num_pixels = height * width
     base_pixels = base_resolution[0] * base_resolution[1]
-    return base_mu + 0.5 * math.log(num_pixels / base_pixels)
+    return base_mu + alpha * math.log(num_pixels / base_pixels)
 
 
-# Copied from diffusers.pipelines.ideogram4.pipeline_ideogram4._expand_tensor_to_effective_batch
+# Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6._expand_tensor_to_effective_batch
 def _expand_tensor_to_effective_batch(
     tensor: torch.Tensor,
     batch_size: int,
@@ -112,8 +110,30 @@ def _expand_tensor_to_effective_batch(
     return torch.repeat_interleave(tensor, repeats=repeat_by, dim=0, output_size=tensor.shape[0] * repeat_by)
 
 
+# Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6._reference_position_ids
+def _reference_position_ids(grids: list[tuple[int, int]], start_position: int) -> torch.Tensor:
+    """(t, h, w) positions for reference tokens, anchored just past the text tokens.
+
+    Reproduces Qwen-VL mRoPE over a `[vision_start, image tokens] * num_images` sequence: each reference's grid starts
+    one position past the previous reference's block (the vision_start token consumes that one position), and the whole
+    run is translated so the first reference lands on `start_position`.
+    """
+    blocks = []
+    next_start = 0
+    for grid_h, grid_w in grids:
+        offset = next_start + 1
+        h_idx = torch.arange(grid_h).view(-1, 1).expand(grid_h, grid_w).reshape(-1)
+        w_idx = torch.arange(grid_w).view(1, -1).expand(grid_h, grid_w).reshape(-1)
+        t_idx = torch.zeros_like(h_idx)
+        blocks.append(torch.stack([t_idx, h_idx, w_idx], dim=1) + offset)
+        next_start = offset + max(grid_h, grid_w)
+    position_ids = torch.cat(blocks, dim=0)
+    return position_ids - int(position_ids.min()) + start_position
+
+
 # auto_docstring
-class Ideogram4TextInputsStep(ModularPipelineBlocks):
+# Copied from diffusers.modular_pipelines.ideogram4.before_denoise.Ideogram4TextInputsStep with Ideogram4->Ideogram46, ideogram4->ideogram4_6
+class Ideogram46TextInputsStep(ModularPipelineBlocks):
     """
     Input step that determines `batch_size`/`dtype` from the per-prompt `text_features` and replicates the text outputs
     to `batch_size * num_images_per_prompt`. Place after the text encoder.
@@ -137,7 +157,7 @@ class Ideogram4TextInputsStep(ModularPipelineBlocks):
               Text-token counts, batch-expanded.
     """
 
-    model_name = "ideogram4"
+    model_name = "ideogram4_6"
 
     @property
     def description(self) -> str:
@@ -179,8 +199,8 @@ class Ideogram4TextInputsStep(ModularPipelineBlocks):
 
     @torch.no_grad()
     def __call__(
-        self, components: Ideogram4ModularPipeline, state: PipelineState
-    ) -> tuple[Ideogram4ModularPipeline, PipelineState]:
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
 
         prompt_batch = block_state.text_features.shape[0]
@@ -198,12 +218,149 @@ class Ideogram4TextInputsStep(ModularPipelineBlocks):
 
 
 # auto_docstring
-class Ideogram4PrepareLatentsStep(ModularPipelineBlocks):
+class Ideogram46PrepareLatentsStep(ModularPipelineBlocks):
     """
-    Step that prepares the packed image latents (B, num_image_tokens, latent_dim) for the denoising loop.
+    Step that checks the output size and prepares the packed image latents (B, num_image_tokens, latent_dim) for the
+    denoising loop.
 
       Components:
-          transformer (`Ideogram4Transformer2DModel`)
+          transformer (`Ideogram46Transformer2DModel`)
+
+      Inputs:
+          latents (`Tensor`, *optional*):
+              Pre-generated noisy latents for image generation.
+          height (`int`, *optional*):
+              The height in pixels of the generated image.
+          width (`int`, *optional*):
+              The width in pixels of the generated image.
+          generator (`Generator`, *optional*):
+              Torch generator for deterministic generation.
+          batch_size (`int`):
+              Effective batch size.
+
+      Outputs:
+          latents (`Tensor`):
+              The initial packed image latents (B, num_image_tokens, latent_dim).
+          num_image_tokens (`int`):
+              Number of image tokens (grid_h * grid_w).
+          height (`int`):
+              The height in pixels of the generated image.
+          width (`int`):
+              The width in pixels of the generated image.
+    """
+
+    model_name = "ideogram4_6"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Step that checks the output size and prepares the packed image latents (B, num_image_tokens, latent_dim) "
+            "for the denoising loop."
+        )
+
+    @property
+    def expected_components(self) -> list[ComponentSpec]:
+        return [ComponentSpec("transformer", Ideogram46Transformer2DModel)]
+
+    @property
+    def inputs(self) -> list[InputParam]:
+        return [
+            InputParam.template("latents"),
+            InputParam.template("height"),
+            InputParam.template("width"),
+            InputParam.template("generator"),
+            InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
+        ]
+
+    @property
+    def intermediate_outputs(self) -> list[OutputParam]:
+        return [
+            OutputParam(
+                name="latents",
+                type_hint=torch.Tensor,
+                description="The initial packed image latents (B, num_image_tokens, latent_dim).",
+            ),
+            OutputParam(
+                name="num_image_tokens", type_hint=int, description="Number of image tokens (grid_h * grid_w)."
+            ),
+            OutputParam(name="height", type_hint=int, description="The height in pixels of the generated image."),
+            OutputParam(name="width", type_hint=int, description="The width in pixels of the generated image."),
+        ]
+
+    @staticmethod
+    # Copied from diffusers.modular_pipelines.ideogram4_6.encoders.Ideogram46ReferenceImageEncoderStep._check_image_size
+    def _check_image_size(
+        name: str,
+        width: int,
+        height: int,
+        min_image_side: int = 256,
+        max_image_side: int = 8192,
+        max_image_pixels: int = 4096 * 4096,
+        max_aspect_ratio: float = 6.0,
+    ) -> None:
+        """Raise if a (width, height) is outside the sizes the model supports."""
+        if (
+            min(width, height) < min_image_side
+            or max(width, height) > max_image_side
+            or width * height > max_image_pixels
+            or max(width, height) > max_aspect_ratio * min(width, height)
+        ):
+            raise ValueError(
+                f"{name} is {width}x{height} (width x height), outside the sizes the model supports: each side from "
+                f"{min_image_side} to {max_image_side} pixels, at most {max_image_pixels} pixels in "
+                f"total and an aspect ratio of at most {max_aspect_ratio:g}:1."
+            )
+
+    @torch.no_grad()
+    def __call__(
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
+        block_state = self.get_block_state(state)
+
+        if (block_state.height is None) != (block_state.width is None):
+            raise ValueError("Pass both `height` and `width`, or neither.")
+        if block_state.height is None:
+            block_state.height = components.default_height
+            block_state.width = components.default_width
+
+        device = components._execution_device
+        pixels_per_token = components.vae_scale_factor * components.patch_size
+        if block_state.height % pixels_per_token != 0 or block_state.width % pixels_per_token != 0:
+            raise ValueError(
+                f"`height` ({block_state.height}) and `width` ({block_state.width}) must both be divisible by "
+                f"{pixels_per_token} (vae_scale_factor * patch_size)."
+            )
+        self._check_image_size("The output image", block_state.width, block_state.height)
+
+        grid_h = block_state.height // pixels_per_token
+        grid_w = block_state.width // pixels_per_token
+        num_image_tokens = grid_h * grid_w
+        latent_dim = components.transformer.config.in_channels
+
+        shape = (block_state.batch_size, num_image_tokens, latent_dim)
+        if block_state.latents is None:
+            block_state.latents = randn_tensor(
+                shape, generator=block_state.generator, device=device, dtype=torch.float32
+            )
+        else:
+            if block_state.latents.shape != shape:
+                raise ValueError(f"Unexpected latents shape, got {block_state.latents.shape}, expected {shape}")
+            block_state.latents = block_state.latents.to(device=device, dtype=torch.float32)
+
+        block_state.num_image_tokens = num_image_tokens
+
+        self.set_block_state(state, block_state)
+        return components, state
+
+
+# auto_docstring
+class Ideogram46ImageConditionedPrepareLatentsStep(Ideogram46PrepareLatentsStep):
+    """
+    Step that checks the output size and prepares the packed image latents (B, num_image_tokens, latent_dim) for an
+    edit. `height` and `width` are required: the reference image encoder provides them.
+
+      Components:
+          transformer (`Ideogram46Transformer2DModel`)
 
       Inputs:
           latents (`Tensor`, *optional*):
@@ -222,17 +379,20 @@ class Ideogram4PrepareLatentsStep(ModularPipelineBlocks):
               The initial packed image latents (B, num_image_tokens, latent_dim).
           num_image_tokens (`int`):
               Number of image tokens (grid_h * grid_w).
+          height (`int`):
+              The height in pixels of the generated image.
+          width (`int`):
+              The width in pixels of the generated image.
     """
 
-    model_name = "ideogram4"
+    model_name = "ideogram4_6"
 
     @property
     def description(self) -> str:
-        return "Step that prepares the packed image latents (B, num_image_tokens, latent_dim) for the denoising loop."
-
-    @property
-    def expected_components(self) -> list[ComponentSpec]:
-        return [ComponentSpec("transformer", Ideogram4Transformer2DModel)]
+        return (
+            "Step that checks the output size and prepares the packed image latents (B, num_image_tokens, latent_dim) "
+            "for an edit. `height` and `width` are required: the reference image encoder provides them."
+        )
 
     @property
     def inputs(self) -> list[InputParam]:
@@ -244,86 +404,39 @@ class Ideogram4PrepareLatentsStep(ModularPipelineBlocks):
             InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
         ]
 
-    @property
-    def intermediate_outputs(self) -> list[OutputParam]:
-        return [
-            OutputParam(
-                name="latents",
-                type_hint=torch.Tensor,
-                description="The initial packed image latents (B, num_image_tokens, latent_dim).",
-            ),
-            OutputParam(
-                name="num_image_tokens", type_hint=int, description="Number of image tokens (grid_h * grid_w)."
-            ),
-        ]
-
-    @torch.no_grad()
-    def __call__(
-        self, components: Ideogram4ModularPipeline, state: PipelineState
-    ) -> tuple[Ideogram4ModularPipeline, PipelineState]:
-        block_state = self.get_block_state(state)
-
-        device = components._execution_device
-        patch = components.patch_size
-        grid_h = block_state.height // (components.vae_scale_factor * patch)
-        grid_w = block_state.width // (components.vae_scale_factor * patch)
-        num_image_tokens = grid_h * grid_w
-        latent_dim = components.transformer.config.in_channels
-
-        shape = (block_state.batch_size, num_image_tokens, latent_dim)
-        if block_state.latents is None:
-            block_state.latents = randn_tensor(
-                shape, generator=block_state.generator, device=device, dtype=torch.float32
-            )
-        else:
-            block_state.latents = block_state.latents.to(device=device, dtype=torch.float32)
-
-        block_state.num_image_tokens = num_image_tokens
-
-        self.set_block_state(state, block_state)
-        return components, state
-
 
 # auto_docstring
-class Ideogram4SetTimestepsStep(ModularPipelineBlocks):
+class Ideogram46SetTimestepsStep(ModularPipelineBlocks):
     """
-    Step that sets the resolution-aware logit-normal sigma schedule on the scheduler and resolves the per-step guidance
-    weights.
+    Step that sets the resolution-aware logit-normal sigma schedule on the scheduler.
 
       Components:
           scheduler (`FlowMatchEulerDiscreteScheduler`)
 
       Inputs:
-          num_inference_steps (`int`, *optional*, defaults to 48):
+          num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
           height (`int`):
               The height in pixels of the generated image.
           width (`int`):
               The width in pixels of the generated image.
-          mu (`float`, *optional*, defaults to 0.0):
+          mu (`float`, *optional*, defaults to 1.25):
               Base mean of the logit-normal schedule.
-          std (`float`, *optional*, defaults to 1.5):
+          std (`float`, *optional*, defaults to 2.25):
               Std of the logit-normal schedule.
-          guidance_schedule (`list`, *optional*, defaults to (7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0,
-          7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0,
-          7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 3.0, 3.0, 3.0)):
-              Per-step guidance scale schedule (length num_inference_steps).
+          alpha (`float`, *optional*, defaults to 0.25):
+              Strength of the resolution shift of the schedule mean.
 
       Outputs:
           timesteps (`Tensor`):
               The denoising timesteps.
-          gw (`Tensor`):
-              Per-step guidance weights (num_inference_steps,).
     """
 
-    model_name = "ideogram4"
+    model_name = "ideogram4_6"
 
     @property
     def description(self) -> str:
-        return (
-            "Step that sets the resolution-aware logit-normal sigma schedule on the scheduler and resolves the "
-            "per-step guidance weights."
-        )
+        return "Step that sets the resolution-aware logit-normal sigma schedule on the scheduler."
 
     @property
     def expected_components(self) -> list[ComponentSpec]:
@@ -332,58 +445,50 @@ class Ideogram4SetTimestepsStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam.template("num_inference_steps", default=48),
+            InputParam.template("num_inference_steps", default=12),
             InputParam.template("height", required=True),
             InputParam.template("width", required=True),
-            InputParam(name="mu", default=0.0, type_hint=float, description="Base mean of the logit-normal schedule."),
-            InputParam(name="std", default=1.5, type_hint=float, description="Std of the logit-normal schedule."),
             InputParam(
-                name="guidance_schedule",
-                default=DEFAULT_GUIDANCE_SCHEDULE,
-                type_hint=list,
-                description="Per-step guidance scale schedule (length num_inference_steps).",
+                name="mu", default=1.25, type_hint=float, description="Base mean of the logit-normal schedule."
+            ),
+            InputParam(name="std", default=2.25, type_hint=float, description="Std of the logit-normal schedule."),
+            InputParam(
+                name="alpha",
+                default=0.25,
+                type_hint=float,
+                description="Strength of the resolution shift of the schedule mean.",
             ),
         ]
 
     @property
     def intermediate_outputs(self) -> list[OutputParam]:
-        return [
-            OutputParam(name="timesteps", type_hint=torch.Tensor, description="The denoising timesteps."),
-            OutputParam(
-                name="gw", type_hint=torch.Tensor, description="Per-step guidance weights (num_inference_steps,)."
-            ),
-        ]
+        return [OutputParam(name="timesteps", type_hint=torch.Tensor, description="The denoising timesteps.")]
 
     @torch.no_grad()
     def __call__(
-        self, components: Ideogram4ModularPipeline, state: PipelineState
-    ) -> tuple[Ideogram4ModularPipeline, PipelineState]:
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
 
         device = components._execution_device
-        if len(block_state.guidance_schedule) != block_state.num_inference_steps:
-            raise ValueError(
-                f"`guidance_schedule` must have length `num_inference_steps` ({block_state.num_inference_steps}), "
-                f"got {len(block_state.guidance_schedule)}."
-            )
-
-        schedule_mu = _resolution_aware_mu(height=block_state.height, width=block_state.width, base_mu=block_state.mu)
+        schedule_mu = _resolution_aware_mu(
+            height=block_state.height, width=block_state.width, base_mu=block_state.mu, alpha=block_state.alpha
+        )
         sigmas = _logit_normal_sigmas(block_state.num_inference_steps, schedule_mu, std=block_state.std, device=device)
         components.scheduler.set_timesteps(sigmas=sigmas.tolist(), device=device)
 
         block_state.timesteps = components.scheduler.timesteps
-        block_state.gw = torch.as_tensor(block_state.guidance_schedule, dtype=torch.float32, device=device)
 
         self.set_block_state(state, block_state)
         return components, state
 
 
 # auto_docstring
-class Ideogram4PrepareAdditionalInputsStep(ModularPipelineBlocks):
+class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
     """
-    Step that prepares the additional denoiser inputs from the packed-sequence layout: the conditional
-    encoder_hidden_states (text features packed with image padding) and the position_ids/segment_ids/indicator, plus
-    the unconditional (image-only) counterparts. Place after prepare_latents.
+    Step that prepares the additional denoiser inputs from the packed `[pad][text][image]` layout: the
+    encoder_hidden_states (text features packed with image padding) and the position_ids/segment_ids/indicator. Place
+    after prepare_latents.
 
       Inputs:
           height (`int`):
@@ -399,31 +504,23 @@ class Ideogram4PrepareAdditionalInputsStep(ModularPipelineBlocks):
 
       Outputs:
           prompt_embeds (`Tensor`):
-              Packed conditional encoder_hidden_states (B, total_seq, dim).
+              Packed encoder_hidden_states (B, total_seq, dim).
           position_ids (`Tensor`):
-              Conditional 3-axis MRoPE position ids.
+              3-axis MRoPE position ids.
           segment_ids (`Tensor`):
-              Conditional block-diagonal segment ids.
+              Block-diagonal segment ids.
           indicator (`Tensor`):
-              Conditional per-token text/image/pad role.
-          negative_prompt_embeds (`Tensor`):
-              Unconditional (zeroed) text features (B, num_image_tokens, dim).
-          negative_position_ids (`Tensor`):
-              Unconditional position ids (image region).
-          negative_segment_ids (`Tensor`):
-              Unconditional segment ids (image region).
-          negative_indicator (`Tensor`):
-              Unconditional indicator (image region).
+              Per-token text/image/pad role.
     """
 
-    model_name = "ideogram4"
+    model_name = "ideogram4_6"
 
     @property
     def description(self) -> str:
         return (
-            "Step that prepares the additional denoiser inputs from the packed-sequence layout: the conditional "
-            "encoder_hidden_states (text features packed with image padding) and the position_ids/segment_ids/"
-            "indicator, plus the unconditional (image-only) counterparts. Place after prepare_latents."
+            "Step that prepares the additional denoiser inputs from the packed `[pad][text][image]` layout: the "
+            "encoder_hidden_states (text features packed with image padding) and the "
+            "position_ids/segment_ids/indicator. Place after prepare_latents."
         )
 
     @property
@@ -449,58 +546,34 @@ class Ideogram4PrepareAdditionalInputsStep(ModularPipelineBlocks):
             OutputParam(
                 name="prompt_embeds",
                 type_hint=torch.Tensor,
-                description="Packed conditional encoder_hidden_states (B, total_seq, dim).",
+                description="Packed encoder_hidden_states (B, total_seq, dim).",
             ),
-            OutputParam(
-                name="position_ids", type_hint=torch.Tensor, description="Conditional 3-axis MRoPE position ids."
-            ),
-            OutputParam(
-                name="segment_ids", type_hint=torch.Tensor, description="Conditional block-diagonal segment ids."
-            ),
-            OutputParam(
-                name="indicator", type_hint=torch.Tensor, description="Conditional per-token text/image/pad role."
-            ),
-            OutputParam(
-                name="negative_prompt_embeds",
-                type_hint=torch.Tensor,
-                description="Unconditional (zeroed) text features (B, num_image_tokens, dim).",
-            ),
-            OutputParam(
-                name="negative_position_ids",
-                type_hint=torch.Tensor,
-                description="Unconditional position ids (image region).",
-            ),
-            OutputParam(
-                name="negative_segment_ids",
-                type_hint=torch.Tensor,
-                description="Unconditional segment ids (image region).",
-            ),
-            OutputParam(
-                name="negative_indicator",
-                type_hint=torch.Tensor,
-                description="Unconditional indicator (image region).",
-            ),
+            OutputParam(name="position_ids", type_hint=torch.Tensor, description="3-axis MRoPE position ids."),
+            OutputParam(name="segment_ids", type_hint=torch.Tensor, description="Block-diagonal segment ids."),
+            OutputParam(name="indicator", type_hint=torch.Tensor, description="Per-token text/image/pad role."),
         ]
 
     @staticmethod
-    # Copied from diffusers.pipelines.ideogram4.pipeline_ideogram4.Ideogram4Pipeline._prepare_ids
+    # Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6.Ideogram46Pipeline._prepare_ids
     def _prepare_ids(
         text_lengths: list[int],
+        reference_grids: list[list[tuple[int, int]]],
         grid_h: int,
         grid_w: int,
-        max_text_tokens: int,
+        cond_len: int,
         device: torch.device,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Build the packed `[left-pad][text][image]` layout from the per-prompt text lengths and the image grid.
+        """Build the packed `[left-pad][text][reference latents][image]` layout from the per-prompt text lengths,
+        per-prompt reference token grids and the image grid.
 
         Returns `position_ids` (3-axis MRoPE), `segment_ids` (block-diagonal attention) and `indicator` (per-token
-        text/image/pad role).
+        text/reference/image/pad role).
         """
         batch_size = len(text_lengths)
         num_image_tokens = grid_h * grid_w
-        total_seq_len = max_text_tokens + num_image_tokens
+        total_seq_len = cond_len + num_image_tokens
 
-        # Image position ids (t=0, h, w); offset keeps them disjoint from text positions.
+        # Image position ids (t=0, h, w); offset keeps them disjoint from text and reference positions.
         h_idx = torch.arange(grid_h).view(-1, 1).expand(grid_h, grid_w).reshape(-1)
         w_idx = torch.arange(grid_w).view(1, -1).expand(grid_h, grid_w).reshape(-1)
         t_idx = torch.zeros_like(h_idx)
@@ -508,59 +581,276 @@ class Ideogram4PrepareAdditionalInputsStep(ModularPipelineBlocks):
 
         position_ids = torch.zeros(batch_size, total_seq_len, 3, dtype=torch.long)
         segment_ids = torch.full((batch_size, total_seq_len), SEQUENCE_PADDING_INDICATOR, dtype=torch.long)
-        indicator = torch.zeros(batch_size, total_seq_len, dtype=torch.long)
+        indicator = torch.full((batch_size, total_seq_len), SEQUENCE_PADDING_INDICATOR, dtype=torch.long)
 
-        for b, num_text in enumerate(text_lengths):
-            offset = max_text_tokens - num_text
+        for b, (num_text, grids) in enumerate(zip(text_lengths, reference_grids)):
+            num_ref = sum(ref_h * ref_w for ref_h, ref_w in grids)
+
+            # Layout: [pad][text tokens][reference latent tokens][image tokens]
+            text_start = cond_len - num_text - num_ref
+            ref_start = text_start + num_text
 
             text_pos = torch.arange(num_text)
             text_pos_3d = torch.stack([text_pos, text_pos, text_pos], dim=1)
-            position_ids[b, offset : offset + num_text] = text_pos_3d
-            position_ids[b, offset + num_text :] = image_pos
+            position_ids[b, text_start:ref_start] = text_pos_3d
+            position_ids[b, cond_len:] = image_pos
 
-            indicator[b, offset : offset + num_text] = LLM_TOKEN_INDICATOR
-            indicator[b, offset + num_text :] = OUTPUT_IMAGE_INDICATOR
+            indicator[b, text_start:ref_start] = LLM_TOKEN_INDICATOR
+            indicator[b, cond_len:] = OUTPUT_IMAGE_INDICATOR
 
-            segment_ids[b, offset : offset + num_text + num_image_tokens] = 1
+            if num_ref:
+                # Reference positions continue right after this sample's text positions.
+                position_ids[b, ref_start:cond_len] = _reference_position_ids(grids, start_position=num_text)
+                indicator[b, ref_start:cond_len] = INPUT_IMAGE_LATENT_INDICATOR
+
+            # Segment id 1 for the whole (text + references + image) sample; padding stays -1.
+            segment_ids[b, text_start:] = 1
 
         return position_ids.to(device), segment_ids.to(device), indicator.to(device)
 
     @torch.no_grad()
     def __call__(
-        self, components: Ideogram4ModularPipeline, state: PipelineState
-    ) -> tuple[Ideogram4ModularPipeline, PipelineState]:
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
 
         device = components._execution_device
-        patch = components.patch_size
-        grid_h = block_state.height // (components.vae_scale_factor * patch)
-        grid_w = block_state.width // (components.vae_scale_factor * patch)
-        num_image_tokens = grid_h * grid_w
+        pixels_per_token = components.vae_scale_factor * components.patch_size
+        grid_h = block_state.height // pixels_per_token
+        grid_w = block_state.width // pixels_per_token
 
         text_features = block_state.text_features
-        max_text_tokens = text_features.shape[1]
-        feature_dim = text_features.shape[-1]
-
+        batch_size = block_state.batch_size
+        text_lengths = block_state.text_lengths
+        # The text features are already left-padded to `cond_len` tokens.
+        cond_len = text_features.shape[1]
+        reference_grids = [[] for _ in range(batch_size)]
         position_ids, segment_ids, indicator = self._prepare_ids(
-            block_state.text_lengths, grid_h, grid_w, max_text_tokens, device
+            text_lengths, reference_grids, grid_h, grid_w, cond_len, device
         )
 
-        # Pack the text features into the full sequence; image positions carry no text features.
-        image_feature_padding = torch.zeros(
-            block_state.batch_size, num_image_tokens, feature_dim, dtype=text_features.dtype, device=device
+        prompt_embeds = torch.zeros(
+            batch_size, cond_len + grid_h * grid_w, text_features.shape[-1], dtype=text_features.dtype, device=device
         )
-        block_state.prompt_embeds = torch.cat([text_features, image_feature_padding], dim=1)
+        for b, num_text in enumerate(text_lengths):
+            prompt_embeds[b, cond_len - num_text : cond_len] = text_features[b, cond_len - num_text :]
 
-        # Unconditional (image-only) branch, derived from the conditioning.
-        block_state.negative_prompt_embeds = torch.zeros(
-            block_state.batch_size, num_image_tokens, feature_dim, dtype=text_features.dtype, device=device
-        )
+        block_state.prompt_embeds = prompt_embeds
         block_state.position_ids = position_ids
         block_state.segment_ids = segment_ids
         block_state.indicator = indicator
-        block_state.negative_position_ids = position_ids[:, max_text_tokens:]
-        block_state.negative_segment_ids = segment_ids[:, max_text_tokens:]
-        block_state.negative_indicator = indicator[:, max_text_tokens:]
+
+        self.set_block_state(state, block_state)
+        return components, state
+
+
+# auto_docstring
+class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlocks):
+    """
+    Step that prepares the additional denoiser inputs of an edit from the packed `[pad][text][reference
+    latents][image]` layout: the encoder_hidden_states (text features packed with padding), the packed reference
+    latents and the position_ids/segment_ids/indicator. Every image in the batch uses the same reference images. Place
+    after prepare_latents.
+
+      Components:
+          transformer (`Ideogram46Transformer2DModel`)
+
+      Inputs:
+          height (`int`):
+              The height in pixels of the generated image.
+          width (`int`):
+              The width in pixels of the generated image.
+          text_features (`Tensor`):
+              Batch-expanded text features.
+          text_lengths (`list`):
+              Batch-expanded text-token counts.
+          batch_size (`int`):
+              Effective batch size.
+          reference_latents (`Tensor`):
+              Packed reference latents (num_reference_tokens, ref_dim) from the reference image encoder.
+          reference_grids (`list`):
+              The token grid (grid_h, grid_w) of each reference image, from the reference image encoder.
+
+      Outputs:
+          prompt_embeds (`Tensor`):
+              Packed encoder_hidden_states (B, total_seq, dim).
+          position_ids (`Tensor`):
+              3-axis MRoPE position ids.
+          segment_ids (`Tensor`):
+              Block-diagonal segment ids.
+          indicator (`Tensor`):
+              Per-token text/image/pad role.
+          reference_hidden_states (`Tensor`):
+              Packed reference latents (B, total_seq, ref_dim).
+    """
+
+    model_name = "ideogram4_6"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Step that prepares the additional denoiser inputs of an edit from the packed "
+            "`[pad][text][reference latents][image]` layout: the encoder_hidden_states (text features packed with "
+            "padding), the packed reference latents and the position_ids/segment_ids/indicator. Every image in the "
+            "batch uses the same reference images. Place after prepare_latents."
+        )
+
+    @property
+    def expected_components(self) -> list[ComponentSpec]:
+        return [ComponentSpec("transformer", Ideogram46Transformer2DModel)]
+
+    @property
+    def inputs(self) -> list[InputParam]:
+        return [
+            InputParam.template("height", required=True),
+            InputParam.template("width", required=True),
+            InputParam(
+                name="text_features",
+                required=True,
+                type_hint=torch.Tensor,
+                description="Batch-expanded text features.",
+            ),
+            InputParam(
+                name="text_lengths", required=True, type_hint=list, description="Batch-expanded text-token counts."
+            ),
+            InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
+            InputParam(
+                name="reference_latents",
+                required=True,
+                type_hint=torch.Tensor,
+                description="Packed reference latents (num_reference_tokens, ref_dim) from the reference image encoder.",
+            ),
+            InputParam(
+                name="reference_grids",
+                required=True,
+                type_hint=list,
+                description="The token grid (grid_h, grid_w) of each reference image, from the reference image encoder.",
+            ),
+        ]
+
+    @property
+    def intermediate_outputs(self) -> list[OutputParam]:
+        return [
+            OutputParam(
+                name="prompt_embeds",
+                type_hint=torch.Tensor,
+                description="Packed encoder_hidden_states (B, total_seq, dim).",
+            ),
+            OutputParam(name="position_ids", type_hint=torch.Tensor, description="3-axis MRoPE position ids."),
+            OutputParam(name="segment_ids", type_hint=torch.Tensor, description="Block-diagonal segment ids."),
+            OutputParam(name="indicator", type_hint=torch.Tensor, description="Per-token text/image/pad role."),
+            OutputParam(
+                name="reference_hidden_states",
+                type_hint=torch.Tensor,
+                kwargs_type="denoiser_input_fields",
+                description="Packed reference latents (B, total_seq, ref_dim).",
+            ),
+        ]
+
+    @staticmethod
+    # Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6.Ideogram46Pipeline._prepare_ids
+    def _prepare_ids(
+        text_lengths: list[int],
+        reference_grids: list[list[tuple[int, int]]],
+        grid_h: int,
+        grid_w: int,
+        cond_len: int,
+        device: torch.device,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Build the packed `[left-pad][text][reference latents][image]` layout from the per-prompt text lengths,
+        per-prompt reference token grids and the image grid.
+
+        Returns `position_ids` (3-axis MRoPE), `segment_ids` (block-diagonal attention) and `indicator` (per-token
+        text/reference/image/pad role).
+        """
+        batch_size = len(text_lengths)
+        num_image_tokens = grid_h * grid_w
+        total_seq_len = cond_len + num_image_tokens
+
+        # Image position ids (t=0, h, w); offset keeps them disjoint from text and reference positions.
+        h_idx = torch.arange(grid_h).view(-1, 1).expand(grid_h, grid_w).reshape(-1)
+        w_idx = torch.arange(grid_w).view(1, -1).expand(grid_h, grid_w).reshape(-1)
+        t_idx = torch.zeros_like(h_idx)
+        image_pos = torch.stack([t_idx, h_idx, w_idx], dim=1) + IMAGE_POSITION_OFFSET
+
+        position_ids = torch.zeros(batch_size, total_seq_len, 3, dtype=torch.long)
+        segment_ids = torch.full((batch_size, total_seq_len), SEQUENCE_PADDING_INDICATOR, dtype=torch.long)
+        indicator = torch.full((batch_size, total_seq_len), SEQUENCE_PADDING_INDICATOR, dtype=torch.long)
+
+        for b, (num_text, grids) in enumerate(zip(text_lengths, reference_grids)):
+            num_ref = sum(ref_h * ref_w for ref_h, ref_w in grids)
+
+            # Layout: [pad][text tokens][reference latent tokens][image tokens]
+            text_start = cond_len - num_text - num_ref
+            ref_start = text_start + num_text
+
+            text_pos = torch.arange(num_text)
+            text_pos_3d = torch.stack([text_pos, text_pos, text_pos], dim=1)
+            position_ids[b, text_start:ref_start] = text_pos_3d
+            position_ids[b, cond_len:] = image_pos
+
+            indicator[b, text_start:ref_start] = LLM_TOKEN_INDICATOR
+            indicator[b, cond_len:] = OUTPUT_IMAGE_INDICATOR
+
+            if num_ref:
+                # Reference positions continue right after this sample's text positions.
+                position_ids[b, ref_start:cond_len] = _reference_position_ids(grids, start_position=num_text)
+                indicator[b, ref_start:cond_len] = INPUT_IMAGE_LATENT_INDICATOR
+
+            # Segment id 1 for the whole (text + references + image) sample; padding stays -1.
+            segment_ids[b, text_start:] = 1
+
+        return position_ids.to(device), segment_ids.to(device), indicator.to(device)
+
+    @torch.no_grad()
+    def __call__(
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
+        block_state = self.get_block_state(state)
+
+        device = components._execution_device
+        pixels_per_token = components.vae_scale_factor * components.patch_size
+        grid_h = block_state.height // pixels_per_token
+        grid_w = block_state.width // pixels_per_token
+
+        text_features = block_state.text_features
+        batch_size = block_state.batch_size
+        reference_latents = block_state.reference_latents
+        num_ref = reference_latents.shape[0]
+        if num_ref != sum(h * w for h, w in block_state.reference_grids):
+            raise ValueError("`reference_latents` and `reference_grids` describe different numbers of tokens.")
+
+        # Layout: [pad][text][reference latents][image]. The text features are already left-padded, so the
+        # conditioning region is the padded text followed by the reference tokens.
+        max_text_tokens = text_features.shape[1]
+        cond_len = max_text_tokens + num_ref
+        reference_grids = [block_state.reference_grids for _ in range(batch_size)]
+        position_ids, segment_ids, indicator = self._prepare_ids(
+            block_state.text_lengths, reference_grids, grid_h, grid_w, cond_len, device
+        )
+
+        total_seq_len = cond_len + grid_h * grid_w
+        prompt_embeds = torch.zeros(
+            batch_size, total_seq_len, text_features.shape[-1], dtype=text_features.dtype, device=device
+        )
+        for b, num_text in enumerate(block_state.text_lengths):
+            prompt_embeds[b, max_text_tokens - num_text : max_text_tokens] = text_features[
+                b, max_text_tokens - num_text :
+            ]
+        reference_hidden_states = torch.zeros(
+            batch_size,
+            total_seq_len,
+            components.transformer.config.ref_in_channels,
+            dtype=torch.float32,
+            device=device,
+        )
+        reference_hidden_states[:, max_text_tokens:cond_len] = reference_latents.to(device)
+
+        block_state.prompt_embeds = prompt_embeds
+        block_state.reference_hidden_states = reference_hidden_states
+        block_state.position_ids = position_ids
+        block_state.segment_ids = segment_ids
+        block_state.indicator = indicator
 
         self.set_block_state(state, block_state)
         return components, state

@@ -33,21 +33,24 @@ from ..normalization import RMSNorm
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 
-# Per-token role indicators used to label entries of the packed text+image sequence.
+# Per-token role indicators used to label entries of the packed text+reference+image sequence.
 SEQUENCE_PADDING_INDICATOR = -1
 OUTPUT_IMAGE_INDICATOR = 2
 LLM_TOKEN_INDICATOR = 3
+INPUT_IMAGE_LATENT_INDICATOR = 5
 
 # Image grid coordinates start at this offset so they never collide with text token indices.
 IMAGE_POSITION_OFFSET = 65536
 
 
+# Copied from diffusers.models.transformers.transformer_ideogram4._rotate_half with Ideogram4->Ideogram46
 def _rotate_half(x: torch.Tensor) -> torch.Tensor:
     half = x.shape[-1] // 2
     return torch.cat((-x[..., half:], x[..., :half]), dim=-1)
 
 
-class Ideogram4MRoPE(nn.Module):
+# Copied from diffusers.models.transformers.transformer_ideogram4.Ideogram4MRoPE with Ideogram4->Ideogram46
+class Ideogram46MRoPE(nn.Module):
     """Multi-axis (t, h, w) interleaved rotary position embedding."""
 
     inv_freq: torch.Tensor
@@ -70,7 +73,7 @@ class Ideogram4MRoPE(nn.Module):
             raise ValueError(f"`position_ids` must have shape (B, L, 3), got {tuple(position_ids.shape)}.")
         batch_size, seq_len, _ = position_ids.shape
 
-        # Ideogram4's image position ids start at IMAGE_POSITION_OFFSET (65536). If an ambient autocast downcasts the
+        # Ideogram46's image position ids start at IMAGE_POSITION_OFFSET (65536). If an ambient autocast downcasts the
         # matmul to bfloat16, the image positions will collapse to only a few distinct values because bfloat16 cannot
         # represent consecutive integers at this value (after pos 65536 each 512-integer block will collapse to the
         # same value), which causes the image to become essentially flat. Therefore, we need to disable autocast here.
@@ -91,13 +94,14 @@ class Ideogram4MRoPE(nn.Module):
         return emb.cos().float(), emb.sin().float()
 
 
-class Ideogram4AttnProcessor:
+# Copied from diffusers.models.transformers.transformer_ideogram4.Ideogram4AttnProcessor with Ideogram4->Ideogram46
+class Ideogram46AttnProcessor:
     _attention_backend = None
     _parallel_config = None
 
     def __call__(
         self,
-        attn: "Ideogram4Attention",
+        attn: "Ideogram46Attention",
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor,
         image_rotary_emb: tuple[torch.Tensor, torch.Tensor],
@@ -128,11 +132,12 @@ class Ideogram4AttnProcessor:
         return attn.to_out[0](hidden_states)
 
 
-class Ideogram4Attention(nn.Module, AttentionModuleMixin):
+# Copied from diffusers.models.transformers.transformer_ideogram4.Ideogram4Attention with Ideogram4->Ideogram46
+class Ideogram46Attention(nn.Module, AttentionModuleMixin):
     """Self-attention with split Q/K/V, q/k RMSNorm, MRoPE and a block-diagonal segment mask."""
 
-    _default_processor_cls = Ideogram4AttnProcessor
-    _available_processors = [Ideogram4AttnProcessor]
+    _default_processor_cls = Ideogram46AttnProcessor
+    _available_processors = [Ideogram46AttnProcessor]
 
     def __init__(self, hidden_size: int, num_heads: int, eps: float = 1e-5) -> None:
         super().__init__()
@@ -169,7 +174,8 @@ class Ideogram4Attention(nn.Module, AttentionModuleMixin):
         return self.processor(self, hidden_states, attention_mask, image_rotary_emb, **kwargs)
 
 
-class Ideogram4MLP(nn.Module):
+# Copied from diffusers.models.transformers.transformer_ideogram4.Ideogram4MLP with Ideogram4->Ideogram46
+class Ideogram46MLP(nn.Module):
     """SwiGLU feed-forward network."""
 
     def __init__(self, dim: int, hidden_dim: int) -> None:
@@ -183,7 +189,8 @@ class Ideogram4MLP(nn.Module):
 
 
 @maybe_allow_in_graph
-class Ideogram4TransformerBlock(nn.Module):
+# Copied from diffusers.models.transformers.transformer_ideogram4.Ideogram4TransformerBlock with Ideogram4->Ideogram46
+class Ideogram46TransformerBlock(nn.Module):
     def __init__(
         self,
         hidden_size: int,
@@ -193,8 +200,8 @@ class Ideogram4TransformerBlock(nn.Module):
         adaln_dim: int,
     ) -> None:
         super().__init__()
-        self.attention = Ideogram4Attention(hidden_size, num_heads, eps=1e-5)
-        self.feed_forward = Ideogram4MLP(hidden_size, intermediate_size)
+        self.attention = Ideogram46Attention(hidden_size, num_heads, eps=1e-5)
+        self.feed_forward = Ideogram46MLP(hidden_size, intermediate_size)
 
         self.attention_norm1 = RMSNorm(hidden_size, eps=norm_eps, elementwise_affine=True)
         self.ffn_norm1 = RMSNorm(hidden_size, eps=norm_eps, elementwise_affine=True)
@@ -229,6 +236,7 @@ class Ideogram4TransformerBlock(nn.Module):
         return hidden_states
 
 
+# Copied from diffusers.models.transformers.transformer_ideogram4._sinusoidal_embedding with Ideogram4->Ideogram46
 def _sinusoidal_embedding(t: torch.Tensor, dim: int, scale: float = 1e4) -> torch.Tensor:
     t = t.to(torch.float32)
     half = dim // 2
@@ -241,7 +249,8 @@ def _sinusoidal_embedding(t: torch.Tensor, dim: int, scale: float = 1e4) -> torc
     return emb
 
 
-class Ideogram4EmbedScalar(nn.Module):
+# Copied from diffusers.models.transformers.transformer_ideogram4.Ideogram4EmbedScalar with Ideogram4->Ideogram46
+class Ideogram46EmbedScalar(nn.Module):
     """Sinusoidal scalar embedding followed by a small MLP."""
 
     def __init__(self, dim: int, input_range: tuple[float, float]) -> None:
@@ -263,7 +272,8 @@ class Ideogram4EmbedScalar(nn.Module):
         return self.mlp_out(emb)
 
 
-class Ideogram4FinalLayer(nn.Module):
+# Copied from diffusers.models.transformers.transformer_ideogram4.Ideogram4FinalLayer with Ideogram4->Ideogram46
+class Ideogram46FinalLayer(nn.Module):
     def __init__(self, hidden_size: int, out_channels: int, adaln_dim: int) -> None:
         super().__init__()
         self.norm_final = nn.LayerNorm(hidden_size, eps=1e-6, elementwise_affine=False)
@@ -275,18 +285,20 @@ class Ideogram4FinalLayer(nn.Module):
         return self.linear(self.norm_final(hidden_states) * scale)
 
 
-class Ideogram4Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftAdapterMixin, FromOriginalModelMixin):
+class Ideogram46Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftAdapterMixin, FromOriginalModelMixin):
     r"""
-    The flow-matching transformer backbone used by the Ideogram 4 pipeline.
+    The flow-matching transformer backbone used by the Ideogram 4.6 dev pipeline.
 
-    The transformer operates on a single packed sequence containing both text-conditioning tokens (produced by a
-    multimodal text encoder) and the patchified image latents. Per-token indicators distinguish the two roles, and a
-    block-diagonal attention mask derived from `segment_ids` restricts each sample to attend only to itself within a
-    packed batch.
+    The transformer operates on a single packed sequence containing text-conditioning tokens (produced by a multimodal
+    text encoder), reference-image latent tokens (for image-conditioned generation) and the patchified output-image
+    latents. Per-token indicators distinguish the three roles, and a block-diagonal attention mask derived from
+    `segment_ids` restricts each sample to attend only to itself within a packed batch.
 
     Args:
         in_channels (`int`, defaults to 128):
             Latent channel count after patchification (`ae_channels * patch_size ** 2`).
+        ref_in_channels (`int`, defaults to 512):
+            Reference-latent channel count after patchification (`ae_channels * reference_patch_size ** 2`).
         num_layers (`int`, defaults to 34):
             Number of transformer blocks.
         attention_head_dim (`int`, defaults to 256):
@@ -309,14 +321,20 @@ class Ideogram4Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
     """
 
     _supports_gradient_checkpointing = True
-    _no_split_modules = ["Ideogram4TransformerBlock"]
-    _repeated_blocks = ["Ideogram4TransformerBlock"]
-    _skip_layerwise_casting_patterns = ["t_embedding", "adaln_proj", "embed_image_indicator"]
+    _no_split_modules = ["Ideogram46TransformerBlock"]
+    _repeated_blocks = ["Ideogram46TransformerBlock"]
+    _skip_layerwise_casting_patterns = [
+        "t_embedding",
+        "adaln_proj",
+        "embed_image_indicator",
+        "reference_latent_indicator",
+    ]
 
     @register_to_config
     def __init__(
         self,
         in_channels: int = 128,
+        ref_in_channels: int = 512,
         num_layers: int = 34,
         attention_head_dim: int = 256,
         num_attention_heads: int = 18,
@@ -333,19 +351,22 @@ class Ideogram4Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
         head_dim = attention_head_dim
 
         self.in_channels = in_channels
+        self.ref_in_channels = ref_in_channels
         self.out_channels = in_channels
         self.hidden_size = hidden_size
         self.gradient_checkpointing = False
 
         self.input_proj = nn.Linear(in_channels, hidden_size, bias=True)
+        self.ref_latent_proj = nn.Linear(ref_in_channels, hidden_size, bias=True)
         self.llm_cond_norm = RMSNorm(llm_features_dim, eps=1e-6, elementwise_affine=True)
         self.llm_cond_proj = nn.Linear(llm_features_dim, hidden_size, bias=True)
-        self.t_embedding = Ideogram4EmbedScalar(hidden_size, input_range=(0.0, 1.0))
+        self.t_embedding = Ideogram46EmbedScalar(hidden_size, input_range=(0.0, 1.0))
         self.adaln_proj = nn.Linear(hidden_size, adaln_dim, bias=True)
 
         self.embed_image_indicator = nn.Embedding(2, hidden_size)
+        self.reference_latent_indicator = nn.Embedding(2, hidden_size)
 
-        self.rotary_emb = Ideogram4MRoPE(
+        self.rotary_emb = Ideogram46MRoPE(
             head_dim=head_dim,
             base=rope_theta,
             mrope_section=mrope_section,
@@ -353,7 +374,7 @@ class Ideogram4Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
 
         self.layers = nn.ModuleList(
             [
-                Ideogram4TransformerBlock(
+                Ideogram46TransformerBlock(
                     hidden_size=hidden_size,
                     intermediate_size=intermediate_size,
                     num_heads=num_attention_heads,
@@ -364,7 +385,7 @@ class Ideogram4Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
             ]
         )
 
-        self.final_layer = Ideogram4FinalLayer(
+        self.final_layer = Ideogram46FinalLayer(
             hidden_size=hidden_size,
             out_channels=in_channels,
             adaln_dim=adaln_dim,
@@ -379,6 +400,7 @@ class Ideogram4Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
         position_ids: torch.Tensor,
         segment_ids: torch.Tensor,
         indicator: torch.Tensor,
+        reference_hidden_states: torch.Tensor | None = None,
         attention_kwargs: dict | None = None,
         return_dict: bool = True,
     ) -> Transformer2DModelOutput | tuple[torch.Tensor]:
@@ -397,7 +419,11 @@ class Ideogram4Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
             segment_ids (`torch.Tensor` of shape `(batch_size, sequence_length)`):
                 Per-token sample id within a packed batch. Positions sharing a `segment_id` attend to each other.
             indicator (`torch.Tensor` of shape `(batch_size, sequence_length)`):
-                Per-token role: `LLM_TOKEN_INDICATOR` (text) or `OUTPUT_IMAGE_INDICATOR` (image).
+                Per-token role: `LLM_TOKEN_INDICATOR` (text), `INPUT_IMAGE_LATENT_INDICATOR` (reference latents) or
+                `OUTPUT_IMAGE_INDICATOR` (image).
+            reference_hidden_states (`torch.Tensor` of shape `(batch_size, sequence_length, ref_in_channels)`, *optional*):
+                Packed sequence of patchified reference-image latent tokens for image-conditioned generation.
+                Non-reference positions are masked out internally. Required when `indicator` has reference positions.
             attention_kwargs (`dict`, *optional*):
                 A kwargs dictionary passed along to the attention processor. A `"scale"` entry scales the LoRA weights
                 (when the PEFT backend is active).
@@ -412,6 +438,13 @@ class Ideogram4Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
         batch_size, seq_len, in_channels = hidden_states.shape
         if in_channels != self.in_channels:
             raise ValueError(f"Expected last dim {self.in_channels}, got {in_channels}.")
+        if reference_hidden_states is None and (indicator == INPUT_IMAGE_LATENT_INDICATOR).any():
+            raise ValueError("`indicator` marks reference positions, but no `reference_hidden_states` were given.")
+        if reference_hidden_states is not None and reference_hidden_states.shape[-1] != self.ref_in_channels:
+            raise ValueError(
+                f"Expected `reference_hidden_states` last dim {self.ref_in_channels}, got "
+                f"{reference_hidden_states.shape[-1]}."
+            )
 
         llm_token_mask = (indicator == LLM_TOKEN_INDICATOR).to(hidden_states.dtype).unsqueeze(-1)
         output_image_mask = (indicator == OUTPUT_IMAGE_INDICATOR).to(hidden_states.dtype).unsqueeze(-1)
@@ -430,9 +463,19 @@ class Ideogram4Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
         encoder_hidden_states = self.llm_cond_proj(encoder_hidden_states) * llm_token_mask
 
         hidden_states = hidden_states + encoder_hidden_states
+        if reference_hidden_states is not None:
+            ref_latent_mask = (indicator == INPUT_IMAGE_LATENT_INDICATOR).to(hidden_states.dtype).unsqueeze(-1)
+            reference_hidden_states = reference_hidden_states * ref_latent_mask
+            reference_hidden_states = self.ref_latent_proj(reference_hidden_states) * ref_latent_mask
+            hidden_states = hidden_states + reference_hidden_states
 
         image_indicator_embedding = self.embed_image_indicator((indicator == OUTPUT_IMAGE_INDICATOR).to(torch.long))
         hidden_states = hidden_states + image_indicator_embedding
+
+        ref_latent_indicator_embedding = self.reference_latent_indicator(
+            (indicator == INPUT_IMAGE_LATENT_INDICATOR).to(torch.long)
+        )
+        hidden_states = hidden_states + ref_latent_indicator_embedding
 
         cos, sin = self.rotary_emb(position_ids)
         cos = cos.to(hidden_states.dtype)

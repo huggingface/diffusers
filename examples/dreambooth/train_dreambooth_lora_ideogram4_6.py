@@ -54,6 +54,7 @@ from accelerate.utils import AutocastKwargs, DistributedDataParallelKwargs, Proj
 from huggingface_hub import create_repo, upload_folder
 from huggingface_hub.utils import insecure_hashlib
 from peft import LoraConfig, prepare_model_for_kbit_training, set_peft_model_state_dict
+from peft.tuners.tuners_utils import cast_adapter_dtype
 from peft.utils import get_peft_model_state_dict
 from PIL import Image
 from PIL.ImageOps import exif_transpose
@@ -67,12 +68,15 @@ import diffusers
 from diffusers import (
     AutoencoderKLFlux2,
     BitsAndBytesConfig,
-    Ideogram4Pipeline,
-    Ideogram4Transformer2DModel,
+    Ideogram46AutoPromptUpsampleStep,
+    Ideogram46Pipeline,
+    Ideogram46Transformer2DModel,
 )
+from diffusers.models.transformers.transformer_ideogram4_6 import SEQUENCE_PADDING_INDICATOR
 from diffusers.optimization import get_scheduler
-from diffusers.pipelines.ideogram4.pipeline_ideogram4 import _resolution_aware_mu
+from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6 import _resolution_aware_mu
 from diffusers.training_utils import (
+    EMAModel,
     _collate_lora_metadata,
     _to_cpu_contiguous,
     cast_training_params,
@@ -116,6 +120,7 @@ def save_model_card(
     repo_folder=None,
     quant_training=None,
 ):
+    card_prompt = validation_prompt if validation_prompt else instance_prompt
     widget_dict = []
     if images is not None:
         for i, image in enumerate(images):
@@ -138,7 +143,7 @@ def save_model_card(
         else ""
     )
     model_description = f"""
-# Ideogram4 DreamBooth LoRA - {repo_id}
+# Ideogram 4.6 dev DreamBooth LoRA - {repo_id}
 
 <Gallery />
 
@@ -146,13 +151,13 @@ def save_model_card(
 
 These are {repo_id} DreamBooth LoRA weights for {base_model}.
 
-The weights were trained using [DreamBooth](https://dreambooth.github.io/) with the [Ideogram4 diffusers trainer](https://github.com/huggingface/diffusers/blob/main/examples/dreambooth/README_ideogram4.md).
+The weights were trained using [DreamBooth](https://dreambooth.github.io/) with the [Ideogram 4.6 dev diffusers trainer](https://github.com/huggingface/diffusers/blob/main/examples/dreambooth/README_ideogram4_6.md).
 {quant_note}
 ## Trigger words
 
 You should use `{instance_prompt}` to trigger the image generation.
 
-Ideogram 4 is trained on structured JSON captions, so for best results pass a caption in the JSON schema (see the [prompt format](https://github.com/huggingface/diffusers/blob/main/examples/dreambooth/README_ideogram4.md#prompt-format)) or a short prompt with `prompt_upsampling=True`.
+Ideogram 4.6 dev is trained on structured JSON captions, so for best results pass a caption in the JSON schema (see the [prompt format](https://github.com/huggingface/diffusers/blob/main/examples/dreambooth/README_ideogram4_6.md#prompt-format)) or a short prompt upsampled into one with Ideogram's magic-prompt LoRA (`Ideogram46AutoPromptUpsampleStep`, see the [Ideogram 4.6 docs](https://huggingface.co/docs/diffusers/main/en/api/pipelines/ideogram4_6)).
 
 ## Download model
 
@@ -161,13 +166,13 @@ Ideogram 4 is trained on structured JSON captions, so for best results pass a ca
 ## Use it with the [🧨 diffusers library](https://github.com/huggingface/diffusers)
 {inference_note}
 ```py
-from diffusers import Ideogram4Pipeline
+from diffusers import Ideogram46Pipeline
 import torch
 
-pipeline = Ideogram4Pipeline.from_pretrained("{base_model}", torch_dtype=torch.bfloat16)
+pipeline = Ideogram46Pipeline.from_pretrained("{base_model}", torch_dtype=torch.bfloat16)
 pipeline.to('cuda')
 pipeline.load_lora_weights('{repo_id}', weight_name='pytorch_lora_weights.safetensors')
-image = pipeline('{validation_prompt if validation_prompt else instance_prompt}').images[0]
+image = pipeline('{card_prompt}').images[0]
 ```
 
 For more details, including weighting, merging and fusing LoRAs, check the [documentation on loading LoRAs in diffusers](https://huggingface.co/docs/diffusers/main/en/using-diffusers/loading_adapters)
@@ -190,8 +195,8 @@ Please adhere to the licensing terms of the base model [{base_model}](https://hu
         "diffusers-training",
         "diffusers",
         "lora",
-        "ideogram4",
-        "ideogram4-diffusers",
+        "ideogram4_6",
+        "ideogram4_6-diffusers",
         "template:sd-lora",
     ]
 
@@ -246,7 +251,7 @@ def log_validation(
                 restore_fp32 = restore_fp32 or param.requires_grad
 
     # accelerate's mixed-precision wrapper makes the live transformer's forward run under
-    # torch.autocast, which corrupts Ideogram4 generations just like an explicit autocast (see
+    # torch.autocast, which corrupts Ideogram46 generations just like an explicit autocast (see
     # above). Strip the wrapper for validation and restore it afterwards so training still runs
     # under the accelerate-managed autocast.
     saved_wrapped_forward = None
@@ -296,9 +301,15 @@ def log_validation(
 
 def module_filter_fn(mod: torch.nn.Module, fqn: str):
     # Keep precision-sensitive modules in higher precision: the final output projection
-    # (final_layer.linear) and the modules Ideogram4Transformer2DModel flags in
+    # (final_layer.linear) and the modules Ideogram46Transformer2DModel flags in
     # `_skip_layerwise_casting_patterns` (timestep embedding, AdaLN projection, image-indicator embed).
-    skip_patterns = ("final_layer.linear", "t_embedding", "adaln_proj", "embed_image_indicator")
+    skip_patterns = (
+        "final_layer.linear",
+        "t_embedding",
+        "adaln_proj",
+        "embed_image_indicator",
+        "reference_latent_indicator",
+    )
     if any(pattern in fqn for pattern in skip_patterns):
         return False
     # don't convert linear modules with weight dimensions not divisible by 16
@@ -382,6 +393,15 @@ def parse_args(input_args=None):
         "to 'image'.",
     )
     parser.add_argument(
+        "--reference_column",
+        type=str,
+        default=None,
+        help="Image-to-image training: the dataset column naming each target image's reference (input) image, a "
+        "file path relative to `--dataset_name`. The reference is packed into the conditioning exactly as the "
+        "pipeline's `reference_images` packs it. With `--caption_dropout_prob`, a dropped sample loses both its "
+        "caption and its reference, matching the pipeline's guidance pass.",
+    )
+    parser.add_argument(
         "--caption_column",
         type=str,
         default=None,
@@ -391,17 +411,9 @@ def parse_args(input_args=None):
         "--upsample_prompt",
         action="store_true",
         help=(
-            "Rewrite each caption into Ideogram4's structured JSON caption (via the pipeline's prompt enhancer) "
-            "before encoding/caching. Loads the prompt-enhancer LM head (see --prompt_enhancer_head_id)."
-        ),
-    )
-    parser.add_argument(
-        "--prompt_enhancer_head_id",
-        type=str,
-        default="diffusers/qwen3-vl-8b-instruct-lm-head",
-        help=(
-            "Repo id of the Ideogram4 prompt-enhancer LM head, loaded as the pipeline's `prompt_enhancer_head` "
-            "component when --upsample_prompt is set."
+            "Rewrite each caption into Ideogram 4.6 dev's structured JSON caption with Ideogram's magic-prompt LoRA "
+            "before encoding/caching. The LoRA is loaded from the `magic_prompt_lora/` folder of "
+            "--pretrained_model_name_or_path."
         ),
     )
 
@@ -432,7 +444,7 @@ def parse_args(input_args=None):
         type=int,
         default=2048,
         help=(
-            "Maximum text token length for prompt encoding (Ideogram 4 uses a Qwen3-VL text encoder; the pipeline "
+            "Maximum text token length for prompt encoding (Ideogram 4.6 dev uses a Qwen3-VL text encoder; the pipeline "
             "default is 2048). Upsampled JSON captions can be long, so keep this large when using --upsample_prompt."
         ),
     )
@@ -603,13 +615,6 @@ def parse_args(input_args=None):
     )
 
     parser.add_argument(
-        "--guidance_scale",
-        type=float,
-        default=3.5,
-        help="the FLUX.1 dev variant is a guidance distilled model",
-    )
-
-    parser.add_argument(
         "--text_encoder_lr",
         type=float,
         default=5e-6,
@@ -654,27 +659,55 @@ def parse_args(input_args=None):
         default="logit_normal",
         choices=["sigma_sqrt", "logit_normal", "mode", "cosmap", "none"],
         help=(
-            'Defaults to "logit_normal" to match the Ideogram4 schedule (resolution-aware mean + `--logit_std`). '
-            "The sampled density is used directly as the flow-matching sigma."
+            'Defaults to "logit_normal": training sigmas are drawn from a logit-normal distribution with a '
+            "resolution-aware mean (`--logit_mean`) and `--logit_std`. The sampled density is used directly as the "
+            "flow-matching sigma."
         ),
+    )
+    parser.add_argument(
+        "--caption_dropout_prob",
+        type=float,
+        default=0.0,
+        help="Replace each training sample's caption conditioning with the empty prompt's with this probability, "
+        "so the LoRA also learns the unconditional prediction that classifier-free guidance "
+        "(the pipeline's `guidance_scale`) needs. Requires per-image captions.",
+    )
+    parser.add_argument(
+        "--fp32_trainable_params",
+        action="store_true",
+        help="Keep the trainable (LoRA) parameters, and so the optimizer state, in float32 under bf16 mixed "
+        "precision too; they are always upcast under fp16. Without it, bf16 training keeps them in bf16, where "
+        "updates below ~0.4%% of a weight round away.",
+    )
+    parser.add_argument(
+        "--ema_decay",
+        type=float,
+        default=None,
+        help="Also keep an exponential moving average of the LoRA weights (diffusers' `EMAModel`), in float32: after "
+        "every optimizer step ema = ema_decay * ema + (1 - ema_decay) * weights, with a constant decay (no warmup), "
+        "starting from the weights after the first step. It is saved beside the trained weights, in `ema/` of each "
+        "checkpoint dir and of `output_dir`; each checkpoint dir also keeps its full float32 state "
+        f"(`{EMA_STATE_NAME}`), which `--resume_from_checkpoint` restores.",
     )
     parser.add_argument(
         "--logit_mean",
         type=float,
         default=0.0,
-        help="Base mean of the logit-normal sigma schedule, before the resolution-aware shift "
-        "(0.5*log(pixels/512**2)). Matches the pipeline's `mu`.",
+        help="Base mean of the logit-normal distribution training sigmas are drawn from, before the "
+        "resolution-aware shift (0.5*log(pixels/512**2)). This is a training-time setting and is independent of "
+        "the pipeline's sampling schedule (`mu`, `std`, `alpha`).",
     )
     parser.add_argument(
         "--logit_std",
         type=float,
         default=1.5,
-        help="Std of the logit-normal sigma schedule. Defaults to 1.5 to match the Ideogram4 pipeline.",
+        help="Std of the logit-normal distribution training sigmas are drawn from. This is a training-time "
+        "setting and is independent of the pipeline's sampling schedule (`mu`, `std`, `alpha`).",
     )
     parser.add_argument(
         "--disable_training_autocast",
         action="store_true",
-        help="Disable accelerate's mixed-precision autocast on the training forward. Ideogram4's forward is "
+        help="Disable accelerate's mixed-precision autocast on the training forward. Ideogram 4.6 dev's forward is "
         "corrupted by bf16 autocast (gray/noisy), so the LoRA otherwise trains against corrupted predictions.",
     )
     parser.add_argument(
@@ -841,6 +874,31 @@ def parse_args(input_args=None):
     if env_local_rank != -1 and env_local_rank != args.local_rank:
         args.local_rank = env_local_rank
 
+    if not 0.0 <= args.caption_dropout_prob < 1.0:
+        raise ValueError("--caption_dropout_prob must be in [0, 1).")
+    if args.caption_dropout_prob > 0 and args.with_prior_preservation:
+        raise ValueError("--caption_dropout_prob is not supported with --with_prior_preservation.")
+    if args.reference_column is not None:
+        # A flip would mirror the target but not its reference; the other options have no reference path.
+        if args.dataset_name is None or not os.path.isdir(args.dataset_name):
+            raise ValueError("--reference_column needs --dataset_name to be a local image folder.")
+        if args.caption_column is None:
+            raise ValueError("--reference_column needs --caption_column.")
+        unsupported = {
+            "--random_flip": args.random_flip,
+            "--with_prior_preservation": args.with_prior_preservation,
+            "--upsample_prompt": args.upsample_prompt,
+            "--validation_prompt": args.validation_prompt is not None,
+            "--fsdp_text_encoder": args.fsdp_text_encoder,
+            "--repeats != 1": args.repeats != 1,
+        }
+        problems = [name for name, bad in unsupported.items() if bad]
+        if problems:
+            raise ValueError(f"--reference_column does not support: {', '.join(problems)}.")
+    if args.ema_decay is not None:
+        if not 0.0 <= args.ema_decay < 1.0:
+            raise ValueError("--ema_decay must be in [0, 1).")
+
     if args.with_prior_preservation:
         if args.class_data_dir is None:
             raise ValueError("You must specify a data directory for class images.")
@@ -879,6 +937,7 @@ class DreamBoothDataset(Dataset):
 
         self.instance_prompt = instance_prompt
         self.custom_instance_prompts = None
+        self.reference_images = None
         self.class_prompt = class_prompt
 
         self.buckets = buckets
@@ -934,6 +993,20 @@ class DreamBoothDataset(Dataset):
                 self.custom_instance_prompts = []
                 for caption in custom_instance_prompts:
                     self.custom_instance_prompts.extend(itertools.repeat(caption, repeats))
+            if args.reference_column is not None:
+                if args.reference_column not in column_names:
+                    raise ValueError(
+                        f"`--reference_column` value '{args.reference_column}' not found in dataset columns. "
+                        f"Dataset columns are: {', '.join(column_names)}"
+                    )
+                self.reference_images = []
+                for name in dataset["train"][args.reference_column]:
+                    path = os.path.join(args.dataset_name, name)
+                    if not os.path.isfile(path):
+                        raise ValueError(f"reference image {path} does not exist")
+                    with Image.open(path) as reference:
+                        reference = exif_transpose(reference)
+                        self.reference_images.append(reference.convert("RGB"))
         else:
             self.instance_data_root = Path(instance_data_root)
             if not self.instance_data_root.exists():
@@ -970,6 +1043,8 @@ class DreamBoothDataset(Dataset):
 
         self.num_instance_images = len(self.instance_images)
         self._length = self.num_instance_images
+        if self.reference_images is not None and len(self.reference_images) != self.num_instance_images:
+            raise ValueError(f"{len(self.reference_images)} reference images for {self.num_instance_images} images")
 
         if class_data_root is not None:
             self.class_data_root = Path(class_data_root)
@@ -1000,6 +1075,9 @@ class DreamBoothDataset(Dataset):
         instance_image, bucket_idx = self.pixel_values[index % self.num_instance_images]
         example["instance_images"] = instance_image
         example["bucket_idx"] = bucket_idx
+        example["index"] = index
+        if self.reference_images is not None:
+            example["reference_image"] = self.reference_images[index % self.num_instance_images]
         if self.custom_instance_prompts:
             caption = self.custom_instance_prompts[index % self.num_instance_images]
             if caption:
@@ -1062,7 +1140,9 @@ def collate_fn(examples, with_prior_preservation=False):
     pixel_values = torch.stack(pixel_values)
     pixel_values = pixel_values.to(memory_format=torch.contiguous_format).float()
 
-    batch = {"pixel_values": pixel_values, "prompts": prompts}
+    batch = {"pixel_values": pixel_values, "prompts": prompts, "indices": [example["index"] for example in examples]}
+    if "reference_image" in examples[0]:
+        batch["reference_images"] = [[example["reference_image"]] for example in examples]
     return batch
 
 
@@ -1083,6 +1163,8 @@ class BucketBatchSampler(BatchSampler):
         self.batch_size = batch_size
         self.drop_last = drop_last
         self.shuffle_batches_each_epoch = shuffle_batches_each_epoch
+        # Set when resuming mid-epoch, so the resumed epoch keeps the order its checkpoint was trained in.
+        self.keep_order_next_epoch = False
 
         # Group indices by bucket
         self.bucket_indices = [[] for _ in range(len(self.dataset.buckets))]
@@ -1110,10 +1192,21 @@ class BucketBatchSampler(BatchSampler):
             random.shuffle(self.batches)
 
     def __iter__(self):
-        if self.shuffle_batches_each_epoch:
+        if self.shuffle_batches_each_epoch and not self.keep_order_next_epoch:
             random.shuffle(self.batches)
+        self.keep_order_next_epoch = False
         for batch in self.batches:
             yield batch
+
+    def state_dict(self) -> dict:
+        """The current batch order and Python's random state, which the next epochs' shuffles draw from."""
+        return {"batches": [list(batch) for batch in self.batches], "python_random_state": random.getstate()}
+
+    def load_state_dict(self, state: dict) -> None:
+        if sorted(map(tuple, state["batches"])) != sorted(map(tuple, self.batches)):
+            raise ValueError("The checkpoint's batches don't match this run's dataset and --seed.")
+        self.batches = [list(batch) for batch in state["batches"]]
+        random.setstate(state["python_random_state"])
 
     def __len__(self):
         return self.sampler_len
@@ -1136,6 +1229,44 @@ class PromptDataset(Dataset):
         return example
 
 
+# The EMA's full float32 state (EMAModel.state_dict()) in each checkpoint dir, for --resume_from_checkpoint.
+EMA_STATE_NAME = "ema_state.pt"
+# The batch sampler's state (BucketBatchSampler.state_dict()) in each checkpoint dir, for --resume_from_checkpoint.
+SAMPLER_STATE_NAME = "sampler_state.pt"
+
+
+def load_ema_state(ema_model: EMAModel, checkpoint_dir: str, global_step: int, device: torch.device) -> None:
+    """Restore the EMA a checkpoint saved at global_step, refusing one that doesn't match this run."""
+    path = os.path.join(checkpoint_dir, EMA_STATE_NAME)
+    if not os.path.isfile(path):
+        raise ValueError(f"--ema_decay: {checkpoint_dir} has no EMA state ({EMA_STATE_NAME}) to resume from.")
+    state = torch.load(path, map_location=device, weights_only=True)
+    if [p.shape for p in state["shadow_params"]] != [p.shape for p in ema_model.shadow_params]:
+        raise ValueError(f"the EMA in {checkpoint_dir} does not match the LoRA parameters.")
+    if state["optimization_step"] != global_step:
+        raise ValueError(f"the EMA in {checkpoint_dir} is at step {state['optimization_step']}, not {global_step}.")
+    if state["decay"] != ema_model.decay or state["min_decay"] != ema_model.min_decay:
+        raise ValueError(f"the EMA in {checkpoint_dir} has decay {state['decay']}, not {ema_model.decay}.")
+    ema_model.load_state_dict(state)
+
+
+def save_ema_lora_weights(
+    save_directory: str, transformer: torch.nn.Module, params: list[torch.Tensor], ema_model: EMAModel
+) -> None:
+    """Save the EMA in the trained LoRA's format and dtype: swap it into params, save, swap the weights back."""
+    ema_model.store(params)
+    ema_model.copy_to(params)
+    try:
+        layers = {k: v.detach().cpu().clone() for k, v in get_peft_model_state_dict(transformer).items()}
+    finally:
+        ema_model.restore(params)
+    Ideogram46Pipeline.save_lora_weights(
+        save_directory=save_directory,
+        transformer_lora_layers=layers,
+        **_collate_lora_metadata({"transformer": transformer}),
+    )
+
+
 def main(args):
     if args.report_to == "wandb" and args.hub_token is not None:
         raise ValueError(
@@ -1150,9 +1281,17 @@ def main(args):
         )
     # Detect an SDNQ-quantized base (fp8 or 4bit); its backend must be imported before the checkpoint can
     # load. With --do_fp8_training we train it in-place in fp8, otherwise we dequantize it to bf16 (below).
-    _transformer_quant_config = Ideogram4Transformer2DModel.load_config(
+    _transformer_config = Ideogram46Transformer2DModel.load_config(
         args.pretrained_model_name_or_path, subfolder="transformer", revision=args.revision
-    ).get("quantization_config")
+    )
+    # An Ideogram 4 checkpoint would otherwise load with only a warning, its reference-image layers left
+    # uninitialized, and be trained and sampled as Ideogram 4.6 dev.
+    if "ref_in_channels" not in _transformer_config:
+        raise ValueError(
+            f"{args.pretrained_model_name_or_path} is not an Ideogram 4.6 dev checkpoint: its transformer config has no "
+            "`ref_in_channels`. For Ideogram 4 checkpoints, use `train_dreambooth_lora_ideogram4.py`."
+        )
+    _transformer_quant_config = _transformer_config.get("quantization_config")
     fp8_is_sdnq = (
         _transformer_quant_config is not None
         and "sdnq" in str(_transformer_quant_config.get("quant_method", "")).lower()
@@ -1163,7 +1302,7 @@ def main(args):
             import sdnq  # noqa: F401
         except ImportError:
             raise ImportError(
-                "Loading an SDNQ-quantized Ideogram 4 checkpoint requires the sdnq library: `pip install sdnq`."
+                "Loading an SDNQ-quantized Ideogram 4.6 dev checkpoint requires the sdnq library: `pip install sdnq`."
             )
 
     logging_dir = Path(args.output_dir, args.logging_dir)
@@ -1171,7 +1310,7 @@ def main(args):
     accelerator_project_config = ProjectConfiguration(project_dir=args.output_dir, logging_dir=logging_dir)
     kwargs_handlers = [DistributedDataParallelKwargs(find_unused_parameters=True)]
     if args.disable_training_autocast:
-        # Ideogram4's forward is corrupted by torch.autocast (bf16 -> gray/noisy; see log_validation), so the
+        # Ideogram 4.6 dev's forward is corrupted by torch.autocast (bf16 -> gray/noisy; see log_validation), so the
         # LoRA would otherwise train against corrupted predictions. Disable accelerate's mixed-precision
         # autocast on the forward; we instead feed the transformer its inputs in weight_dtype ourselves
         # (below), matching the clean inference path.
@@ -1227,7 +1366,7 @@ def main(args):
             elif args.prior_generation_precision == "bf16":
                 torch_dtype = torch.bfloat16
 
-            pipeline = Ideogram4Pipeline.from_pretrained(
+            pipeline = Ideogram46Pipeline.from_pretrained(
                 args.pretrained_model_name_or_path,
                 torch_dtype=torch_dtype,
                 revision=args.revision,
@@ -1269,37 +1408,46 @@ def main(args):
                 exist_ok=True,
             ).repo_id
 
-    # Prompt upsampling needs the optional LM head grafted onto the (shared) text encoder; load it up front so the
-    # text-encoding pipeline can rewrite captions into Ideogram4's structured JSON schema during caching.
-    prompt_enhancer_head = None
-    if args.upsample_prompt:
-        try:
-            from diffusers import Ideogram4PromptEnhancerHead
-        except ImportError:
-            raise ValueError(
-                "`--upsample_prompt` requires a diffusers with Ideogram4 prompt upsampling "
-                "(`Ideogram4PromptEnhancerHead`); please upgrade diffusers."
-            )
-        prompt_enhancer_head = Ideogram4PromptEnhancerHead.from_pretrained(args.prompt_enhancer_head_id)
-
     # Initialize a text encoding pipeline and keep it to CPU for now.
-    text_encoding_pipeline = Ideogram4Pipeline.from_pretrained(
+    text_encoding_pipeline = Ideogram46Pipeline.from_pretrained(
         args.pretrained_model_name_or_path,
         vae=None,
         transformer=None,
-        unconditional_transformer=None,
         scheduler=None,
-        prompt_enhancer_head=prompt_enhancer_head,
         revision=args.revision,
     )
     tokenizer = text_encoding_pipeline.tokenizer
     text_encoder = text_encoding_pipeline.text_encoder
 
-    if args.upsample_prompt and getattr(text_encoding_pipeline, "prompt_enhancer_head", None) is None:
-        raise ValueError(
-            "`--upsample_prompt` was set but the prompt-enhancer head failed to load; check "
-            "`--prompt_enhancer_head_id` and your diffusers version."
-        )
+    # With --upsample_prompt, Ideogram's magic-prompt LoRA rewrites captions into Ideogram 4.6 dev's structured JSON
+    # schema during caching. It runs on the shared text encoder, loaded in float32 as it was trained, and is switched
+    # on only while upsampling.
+    prompt_upsampler = None
+    if args.upsample_prompt:
+        prompt_upsampler = Ideogram46AutoPromptUpsampleStep().init_pipeline()
+        prompt_upsampler.update_components(text_encoder=text_encoder)
+        prompt_upsampler.load_components(names=["prompt_enhancer_head", "processor"])
+        magic_prompt_lora = {
+            "adapter_name": "magic_prompt",
+            "adapter_kwargs": {"subfolder": "magic_prompt_lora", "revision": args.revision},
+        }
+        text_encoder.load_adapter(args.pretrained_model_name_or_path, **magic_prompt_lora)
+        cast_adapter_dtype(text_encoder, "magic_prompt")
+        text_encoder.load_adapter(args.pretrained_model_name_or_path, **magic_prompt_lora, hotswap=True)
+        text_encoder.disable_adapters()
+
+    def upsample_prompts(prompt, height, width):
+        text_encoder = text_encoding_pipeline.text_encoder
+        # The LM head is grafted onto the text-encoder body, so it must sit on the body's device for the call (the
+        # body may already be on GPU, e.g. a bnb-quantized text encoder, even when offloading is off).
+        with offload_models(prompt_upsampler.prompt_enhancer_head, device=text_encoder.device, offload=True):
+            text_encoder.enable_adapters()
+            try:
+                return prompt_upsampler(
+                    prompt=prompt, height=height, width=width, max_new_tokens=1024, output="prompt"
+                )
+            finally:
+                text_encoder.disable_adapters()
 
     # For mixed precision training we cast all non-trainable weights (vae, text_encoder and transformer) to half-precision
     # as these weights are only used for inference, keeping weights in full precision is not required.
@@ -1309,10 +1457,10 @@ def main(args):
     elif accelerator.mixed_precision == "bf16":
         weight_dtype = torch.bfloat16
 
-    if prompt_enhancer_head is not None:
+    if prompt_upsampler is not None:
         # The head is grafted onto the text-encoder body and consumes its hidden states, so it must share the body's
         # (floating) dtype — e.g. the bf16 a bnb-quantized text encoder outputs, regardless of mixed precision.
-        prompt_enhancer_head.to(dtype=text_encoder.dtype)
+        prompt_upsampler.prompt_enhancer_head.to(dtype=text_encoder.dtype)
 
     # Load models
     vae = AutoencoderKLFlux2.from_pretrained(
@@ -1336,7 +1484,7 @@ def main(args):
                 config_kwargs["bnb_4bit_compute_dtype"] = weight_dtype
         quantization_config = BitsAndBytesConfig(**config_kwargs)
 
-    transformer = Ideogram4Transformer2DModel.from_pretrained(
+    transformer = Ideogram46Transformer2DModel.from_pretrained(
         args.pretrained_model_name_or_path,
         subfolder="transformer",
         revision=args.revision,
@@ -1344,6 +1492,9 @@ def main(args):
         quantization_config=quantization_config,
         torch_dtype=weight_dtype,
     )
+    # Captured before accelerate wraps the transformer: the width of the reference-latent stream, all zeros
+    # in text-to-image training.
+    ref_in_channels = transformer.config.ref_in_channels
     if args.do_fp8_training and fp8_is_sdnq:
         # Train the SDNQ checkpoint directly in fp8 (no dequantize-to-bf16): fp8 scaled matmul on the
         # forward and backward pass, keeping the fp8 weights (lower VRAM than a bf16 base).
@@ -1436,7 +1587,7 @@ def main(args):
     if args.lora_layers is not None:
         target_modules = [layer.strip() for layer in args.lora_layers.split(",")]
     else:
-        # Default: LoRA on each Ideogram4 block's attention projections (to_q/to_k/to_v/to_out.0) and
+        # Default: LoRA on each Ideogram46 block's attention projections (to_q/to_k/to_v/to_out.0) and
         # feed-forward (w1/w2/w3).
         target_modules = ["to_q", "to_k", "to_v", "to_out.0", "w1", "w2", "w3"]
 
@@ -1495,7 +1646,7 @@ def main(args):
             if weights:
                 weights.pop()
 
-            Ideogram4Pipeline.save_lora_weights(
+            Ideogram46Pipeline.save_lora_weights(
                 output_dir,
                 transformer_lora_layers=transformer_lora_layers_to_save,
                 **_collate_lora_metadata(modules_to_save),
@@ -1513,13 +1664,13 @@ def main(args):
                 else:
                     raise ValueError(f"unexpected save model: {model.__class__}")
         else:
-            transformer_ = Ideogram4Transformer2DModel.from_pretrained(
+            transformer_ = Ideogram46Transformer2DModel.from_pretrained(
                 args.pretrained_model_name_or_path,
                 subfolder="transformer",
             )
             transformer_.add_adapter(transformer_lora_config)
 
-        lora_state_dict = Ideogram4Pipeline.lora_state_dict(input_dir)
+        lora_state_dict = Ideogram46Pipeline.lora_state_dict(input_dir)
 
         transformer_state_dict = {
             f"{k.replace('transformer.', '')}": v for k, v in lora_state_dict.items() if k.startswith("transformer.")
@@ -1557,12 +1708,20 @@ def main(args):
         )
 
     # Make sure the trainable params are in float32.
-    if args.mixed_precision == "fp16":
+    if args.mixed_precision == "fp16" or args.fp32_trainable_params:
         models = [transformer]
         # only upcast trainable parameters (LoRA) into fp32
         cast_training_params(models, dtype=torch.float32)
 
     transformer_lora_parameters = list(filter(lambda p: p.requires_grad, transformer.parameters()))
+    ema_model = None
+    if args.ema_decay is not None:
+        # Under DDP every process holds the same LoRA weights, so each keeps the same EMA; the main one saves it.
+        if is_fsdp:
+            raise ValueError("--ema_decay does not support FSDP.")
+        # min_decay = decay keeps the decay constant instead of EMAModel's default (1 + step) / (10 + step) warmup.
+        ema_model = EMAModel(transformer_lora_parameters, decay=args.ema_decay, min_decay=args.ema_decay)
+        ema_model.to(dtype=torch.float32)
 
     # Optimization parameters
     transformer_parameters_with_lr = {"params": transformer_lora_parameters, "lr": args.learning_rate}
@@ -1645,6 +1804,8 @@ def main(args):
         buckets=buckets,
     )
     has_step_indexed_caches = precompute_latents = args.cache_latents or train_dataset.custom_instance_prompts
+    if args.caption_dropout_prob > 0 and not train_dataset.custom_instance_prompts:
+        raise ValueError("--caption_dropout_prob needs per-image captions (--caption_column).")
     batch_sampler = BucketBatchSampler(
         train_dataset,
         batch_size=args.train_batch_size,
@@ -1658,35 +1819,97 @@ def main(args):
         num_workers=args.dataloader_num_workers,
     )
 
-    def compute_text_embeddings(prompt, grid_h, grid_w, text_encoding_pipeline):
-        # encode_prompt builds the full packed conditioning for the given image grid and returns
-        # (prompt_embeds, position_ids, segment_ids, indicator) ready to feed the transformer.
+    def compute_text_embeddings(prompt, grid_h, grid_w, text_encoding_pipeline, upsample=True):
+        # encode_prompt builds the full packed conditioning for the given image grid. Training is
+        # text-to-image only (no reference images), and the conditioning region is left-padded from its
+        # dynamic per-batch width to the fixed `--max_sequence_length` so bundles from different
+        # encode_prompt calls can be concatenated and the training loop can slice at a fixed offset.
         with torch.no_grad():
-            if args.upsample_prompt:
-                # Ideogram4 is conditioned on a structured JSON caption; rewrite the caption(s) into that schema
+            if upsample and prompt_upsampler is not None:
+                # Ideogram46 is conditioned on a structured JSON caption; rewrite the caption(s) into that schema
                 # (matching the image aspect ratio) before encoding. Done once here, then cached.
-                # The enhancer grafts the LM head onto the (shared) text-encoder body, so the head must sit on the
-                # same device as that body for the call (the body may already be on GPU — e.g. a bnb-quantized text
-                # encoder — even when offloading is off).
-                with offload_models(
-                    text_encoding_pipeline.prompt_enhancer_head,
-                    device=text_encoding_pipeline.text_encoder.device,
-                    offload=True,
-                ):
-                    prompt = text_encoding_pipeline.upsample_prompt(
-                        prompt, height=grid_h * patch_pixels, width=grid_w * patch_pixels
-                    )
-            prompt_embeds, position_ids, segment_ids, indicator = text_encoding_pipeline.encode_prompt(
-                prompt=prompt,
+                prompt = upsample_prompts(prompt, height=grid_h * patch_pixels, width=grid_w * patch_pixels)
+            prompts = [prompt] if isinstance(prompt, str) else list(prompt)
+            prompt_embeds, _, position_ids, segment_ids, indicator, cond_len = text_encoding_pipeline.encode_prompt(
+                prompt=prompts,
+                reference_images=[[] for _ in prompts],
                 grid_h=grid_h,
                 grid_w=grid_w,
                 max_sequence_length=args.max_sequence_length,
                 device=accelerator.device,
             )
+            pad_len = args.max_sequence_length - cond_len
+            batch_size = prompt_embeds.shape[0]
+            device = prompt_embeds.device
+            prompt_embeds = torch.cat(
+                [
+                    torch.zeros(
+                        batch_size, pad_len, prompt_embeds.shape[-1], dtype=prompt_embeds.dtype, device=device
+                    ),
+                    prompt_embeds,
+                ],
+                dim=1,
+            )
+            position_ids = torch.cat(
+                [torch.zeros(batch_size, pad_len, 3, dtype=position_ids.dtype, device=device), position_ids], dim=1
+            )
+            segment_ids = torch.cat(
+                [
+                    torch.full(
+                        (batch_size, pad_len), SEQUENCE_PADDING_INDICATOR, dtype=segment_ids.dtype, device=device
+                    ),
+                    segment_ids,
+                ],
+                dim=1,
+            )
+            indicator = torch.cat(
+                [
+                    torch.full(
+                        (batch_size, pad_len), SEQUENCE_PADDING_INDICATOR, dtype=indicator.dtype, device=device
+                    ),
+                    indicator,
+                ],
+                dim=1,
+            )
         return prompt_embeds, position_ids, segment_ids, indicator
 
+    def compute_reference_conditioning(prompts, reference_images, grid_h, grid_w, reference_encoding_pipeline):
+        # As compute_text_embeddings, plus each sample's reference images packed after its text by the pipeline's
+        # own encode_prompt, so the layout matches inference. Returns the four tensors of compute_text_embeddings
+        # and the reference-latent stream, all left-padded to `--max_sequence_length` conditioning tokens.
+        with torch.no_grad():
+            prompt_embeds, reference_latents, position_ids, segment_ids, indicator, cond_len = (
+                reference_encoding_pipeline.encode_prompt(
+                    prompt=list(prompts),
+                    reference_images=reference_images,
+                    grid_h=grid_h,
+                    grid_w=grid_w,
+                    max_sequence_length=args.max_sequence_length,
+                    device=accelerator.device,
+                )
+            )
+        pad_len = args.max_sequence_length - cond_len
+        if pad_len < 0:
+            raise ValueError(
+                f"caption plus reference tokens ({cond_len}) exceed --max_sequence_length={args.max_sequence_length}"
+            )
+        batch_size = prompt_embeds.shape[0]
+        device = prompt_embeds.device
+
+        def left_pad(tensor, value):
+            padding = torch.full((batch_size, pad_len, *tensor.shape[2:]), value, dtype=tensor.dtype, device=device)
+            return torch.cat([padding, tensor], dim=1)
+
+        return (
+            left_pad(prompt_embeds, 0),
+            left_pad(position_ids, 0),
+            left_pad(segment_ids, SEQUENCE_PADDING_INDICATOR),
+            left_pad(indicator, SEQUENCE_PADDING_INDICATOR),
+            left_pad(reference_latents, 0),
+        )
+
     def patchify_latents(z, patch_size):
-        """Inverse of Ideogram4Pipeline._decode (w/o the bn de-normalization): pack a VAE latent
+        """Inverse of Ideogram46Pipeline._decode (w/o the bn de-normalization): pack a VAE latent
         (B, ae_channels, H, W) into the transformer's token layout (B, grid_h*grid_w, ae*patch**2)."""
         batch_size = z.shape[0]
         patch = patch_size
@@ -1752,10 +1975,26 @@ def main(args):
     # if cache_latents is set to True, we encode images to latents and store them.
     # Similar to pre-encoding in the case of a single instance prompt, if custom prompts are provided
     # we encode them in advance as well.
+    has_references = train_dataset.reference_images is not None
     if precompute_latents:
         bundle_cache = []
         latents_cache = []
+        # Per batch, the reference-latent stream over the conditioning region (image-to-image training only).
+        reference_cache = []
+        cache_keys = []
+        # The empty prompt's conditioning per image grid, for --caption_dropout_prob.
+        empty_bundles = {}
+        if has_references:
+            # Shares the text encoder, tokenizer and VAE; the transformer is only read for its config.
+            reference_encoding_pipeline = Ideogram46Pipeline(
+                scheduler=None,
+                vae=vae,
+                text_encoder=text_encoding_pipeline.text_encoder,
+                tokenizer=text_encoding_pipeline.tokenizer,
+                transformer=transformer,
+            )
         for batch in tqdm(train_dataloader, desc="Caching latents"):
+            cache_keys.append(tuple(batch["indices"]))
             with torch.no_grad():
                 if args.cache_latents:
                     with offload_models(vae, device=accelerator.device, offload=args.offload):
@@ -1768,14 +2007,63 @@ def main(args):
                     # single bucket, so this is correct under aspect-ratio bucketing.
                     grid_h = batch["pixel_values"].shape[-2] // patch_pixels
                     grid_w = batch["pixel_values"].shape[-1] // patch_pixels
-                    if args.fsdp_text_encoder:
+                    if has_references:
+                        with offload_models(text_encoding_pipeline, device=accelerator.device, offload=args.offload):
+                            with offload_models(vae, device=accelerator.device, offload=args.offload):
+                                *bundle, reference_latents = compute_reference_conditioning(
+                                    batch["prompts"],
+                                    batch["reference_images"],
+                                    grid_h,
+                                    grid_w,
+                                    reference_encoding_pipeline,
+                                )
+                        assert not reference_latents[:, args.max_sequence_length :].any()
+                        reference_cache.append(
+                            reference_latents[:, : args.max_sequence_length].to(
+                                weight_dtype if args.disable_training_autocast else reference_latents.dtype
+                            )
+                        )
+                    elif args.fsdp_text_encoder:
                         bundle = compute_text_embeddings(batch["prompts"], grid_h, grid_w, text_encoding_pipeline)
                     else:
                         with offload_models(text_encoding_pipeline, device=accelerator.device, offload=args.offload):
                             bundle = compute_text_embeddings(batch["prompts"], grid_h, grid_w, text_encoding_pipeline)
-                    bundle_cache.append(bundle)
+                    # prompt_embeds is zero past the conditioning region, i.e. at every image position (~1 GB per
+                    # 1024px image in float32), so cache only the conditioning region; the training step re-pads it.
+                    # Under --disable_training_autocast the forward casts it to weight_dtype anyway.
+                    prompt_embeds, *ids = bundle
+                    assert not prompt_embeds[:, args.max_sequence_length :].any()
+                    cache_dtype = weight_dtype if args.disable_training_autocast else prompt_embeds.dtype
+                    bundle_cache.append((prompt_embeds[:, : args.max_sequence_length].to(cache_dtype), *ids))
+                    if args.caption_dropout_prob > 0 and (grid_h, grid_w) not in empty_bundles:
+                        with offload_models(text_encoding_pipeline, device=accelerator.device, offload=args.offload):
+                            # The dropped caption stays empty: it is the unconditional input, never upsampled.
+                            empty_embeds, *empty_ids = compute_text_embeddings(
+                                [""], grid_h, grid_w, text_encoding_pipeline, upsample=False
+                            )
+                        empty_bundles[(grid_h, grid_w)] = (
+                            empty_embeds[:, : args.max_sequence_length].to(cache_dtype),
+                            *empty_ids,
+                        )
+
+    # The caches are filled before accelerator.prepare shards the dataloader, so with several processes a
+    # process's step-th batch is not the step-th cached one; look each batch's caches up by its example
+    # indices instead (captions can repeat, e.g. one instruction for every image-to-image pair). One process
+    # keeps the step index. Every process must build the same batches (the bucket sampler shuffles with
+    # Python's random), hence --seed.
+    cache_index = None
+    if precompute_latents and accelerator.num_processes > 1:
+        if not train_dataset.custom_instance_prompts:
+            raise ValueError("--cache_latents with several processes needs per-image captions (--caption_column).")
+        if args.seed is None:
+            raise ValueError("--cache_latents with several processes needs --seed.")
+        cache_index = {key: i for i, key in enumerate(cache_keys)}
+        if len(cache_index) != len(cache_keys):
+            raise ValueError("Two cached batches have the same example indices, so their caches can't be told apart.")
 
     # move back to cpu before deleting to ensure memory is freed see: https://github.com/huggingface/diffusers/issues/11376#issue-3008144624
+    if precompute_latents and has_references:
+        del reference_encoding_pipeline
     if args.cache_latents:
         vae = vae.to("cpu")
         del vae
@@ -1784,23 +2072,18 @@ def main(args):
     # validation prompt is out-of-distribution for it and degrades misleadingly as training
     # progresses. Upsample the validation prompt once here (while the enhancer is still loaded) so
     # validation matches the training conditioning distribution.
-    if args.upsample_prompt and args.validation_prompt is not None:
-        with offload_models(
-            text_encoding_pipeline.prompt_enhancer_head,
-            device=text_encoding_pipeline.text_encoder.device,
-            offload=True,
-        ):
-            upsampled = text_encoding_pipeline.upsample_prompt(
-                args.validation_prompt, height=args.resolution, width=args.resolution
-            )
-            # upsample_prompt returns a list for a single string input; keep validation_prompt a
-            # str so downstream (tracker hparams, encode_prompt) handles it as a single prompt.
-            args.validation_prompt = upsampled[0] if isinstance(upsampled, list) else upsampled
+    if prompt_upsampler is not None and args.validation_prompt is not None:
+        # The upsampler returns a list; keep validation_prompt a str so downstream (tracker hparams, encode_prompt)
+        # handles it as a single prompt.
+        args.validation_prompt = upsample_prompts(
+            args.validation_prompt, height=args.resolution, width=args.resolution
+        )[0]
         logger.info(f"Upsampled validation prompt: {args.validation_prompt}")
 
     # move back to cpu before deleting to ensure memory is freed see: https://github.com/huggingface/diffusers/issues/11376#issue-3008144624
     text_encoding_pipeline = text_encoding_pipeline.to("cpu")
     del text_encoder, tokenizer
+    prompt_upsampler = None
     free_memory()
 
     # Scheduler and math around the number of training steps.
@@ -1845,7 +2128,7 @@ def main(args):
     # We need to initialize the trackers we use, and also store our configuration.
     # The trackers initializes automatically on the main process.
     if accelerator.is_main_process:
-        tracker_name = "dreambooth-ideogram4-lora"
+        tracker_name = "dreambooth-ideogram4_6-lora"
         args_cp = vars(args).copy()
         # args_cp["text_encoder_out_layers"] = str(args_cp["text_encoder_out_layers"])
         accelerator.init_trackers(tracker_name, config=args_cp)
@@ -1863,6 +2146,7 @@ def main(args):
     logger.info(f"  Total optimization steps = {args.max_train_steps}")
     global_step = 0
     first_epoch = 0
+    resume_batches = 0
 
     # Potentially load in the weights and states from a previous save
     if args.resume_from_checkpoint:
@@ -1885,9 +2169,25 @@ def main(args):
             accelerator.print(f"Resuming from checkpoint {path}")
             accelerator.load_state(os.path.join(args.output_dir, path))
             global_step = int(path.split("-")[1])
+            if ema_model is not None:
+                load_ema_state(ema_model, os.path.join(args.output_dir, path), global_step, accelerator.device)
 
             initial_global_step = global_step
             first_epoch = global_step // num_update_steps_per_epoch
+            # Skip the batches the checkpoint already trained on in its epoch, so the run continues where it
+            # stopped. Every process restores the main process's batch order and Python random state (accelerate
+            # restores only the main process's), so all processes keep building the same batches.
+            resume_batches = (global_step % num_update_steps_per_epoch) * args.gradient_accumulation_steps
+            sampler_state_path = os.path.join(args.output_dir, path, SAMPLER_STATE_NAME)
+            if os.path.isfile(sampler_state_path):
+                batch_sampler.load_state_dict(torch.load(sampler_state_path, weights_only=True))
+                batch_sampler.keep_order_next_epoch = resume_batches > 0
+            elif batch_sampler.shuffle_batches_each_epoch and resume_batches > 0:
+                logger.warning(
+                    f"{path} has no {SAMPLER_STATE_NAME}, so the batch order of its epoch is lost: the resumed epoch "
+                    "starts over with a new order instead of skipping the batches already trained."
+                )
+                resume_batches = 0
 
     else:
         initial_global_step = 0
@@ -1907,13 +2207,31 @@ def main(args):
     for epoch in range(first_epoch, args.num_train_epochs):
         transformer.train()
 
-        for step, batch in enumerate(train_dataloader):
+        skipped = resume_batches if epoch == first_epoch else 0
+        epoch_dataloader = accelerator.skip_first_batches(train_dataloader, skipped) if skipped else train_dataloader
+        for step, batch in enumerate(epoch_dataloader, start=skipped):
             models_to_accumulate = [transformer]
             prompts = batch["prompts"]
+            cache_step = step if cache_index is None else cache_index[tuple(batch["indices"])]
+            drop = None
 
             with accelerator.accumulate(models_to_accumulate):
                 if train_dataset.custom_instance_prompts:
-                    prompt_embeds, position_ids, segment_ids, indicator = bundle_cache[step]
+                    cond_embeds, position_ids, segment_ids, indicator = bundle_cache[cache_step]
+                    if args.caption_dropout_prob > 0:
+                        # Each dropped sample gets the empty prompt's whole packed row (embeds and ids), built for
+                        # this grid, exactly what the pipeline feeds for an empty (negative) prompt.
+                        grid = tuple(s // patch_pixels for s in batch["pixel_values"].shape[-2:])
+                        empty = empty_bundles[grid]
+                        drop = torch.rand(cond_embeds.shape[0], device=cond_embeds.device) < args.caption_dropout_prob
+                        cond_embeds, position_ids, segment_ids, indicator = (
+                            torch.where(drop.view(-1, *([1] * (t.dim() - 1))), e.to(t.device), t)
+                            for t, e in zip((cond_embeds, position_ids, segment_ids, indicator), empty)
+                        )
+                    image_padding = cond_embeds.new_zeros(
+                        cond_embeds.shape[0], position_ids.shape[1] - cond_embeds.shape[1], cond_embeds.shape[2]
+                    )
+                    prompt_embeds = torch.cat([cond_embeds, image_padding], dim=1)
                 else:
                     # collate_fn orders prior-preservation batches as [inst1..instB, class1..classB];
                     # repeat each static entry along dim 0 to match. Read from the stable `static_bundle`.
@@ -1924,7 +2242,7 @@ def main(args):
 
                 # Convert images to latent space
                 if args.cache_latents:
-                    model_input = latents_cache[step].mode()
+                    model_input = latents_cache[cache_step].mode()
                 else:
                     with offload_models(vae, device=accelerator.device, offload=args.offload):
                         pixel_values = batch["pixel_values"].to(device=accelerator.device, dtype=vae.dtype)
@@ -1943,14 +2261,14 @@ def main(args):
                 # Sample noise that we'll add to the latents
                 noise = torch.randn_like(model_input)
 
-                # Sample sigma per image. Ideogram4 uses a resolution-aware logit-normal schedule (defaults
-                # below), so we pass the pixel-count-shifted mean to compute_density_for_timestep_sampling and
+                # Sample sigma per image from a resolution-aware logit-normal distribution (`--logit_mean`,
+                # `--logit_std`): we pass the pixel-count-shifted mean to compute_density_for_timestep_sampling and
                 # use its output directly as sigma -- unlike most scripts we do NOT index the FlowMatch
-                # scheduler grid, which carries a shift Ideogram4's schedule does not use. sigma in (0, 1).
+                # scheduler grid, which carries a shift Ideogram 4.6 dev's schedule does not use. sigma in (0, 1).
                 sigmas = compute_density_for_timestep_sampling(
                     weighting_scheme=args.weighting_scheme,
                     batch_size=bsz,
-                    logit_mean=_resolution_aware_mu(image_height, image_width, base_mu=args.logit_mean),
+                    logit_mean=_resolution_aware_mu(image_height, image_width, base_mu=args.logit_mean, alpha=0.5),
                     logit_std=args.logit_std,
                     mode_scale=args.mode_scale,
                     device=accelerator.device,
@@ -1971,7 +2289,7 @@ def main(args):
                 )
                 packed_hidden_states = torch.cat([text_latent_padding, noisy_model_input], dim=1)
 
-                # Ideogram4 model time t = 1 - sigma (0=noise, 1=data), shaped (B,).
+                # Ideogram 4.6 dev model time t = 1 - sigma (0=noise, 1=data), shaped (B,).
                 model_timestep = (1.0 - sigmas).reshape(bsz)
 
                 if args.disable_training_autocast:
@@ -1981,11 +2299,31 @@ def main(args):
                     prompt_embeds = prompt_embeds.to(weight_dtype)
                     model_timestep = model_timestep.to(weight_dtype)
 
+                # Text-to-image training: the reference-latent stream is all zeros.
+                reference_hidden_states = torch.zeros(
+                    bsz,
+                    packed_hidden_states.shape[1],
+                    ref_in_channels,
+                    dtype=packed_hidden_states.dtype,
+                    device=packed_hidden_states.device,
+                )
+                if has_references:
+                    reference_cond = reference_cache[cache_step].to(
+                        device=packed_hidden_states.device, dtype=packed_hidden_states.dtype
+                    )
+                    if drop is not None:
+                        # A dropped sample took the empty prompt's row, which has no reference tokens.
+                        reference_cond = torch.where(
+                            drop.view(-1, 1, 1), torch.zeros_like(reference_cond), reference_cond
+                        )
+                    reference_hidden_states[:, : args.max_sequence_length] = reference_cond
+
                 # Predict the velocity; only the image positions carry a meaningful prediction.
                 model_pred = transformer(
                     hidden_states=packed_hidden_states,
                     timestep=model_timestep,
                     encoder_hidden_states=prompt_embeds,
+                    reference_hidden_states=reference_hidden_states,
                     position_ids=position_ids,
                     segment_ids=segment_ids,
                     indicator=indicator,
@@ -2037,9 +2375,17 @@ def main(args):
 
             # Checks if the accelerator has performed an optimization step behind the scenes
             if accelerator.sync_gradients:
+                if ema_model is not None:
+                    ema_model.step(transformer_lora_parameters)
                 progress_bar.update(1)
                 global_step += 1
 
+            # Logged before a checkpoint is saved, so the checkpoint's copy of the logs includes this step.
+            logs = {"loss": loss.detach().item(), "lr": lr_scheduler.get_last_lr()[0]}
+            progress_bar.set_postfix(**logs)
+            accelerator.log(logs, step=global_step)
+
+            if accelerator.sync_gradients:
                 if accelerator.is_main_process or is_fsdp:
                     if global_step % args.checkpointing_steps == 0:
                         # _before_ saving state, check if this save would set us over the `checkpoints_total_limit`
@@ -2064,11 +2410,24 @@ def main(args):
 
                         save_path = os.path.join(args.output_dir, f"checkpoint-{global_step}")
                         accelerator.save_state(save_path)
+                        if ema_model is not None:
+                            save_ema_lora_weights(
+                                os.path.join(save_path, "ema"),
+                                unwrap_model(transformer),
+                                transformer_lora_parameters,
+                                ema_model,
+                            )
+                            torch.save(ema_model.state_dict(), os.path.join(save_path, EMA_STATE_NAME))
+                        if accelerator.is_main_process:
+                            torch.save(batch_sampler.state_dict(), os.path.join(save_path, SAMPLER_STATE_NAME))
+                        if accelerator.is_main_process and logging_dir.is_dir():
+                            # A copy of the logs up to this step, so a run resumed from this checkpoint on a fresh
+                            # machine can restore them and keep a complete loss history.
+                            for tracker in accelerator.trackers:
+                                if tracker.name == "tensorboard":
+                                    tracker.tracker.flush()
+                            shutil.copytree(logging_dir, os.path.join(save_path, "logs"))
                         logger.info(f"Saved state to {save_path}")
-
-            logs = {"loss": loss.detach().item(), "lr": lr_scheduler.get_last_lr()[0]}
-            progress_bar.set_postfix(**logs)
-            accelerator.log(logs, step=global_step)
 
             if global_step >= args.max_train_steps:
                 break
@@ -2076,7 +2435,8 @@ def main(args):
         if accelerator.is_main_process:
             if args.validation_prompt is not None and epoch % args.validation_epochs == 0:
                 # create pipeline
-                pipeline = Ideogram4Pipeline.from_pretrained(
+                # With --upsample_prompt the validation prompt was upsampled once already; don't upsample it again.
+                pipeline = Ideogram46Pipeline.from_pretrained(
                     args.pretrained_model_name_or_path,
                     transformer=unwrap_model(transformer),
                     revision=args.revision,
@@ -2135,17 +2495,21 @@ def main(args):
 
         modules_to_save["transformer"] = transformer
 
-        Ideogram4Pipeline.save_lora_weights(
+        Ideogram46Pipeline.save_lora_weights(
             save_directory=args.output_dir,
             transformer_lora_layers=transformer_lora_layers,
             **_collate_lora_metadata(modules_to_save),
         )
+        if ema_model is not None:
+            save_ema_lora_weights(
+                os.path.join(args.output_dir, "ema"), transformer, transformer_lora_parameters, ema_model
+            )
 
         # Keep the last interim validation batch (in `images`) for the gallery; final inference overrides it.
         run_validation = (args.validation_prompt and args.num_validation_images > 0) or (args.final_validation_prompt)
         should_run_final_inference = not args.skip_final_inference and run_validation
         if should_run_final_inference:
-            pipeline = Ideogram4Pipeline.from_pretrained(
+            pipeline = Ideogram46Pipeline.from_pretrained(
                 args.pretrained_model_name_or_path,
                 revision=args.revision,
                 variant=args.variant,
@@ -2157,7 +2521,6 @@ def main(args):
                 from sdnq.quantizer import dequantize_sdnq_model
 
                 pipeline.transformer = dequantize_sdnq_model(pipeline.transformer)
-                pipeline.unconditional_transformer = dequantize_sdnq_model(pipeline.unconditional_transformer)
             # load attention processors
             pipeline.load_lora_weights(args.output_dir)
 

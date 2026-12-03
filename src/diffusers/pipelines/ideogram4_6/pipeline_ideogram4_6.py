@@ -15,39 +15,40 @@
 import math
 from typing import Any, Callable
 
+import PIL.Image
 import torch
+import torch.nn.functional as F
 from transformers import AutoTokenizer, PreTrainedModel
 from transformers.masking_utils import create_causal_mask
 
 from ...image_processor import VaeImageProcessor
-from ...loaders import Ideogram4LoraLoaderMixin
+from ...loaders import Ideogram46LoraLoaderMixin
 from ...models.autoencoders import AutoencoderKLFlux2
-from ...models.transformers.transformer_ideogram4 import (
+from ...models.transformers.transformer_ideogram4_6 import (
     IMAGE_POSITION_OFFSET,
+    INPUT_IMAGE_LATENT_INDICATOR,
     LLM_TOKEN_INDICATOR,
     OUTPUT_IMAGE_INDICATOR,
     SEQUENCE_PADDING_INDICATOR,
-    Ideogram4Transformer2DModel,
+    Ideogram46Transformer2DModel,
 )
 from ...schedulers import FlowMatchEulerDiscreteScheduler
-from ...utils import is_outlines_available, logging, replace_example_docstring
+from ...utils import is_peft_available, logging, replace_example_docstring
 from ...utils.torch_utils import randn_tensor
 from ..pipeline_utils import DiffusionPipeline
-from .pipeline_output import Ideogram4PipelineOutput
-from .prompt_enhancer import (
-    PROMPT_UPSAMPLE_TEMPERATURE,
-    Ideogram4PromptEnhancerHead,
-    build_caption_logits_processor,
-    build_prompt_enhancer,
-    generate_captions,
-)
+from .pipeline_output import Ideogram46PipelineOutput
+from .snapback import postprocess_with_snapback
+
+
+if is_peft_available():
+    from peft.tuners.tuners_utils import BaseTunerLayer
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 
 # Hidden states of these Qwen3-VL decoder layers are concatenated to form the per-token
-# text conditioning consumed by the Ideogram4 transformer.
+# text conditioning consumed by the Ideogram 4.6 dev transformer.
 QWEN3_VL_ACTIVATION_LAYERS = (0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 35)
 
 
@@ -55,15 +56,22 @@ EXAMPLE_DOC_STRING = """
     Examples:
         ```py
         >>> import torch
-        >>> from diffusers import Ideogram4Pipeline
+        >>> from diffusers import Ideogram46Pipeline
+        >>> from diffusers.utils import load_image
 
-        >>> pipe = Ideogram4Pipeline.from_pretrained("ideogram-ai/ideogram-v4", torch_dtype=torch.bfloat16)
+        >>> pipe = Ideogram46Pipeline.from_pretrained("ideogram-ai/Ideogram-4.6-dev", torch_dtype=torch.bfloat16)
         >>> pipe.to("cuda")
 
         >>> prompt = "A photo of a cat holding a sign that says hello world"
-        >>> # The defaults are the recommended settings for best quality.
+        >>> # The defaults are the recommended sampler settings (12 steps, `mu=1.25`, `std=2.25`, `alpha=0.25`).
         >>> image = pipe(prompt, height=2048, width=2048, generator=torch.Generator("cuda").manual_seed(0)).images[0]
-        >>> image.save("ideogram4.png")
+        >>> image.save("ideogram4_6.png")
+
+        >>> # Image-conditioned generation: pass one list of reference images per prompt.
+        >>> reference = load_image(
+        ...     "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/astronaut.jpg"
+        ... )
+        >>> image = pipe("Make the astronaut ride a horse", reference_images=[[reference]]).images[0]
         ```
 """
 
@@ -77,13 +85,13 @@ def _logit_normal_sigmas(
     device: torch.device | None = None,
 ) -> torch.Tensor:
     r"""
-    Build a length-`num_inference_steps` sigma schedule using the Ideogram4 logit-normal flow-matching schedule.
+    Build a length-`num_inference_steps` sigma schedule using the Ideogram 4.6 dev logit-normal flow-matching schedule.
 
     Sigmas are returned in `[0, 1]` in decreasing order (sigma close to 1 corresponds to pure noise, sigma close to 0
     to clean data), matching diffusers conventions.
 
-    The Ideogram4 schedule applies `sigma(s) = 1 - logit_normal_cdf_inverse(1 - s)` to `s = linspace(0, 1, N + 1)` and
-    keeps the first `N` entries; a terminal zero is appended downstream by the scheduler.
+    The Ideogram 4.6 dev schedule applies `sigma(s) = 1 - logit_normal_cdf_inverse(1 - s)` to `s = linspace(0, 1, N + 1)`
+    and keeps the first `N` entries; a terminal zero is appended downstream by the scheduler.
     """
     intervals = torch.linspace(0.0, 1.0, num_inference_steps + 1, dtype=torch.float64)
     # Apply the inverse CDF of a normal then push through the logistic to obtain a logit-normal CDF inverse.
@@ -104,12 +112,13 @@ def _resolution_aware_mu(
     height: int,
     width: int,
     base_mu: float,
+    alpha: float,
     base_resolution: tuple[int, int] = (512, 512),
 ) -> float:
-    """Shift the schedule mean as a function of image resolution."""
+    """Shift the schedule mean by `alpha * log(num_pixels / base_pixels)`."""
     num_pixels = height * width
     base_pixels = base_resolution[0] * base_resolution[1]
-    return base_mu + 0.5 * math.log(num_pixels / base_pixels)
+    return base_mu + alpha * math.log(num_pixels / base_pixels)
 
 
 def _expand_tensor_to_effective_batch(
@@ -138,13 +147,34 @@ def _expand_tensor_to_effective_batch(
     return torch.repeat_interleave(tensor, repeats=repeat_by, dim=0, output_size=tensor.shape[0] * repeat_by)
 
 
-class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
-    r"""
-    Text-to-image pipeline for Ideogram4.
+def _reference_position_ids(grids: list[tuple[int, int]], start_position: int) -> torch.Tensor:
+    """(t, h, w) positions for reference tokens, anchored just past the text tokens.
 
-    Ideogram4 is a flow-matching model trained with asymmetric classifier-free guidance: a `transformer` consumes
-    text-conditioned features alongside the image latents, while a separate `unconditional_transformer` denoises with
-    zeroed text features. The two velocity predictions are linearly blended each step.
+    Reproduces Qwen-VL mRoPE over a `[vision_start, image tokens] * num_images` sequence: each reference's grid starts
+    one position past the previous reference's block (the vision_start token consumes that one position), and the whole
+    run is translated so the first reference lands on `start_position`.
+    """
+    blocks = []
+    next_start = 0
+    for grid_h, grid_w in grids:
+        offset = next_start + 1
+        h_idx = torch.arange(grid_h).view(-1, 1).expand(grid_h, grid_w).reshape(-1)
+        w_idx = torch.arange(grid_w).view(1, -1).expand(grid_h, grid_w).reshape(-1)
+        t_idx = torch.zeros_like(h_idx)
+        blocks.append(torch.stack([t_idx, h_idx, w_idx], dim=1) + offset)
+        next_start = offset + max(grid_h, grid_w)
+    position_ids = torch.cat(blocks, dim=0)
+    return position_ids - int(position_ids.min()) + start_position
+
+
+class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
+    r"""
+    Text-to-image and image-to-image pipeline for Ideogram 4.6 dev.
+
+    Ideogram 4.6 dev is a flow-matching model: by default it runs without classifier-free guidance, with a single
+    `transformer` pass per step that consumes text-conditioned features alongside the image latents. On top of
+    Ideogram 4, the 4.6 transformer additionally conditions on VAE-encoded reference images (`reference_images`)
+    packed into the sequence between the text tokens and the output-image tokens.
 
     Args:
         scheduler ([`FlowMatchEulerDiscreteScheduler`]):
@@ -157,14 +187,16 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
             layers (see `QWEN3_VL_ACTIVATION_LAYERS`).
         tokenizer ([`AutoTokenizer`]):
             Tokenizer paired with `text_encoder`.
-        transformer ([`Ideogram4Transformer2DModel`]):
-            Conditional flow-matching transformer.
-        unconditional_transformer ([`Ideogram4Transformer2DModel`]):
-            Unconditional (asymmetric-CFG) flow-matching transformer.
+        transformer ([`Ideogram46Transformer2DModel`]):
+            Flow-matching transformer.
     """
 
-    model_cpu_offload_seq = "prompt_enhancer_head->text_encoder->transformer->unconditional_transformer->vae"
-    _optional_components = ["prompt_enhancer_head"]
+    model_cpu_offload_seq = "text_encoder->transformer->vae"
+    # Sizes the model supports, for the output image and for each reference image.
+    min_image_side = 256
+    max_image_side = 8192
+    max_image_pixels = 4096 * 4096
+    max_aspect_ratio = 6.0
     _callback_tensor_inputs = ["latents"]
 
     def __init__(
@@ -173,9 +205,7 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
         vae: AutoencoderKLFlux2,
         text_encoder: PreTrainedModel,
         tokenizer: AutoTokenizer,
-        transformer: Ideogram4Transformer2DModel,
-        unconditional_transformer: Ideogram4Transformer2DModel,
-        prompt_enhancer_head: Ideogram4PromptEnhancerHead | None = None,
+        transformer: Ideogram46Transformer2DModel,
     ) -> None:
         super().__init__()
 
@@ -185,87 +215,179 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
             text_encoder=text_encoder,
             tokenizer=tokenizer,
             transformer=transformer,
-            unconditional_transformer=unconditional_transformer,
-            prompt_enhancer_head=prompt_enhancer_head,
         )
 
         self.vae_scale_factor = (
             2 ** (len(self.vae.config.block_out_channels) - 1) if getattr(self, "vae", None) is not None else 8
         )
-        # Ideogram4 patchifies the VAE output by a factor of 2 before feeding into the transformer.
+        # Ideogram 4.6 dev patchifies the VAE output by a factor of 2 before feeding into the transformer. Reference
+        # images are patchified by a coarser factor of 4 into fewer, wider latent tokens.
         self.patch_size = 2
+        self.reference_patch_size = 4
+        # Caps on the reference-image conditioning: total reference tokens per sample and pixels per reference image
+        # (larger references are downscaled to fit).
+        self.max_reference_tokens = 20480
+        self.max_reference_pixels = 4096 * 4096
         self.image_processor = VaeImageProcessor(vae_scale_factor=self.vae_scale_factor * self.patch_size)
 
-        # Built lazily on first upsample: the head-less encoder body + `prompt_enhancer_head`, combined.
-        self._prompt_enhancer = None
-        # Outlines logits processor for schema-constrained captions; built lazily on first upsample.
-        self._caption_logits_processor = None
+    @property
+    def _ae_channels(self) -> int:
+        return self.transformer.config.in_channels // self.patch_size**2
 
-    def upsample_prompt(
+    @property
+    def _reference_latent_dim(self) -> int:
+        return self._ae_channels * self.reference_patch_size**2
+
+    @property
+    def _reference_pixels_per_side(self) -> int:
+        """Pixels along one side covered by a single reference token."""
+        return self.vae_scale_factor * self.reference_patch_size
+
+    def _check_reference_images(
         self,
-        prompt: str | list[str],
-        height: int = 2048,
-        width: int = 2048,
-        temperature: float = PROMPT_UPSAMPLE_TEMPERATURE,
-        max_new_tokens: int = 1024,
-        generator: torch.Generator | list[torch.Generator] | None = None,
-        device: torch.device | None = None,
-    ) -> list[str]:
-        """Rewrite each prompt into Ideogram4's native structured JSON caption.
-
-        Requires the optional `prompt_enhancer_head` component, which is grafted onto the shared `text_encoder` body to
-        make it generative. Generation is schema-constrained when `outlines` is installed, otherwise it runs
-        unconstrained. Pass `generator` (the same one accepted by `__call__`) to make sampling reproducible.
-        """
-        if self.prompt_enhancer_head is None:
+        reference_images: list[list[PIL.Image.Image]] | None,
+        batch_size: int,
+    ) -> list[list[PIL.Image.Image]]:
+        """Validate `reference_images`: one list of reference images per prompt."""
+        if reference_images is None:
+            return [[] for _ in range(batch_size)]
+        if len(reference_images) != batch_size:
             raise ValueError(
-                "Prompt upsampling requires the `prompt_enhancer_head` component, which is not loaded. Load it and "
-                "pass it in, e.g.:\n"
-                "    from diffusers import Ideogram4PromptEnhancerHead\n"
-                "    head = Ideogram4PromptEnhancerHead.from_pretrained('diffusers/qwen3-vl-8b-instruct-lm-head')\n"
-                "    pipe = Ideogram4Pipeline.from_pretrained(model_id, prompt_enhancer_head=head)"
+                f"`reference_images` has {len(reference_images)} entries, expected one list per prompt ({batch_size})."
             )
-        if self._prompt_enhancer is None:
-            self._prompt_enhancer = build_prompt_enhancer(self.text_encoder, self.prompt_enhancer_head)
-        if self._caption_logits_processor is None and is_outlines_available():
-            self._caption_logits_processor = build_caption_logits_processor(self._prompt_enhancer, self.tokenizer)
-        if self._caption_logits_processor is None:
-            logger.warning_once(
-                "`outlines` is not installed; prompt upsampling runs unconstrained and may not return schema-valid "
-                "JSON. Install with `pip install outlines` for structured captions."
+        for i, images in enumerate(reference_images):
+            if not isinstance(images, list) or not all(isinstance(image, PIL.Image.Image) for image in images):
+                raise TypeError(f"`reference_images[{i}]` must be a list of PIL images (possibly empty).")
+        return [list(images) for images in reference_images]
+
+    def _size_from_references(self, reference_images: list[list[PIL.Image.Image]]) -> tuple[int, int]:
+        """The (width, height) every prompt's first reference image has.
+
+        Used as the output size when the caller gives none, so an edit comes back at the size of the image it edits.
+        """
+        if not all(reference_images):
+            raise ValueError("`height` and `width` are required when some prompts have no reference images.")
+        sizes = {images[0].size for images in reference_images}
+        if len(sizes) > 1:
+            raise ValueError(
+                "`height` and `width` are required when the prompts' first reference images differ in size: "
+                f"{sorted(sizes)}."
+            )
+        return sizes.pop()
+
+    def _check_image_size(self, name: str, width: int, height: int) -> None:
+        """Raise if a (width, height) is outside the sizes the model supports."""
+        if (
+            min(width, height) < self.min_image_side
+            or max(width, height) > self.max_image_side
+            or width * height > self.max_image_pixels
+            or max(width, height) > self.max_aspect_ratio * min(width, height)
+        ):
+            raise ValueError(
+                f"{name} is {width}x{height} (width x height), outside the sizes the model supports: each side from "
+                f"{self.min_image_side} to {self.max_image_side} pixels, at most {self.max_image_pixels} pixels in "
+                f"total and an aspect ratio of at most {self.max_aspect_ratio:g}:1."
             )
 
-        return generate_captions(
-            self._prompt_enhancer,
-            self.tokenizer,
-            self._caption_logits_processor,
-            prompt,
-            height,
-            width,
-            temperature=temperature,
-            max_new_tokens=max_new_tokens,
-            generator=generator,
-            device=device,
+    def _snap_reference_size(self, size: tuple[int, int]) -> tuple[int, int]:
+        """Snap a reference image's (width, height) to the reference token grid.
+
+        Both sides become multiples of `vae_scale_factor * reference_patch_size`, covering at most
+        `max_reference_pixels` in total.
+        """
+        pixels_per_side = self._reference_pixels_per_side
+        width, height = size
+        scale = min(1.0, (self.max_reference_pixels / float(width * height)) ** 0.5)
+        new_width = max(pixels_per_side, int(width * scale) // pixels_per_side * pixels_per_side)
+        new_height = max(pixels_per_side, int(height * scale) // pixels_per_side * pixels_per_side)
+        return new_width, new_height
+
+    def _encode_reference_image(
+        self, image: PIL.Image.Image, device: torch.device
+    ) -> tuple[torch.Tensor, tuple[int, int]]:
+        """Encode one reference image into packed reference-latent tokens plus its token grid."""
+        image = image.convert("RGB")
+        target_size = self._snap_reference_size(image.size)
+        if target_size != image.size:
+            logger.warning(
+                f"Reference image {image.size} resized to {target_size}: sides must be multiples of "
+                f"{self._reference_pixels_per_side} and cover at most max_reference_pixels={self.max_reference_pixels}."
+            )
+            image = image.resize(target_size, PIL.Image.Resampling.BICUBIC)
+
+        pixel_values = self.image_processor.preprocess(image).to(device=device, dtype=self.vae.dtype)
+        z = self.vae.encode(pixel_values).latent_dist.mode().to(torch.float32)
+
+        # The VAE batch-norm statistics live on the packed-channel latent space (per (patch, patch, ae_channels)
+        # slot), so undo the packing to tile them over the latent grid.
+        ae_channels = self._ae_channels
+        patch_size = self.patch_size
+        bn_mean = self.vae.bn.running_mean.to(device=z.device, dtype=z.dtype)
+        bn_std = torch.sqrt(self.vae.bn.running_var + self.vae.config.batch_norm_eps).to(
+            device=z.device, dtype=z.dtype
         )
+        shift = bn_mean.view(patch_size, patch_size, ae_channels).permute(2, 0, 1)
+        scale = bn_std.view(patch_size, patch_size, ae_channels).permute(2, 0, 1)
+        _, _, latent_h, latent_w = z.shape
+        tiles = (1, latent_h // patch_size, latent_w // patch_size)
+        z = (z - shift.repeat(tiles)) / scale.repeat(tiles)
+
+        reference_patch_size = self.reference_patch_size
+        grid_h = latent_h // reference_patch_size
+        grid_w = latent_w // reference_patch_size
+        z = z.view(1, ae_channels, grid_h, reference_patch_size, grid_w, reference_patch_size)
+        # (patch row, patch col, channel) fastest-last, matching the packed output-image latent layout.
+        z = z.permute(0, 2, 4, 3, 5, 1).reshape(grid_h * grid_w, self._reference_latent_dim)
+        return z, (grid_h, grid_w)
+
+    def _encode_reference_images(
+        self, images: list[PIL.Image.Image], device: torch.device
+    ) -> tuple[torch.Tensor | None, list[tuple[int, int]]]:
+        """Encode one sample's reference images into concatenated latent tokens plus their token grids."""
+        if not images:
+            return None, []
+
+        # Checked from the snapped sizes, before paying for the VAE.
+        pixels_per_side = self._reference_pixels_per_side
+        sizes = [self._snap_reference_size(image.size) for image in images]
+        for i, (image, (w, h)) in enumerate(zip(images, sizes)):
+            original = f"{image.size[0]}x{image.size[1]}"
+            self._check_image_size(f"Reference image {i} ({original} before resizing)", w, h)
+        num_tokens = sum((w // pixels_per_side) * (h // pixels_per_side) for w, h in sizes)
+        if num_tokens > self.max_reference_tokens:
+            raise ValueError(
+                f"{len(images)} reference image(s) need {num_tokens} tokens at sizes {sizes}, exceeding "
+                f"max_reference_tokens={self.max_reference_tokens}."
+            )
+
+        latents = []
+        grids = []
+        for image in images:
+            z, grid = self._encode_reference_image(image, device)
+            latents.append(z)
+            grids.append(grid)
+        return torch.cat(latents, dim=0), grids
 
     @staticmethod
     def _prepare_ids(
         text_lengths: list[int],
+        reference_grids: list[list[tuple[int, int]]],
         grid_h: int,
         grid_w: int,
-        max_text_tokens: int,
+        cond_len: int,
         device: torch.device,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Build the packed `[left-pad][text][image]` layout from the per-prompt text lengths and the image grid.
+        """Build the packed `[left-pad][text][reference latents][image]` layout from the per-prompt text lengths,
+        per-prompt reference token grids and the image grid.
 
         Returns `position_ids` (3-axis MRoPE), `segment_ids` (block-diagonal attention) and `indicator` (per-token
-        text/image/pad role).
+        text/reference/image/pad role).
         """
         batch_size = len(text_lengths)
         num_image_tokens = grid_h * grid_w
-        total_seq_len = max_text_tokens + num_image_tokens
+        total_seq_len = cond_len + num_image_tokens
 
-        # Image position ids (t=0, h, w); offset keeps them disjoint from text positions.
+        # Image position ids (t=0, h, w); offset keeps them disjoint from text and reference positions.
         h_idx = torch.arange(grid_h).view(-1, 1).expand(grid_h, grid_w).reshape(-1)
         w_idx = torch.arange(grid_w).view(1, -1).expand(grid_h, grid_w).reshape(-1)
         t_idx = torch.zeros_like(h_idx)
@@ -273,20 +395,30 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
 
         position_ids = torch.zeros(batch_size, total_seq_len, 3, dtype=torch.long)
         segment_ids = torch.full((batch_size, total_seq_len), SEQUENCE_PADDING_INDICATOR, dtype=torch.long)
-        indicator = torch.zeros(batch_size, total_seq_len, dtype=torch.long)
+        indicator = torch.full((batch_size, total_seq_len), SEQUENCE_PADDING_INDICATOR, dtype=torch.long)
 
-        for b, num_text in enumerate(text_lengths):
-            offset = max_text_tokens - num_text
+        for b, (num_text, grids) in enumerate(zip(text_lengths, reference_grids)):
+            num_ref = sum(ref_h * ref_w for ref_h, ref_w in grids)
+
+            # Layout: [pad][text tokens][reference latent tokens][image tokens]
+            text_start = cond_len - num_text - num_ref
+            ref_start = text_start + num_text
 
             text_pos = torch.arange(num_text)
             text_pos_3d = torch.stack([text_pos, text_pos, text_pos], dim=1)
-            position_ids[b, offset : offset + num_text] = text_pos_3d
-            position_ids[b, offset + num_text :] = image_pos
+            position_ids[b, text_start:ref_start] = text_pos_3d
+            position_ids[b, cond_len:] = image_pos
 
-            indicator[b, offset : offset + num_text] = LLM_TOKEN_INDICATOR
-            indicator[b, offset + num_text :] = OUTPUT_IMAGE_INDICATOR
+            indicator[b, text_start:ref_start] = LLM_TOKEN_INDICATOR
+            indicator[b, cond_len:] = OUTPUT_IMAGE_INDICATOR
 
-            segment_ids[b, offset : offset + num_text + num_image_tokens] = 1
+            if num_ref:
+                # Reference positions continue right after this sample's text positions.
+                position_ids[b, ref_start:cond_len] = _reference_position_ids(grids, start_position=num_text)
+                indicator[b, ref_start:cond_len] = INPUT_IMAGE_LATENT_INDICATOR
+
+            # Segment id 1 for the whole (text + references + image) sample; padding stays -1.
+            segment_ids[b, text_start:] = 1
 
         return position_ids.to(device), segment_ids.to(device), indicator.to(device)
 
@@ -335,38 +467,56 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
     def encode_prompt(
         self,
         prompt: str | list[str],
+        reference_images: list[list[PIL.Image.Image]],
         grid_h: int,
         grid_w: int,
         max_sequence_length: int,
         device: torch.device,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Prepare the conditioning for the packed text+image sequence (one entry per prompt).
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int]:
+        """Prepare the conditioning for the packed text+reference+image sequence (one entry per prompt).
 
-        Returns a flat tuple `(prompt_embeds, position_ids, segment_ids, indicator)`. The unconditional branch carries
-        no text, so the pipeline builds its (zeroed) inputs directly rather than encoding a negative prompt.
+        Returns a flat tuple `(prompt_embeds, reference_latents, position_ids, segment_ids, indicator, cond_len)`,
+        where `cond_len` is the length of the conditioning (text + reference) region of the packed sequence.
         """
         prompts = [prompt] if isinstance(prompt, str) else list(prompt)
         batch_size = len(prompts)
         num_image_tokens = grid_h * grid_w
 
-        # Tokenize each chat-formatted prompt and left-pad to `max_sequence_length`. Only the text region is fed to
-        # the encoder: the packed image tokens come after the text and the encoder is causal, so they never affect it.
-        token_ids = torch.zeros(batch_size, max_sequence_length, dtype=torch.long)
-        attention_mask = torch.zeros(batch_size, max_sequence_length, dtype=torch.long)
-        text_position_ids = torch.zeros(batch_size, max_sequence_length, dtype=torch.long)
-        text_lengths = []
-        for b, text_prompt in enumerate(prompts):
-            messages = [{"role": "user", "content": [{"type": "text", "text": text_prompt}]}]
-            text = self.tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+        # Encode each sample's reference images into packed latent tokens.
+        encoded_references = [self._encode_reference_images(images, device) for images in reference_images]
+        reference_lengths = [0 if latents is None else latents.shape[0] for latents, _ in encoded_references]
+        reference_grids = [grids for _, grids in encoded_references]
+
+        # Tokenize each chat-formatted prompt. For samples with reference images the reference tokens continue the
+        # user turn, so the assistant generation prompt is only appended for text-only samples.
+        tokenized = []
+        for text_prompt, images in zip(prompts, reference_images):
+            text = f"<|im_start|>user\n{text_prompt}<|im_end|>\n"
+            if not images:
+                text += "<|im_start|>assistant\n"
             toks = self.tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"][0]
-            n = int(toks.shape[0])
-            if n > max_sequence_length:
-                raise ValueError(f"prompt has {n} tokens, exceeds max_sequence_length={max_sequence_length}")
-            text_lengths.append(n)
-            offset = max_sequence_length - n
+            if toks.shape[0] > max_sequence_length:
+                raise ValueError(
+                    f"prompt has {toks.shape[0]} tokens, exceeds max_sequence_length={max_sequence_length}"
+                )
+            tokenized.append(toks)
+        text_lengths = [int(toks.shape[0]) for toks in tokenized]
+
+        # The conditioning region (text + reference tokens) is left-padded to a common length so samples with
+        # differently sized references pack together.
+        cond_len = max(num_text + num_ref for num_text, num_ref in zip(text_lengths, reference_lengths))
+
+        # Left-pad the token ids to the longest prompt and feed only the text region to the encoder: the packed
+        # reference and image tokens come after the text and the encoder is causal, so they never affect it.
+        max_text_tokens = max(text_lengths)
+        token_ids = torch.zeros(batch_size, max_text_tokens, dtype=torch.long)
+        attention_mask = torch.zeros(batch_size, max_text_tokens, dtype=torch.long)
+        text_position_ids = torch.zeros(batch_size, max_text_tokens, dtype=torch.long)
+        for b, toks in enumerate(tokenized):
+            offset = max_text_tokens - text_lengths[b]
             token_ids[b, offset:] = toks
             attention_mask[b, offset:] = 1
-            text_position_ids[b, offset:] = torch.arange(n)
+            text_position_ids[b, offset:] = torch.arange(text_lengths[b])
 
         # To support enable_model_cpu_offload, we need to move the text_encoder inputs to the text encoder's actual
         # device te_device. This is necessary because the `CpuOffload` model offload hook attaches to a component's
@@ -379,25 +529,44 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
         attention_mask = attention_mask.to(te_device)
         text_position_ids = text_position_ids.to(te_device)
 
+        if is_peft_available() and any(
+            isinstance(module, BaseTunerLayer) and not module.disable_adapters
+            for module in self.text_encoder.modules()
+        ):
+            raise ValueError(
+                "The text encoder has a LoRA switched on (e.g. the magic-prompt LoRA used for prompt upsampling); "
+                "call `text_encoder.disable_adapters()` before encoding prompts for image generation."
+            )
         # Concatenate the tapped activation-layer hidden states into per-token text features, zeroing padding.
         selected = self._get_text_encoder_hidden_states(
             self.text_encoder, token_ids, attention_mask, text_position_ids
         )
-        text_features = torch.stack(selected, dim=0).permute(1, 2, 3, 0).reshape(batch_size, max_sequence_length, -1)
+        text_features = torch.stack(selected, dim=0).permute(1, 2, 3, 0).reshape(batch_size, max_text_tokens, -1)
         text_features = (text_features * attention_mask.to(text_features.dtype).unsqueeze(-1)).to(torch.float32)
         text_features = text_features.to(device)
 
         position_ids, segment_ids, indicator = self._prepare_ids(
-            text_lengths, grid_h, grid_w, max_sequence_length, device
+            text_lengths, reference_grids, grid_h, grid_w, cond_len, device
         )
 
-        # Pack the text features into the full sequence; image positions carry no text features.
-        image_feature_padding = torch.zeros(
-            batch_size, num_image_tokens, text_features.shape[-1], dtype=text_features.dtype, device=device
+        # Scatter the text features and reference latents into the packed sequence; image positions carry neither.
+        total_seq_len = cond_len + num_image_tokens
+        prompt_embeds = torch.zeros(
+            batch_size, total_seq_len, text_features.shape[-1], dtype=text_features.dtype, device=device
         )
-        prompt_embeds = torch.cat([text_features, image_feature_padding], dim=1)
+        # A pipeline loaded without a transformer (the LoRA trainer's text-encoding pipeline) has no reference-latent
+        # width; it also has no VAE, so it cannot have encoded any references to place here.
+        reference_latent_dim = self._reference_latent_dim if self.transformer is not None else 0
+        reference_latents = torch.zeros(
+            batch_size, total_seq_len, reference_latent_dim, dtype=torch.float32, device=device
+        )
+        for b, (num_text, num_ref) in enumerate(zip(text_lengths, reference_lengths)):
+            text_start = cond_len - num_text - num_ref
+            prompt_embeds[b, text_start : text_start + num_text] = text_features[b, max_text_tokens - num_text :]
+            if num_ref:
+                reference_latents[b, cond_len - num_ref : cond_len] = encoded_references[b][0].to(device)
 
-        return prompt_embeds, position_ids, segment_ids, indicator
+        return prompt_embeds, reference_latents, position_ids, segment_ids, indicator, cond_len
 
     def prepare_latents(
         self,
@@ -419,10 +588,6 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
         return latents
 
     @property
-    def guidance_scale(self) -> float | None:
-        return self._guidance_scale
-
-    @property
     def num_timesteps(self) -> int:
         return self._num_timesteps
 
@@ -439,9 +604,6 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
         prompt,
         height,
         width,
-        num_inference_steps,
-        guidance_scale,
-        guidance_schedule,
         callback_on_step_end_tensor_inputs=None,
     ):
         if prompt is None:
@@ -457,18 +619,7 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
                 f"`height` ({height}) and `width` ({width}) must both be divisible by {self.vae_scale_factor * self.patch_size} "
                 f"(vae_scale_factor * patch_size)."
             )
-
-        # Guidance is controlled by either a constant `guidance_scale` or a per-step `guidance_schedule`; exactly
-        # one must be set (the `guidance_schedule` default makes the no-arg call use the recommended schedule).
-        if guidance_scale is not None and guidance_schedule is not None:
-            raise ValueError("Only one of `guidance_scale` and `guidance_schedule` may be set.")
-        if guidance_scale is None and guidance_schedule is None:
-            raise ValueError("One of `guidance_scale` and `guidance_schedule` must be set.")
-        if guidance_schedule is not None and len(guidance_schedule) != num_inference_steps:
-            raise ValueError(
-                f"`guidance_schedule` must have length `num_inference_steps` ({num_inference_steps}), "
-                f"got {len(guidance_schedule)}."
-            )
+        self._check_image_size("The output image", width, height)
 
         if callback_on_step_end_tensor_inputs is not None and not all(
             k in self._callback_tensor_inputs for k in callback_on_step_end_tensor_inputs
@@ -483,58 +634,60 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
     def __call__(
         self,
         prompt: str | list[str] | None = None,
-        height: int = 2048,
-        width: int = 2048,
-        num_inference_steps: int = 48,
-        guidance_scale: float | None = None,
-        guidance_schedule: list[float] | torch.Tensor | None = (7.0,) * 45 + (3.0,) * 3,
-        mu: float = 0.0,
-        std: float = 1.5,
-        prompt_upsampling: bool = False,
-        prompt_upsampling_temperature: float = PROMPT_UPSAMPLE_TEMPERATURE,
+        reference_images: list[list[PIL.Image.Image]] | None = None,
+        height: int | None = None,
+        width: int | None = None,
+        num_inference_steps: int = 12,
+        mu: float = 1.25,
+        std: float = 2.25,
+        alpha: float = 0.25,
         max_sequence_length: int = 2048,
         num_images_per_prompt: int = 1,
         generator: torch.Generator | list[torch.Generator] | None = None,
         latents: torch.Tensor | None = None,
+        guidance_scale: float = 1.0,
+        negative_prompt: str = "",
         output_type: str = "pil",
+        snapback: bool = True,
         return_dict: bool = True,
         attention_kwargs: dict[str, Any] | None = None,
-        callback_on_step_end: Callable[["Ideogram4Pipeline", int, int, dict[str, Any]], dict[str, Any]] | None = None,
+        callback_on_step_end: Callable[["Ideogram46Pipeline", int, int, dict[str, Any]], dict[str, Any]] | None = None,
         callback_on_step_end_tensor_inputs: list[str] = ["latents"],
-    ) -> Ideogram4PipelineOutput | tuple:
+    ) -> Ideogram46PipelineOutput | tuple:
         r"""
-        Run text-to-image generation.
+        Run text-to-image or reference-conditioned image generation.
 
         Args:
             prompt (`str` or `list[str]`):
                 Prompt(s) to guide image generation.
-            height (`int`, *optional*, defaults to 2048):
-                Output image height in pixels; must be a multiple of `vae_scale_factor * patch_size`.
-            width (`int`, *optional*, defaults to 2048):
+            reference_images (`list[list[PIL.Image.Image]]`, *optional*):
+                Reference images for image-conditioned generation: one list of PIL images per prompt (an empty list for
+                prompts without references). Each reference is VAE-encoded and packed into the conditioning sequence
+                between the text and output-image tokens. References are resized so both sides are multiples of
+                `vae_scale_factor * reference_patch_size` and at most `max_reference_pixels` in total, and the packed
+                reference tokens per prompt may not exceed `max_reference_tokens`. After resizing, each reference must
+                have both sides between 256 and 8192 pixels and an aspect ratio of at most 6:1; smaller or more
+                elongated references raise an error.
+            height (`int`, *optional*):
+                Output image height in pixels; must be a multiple of `vae_scale_factor * patch_size`. `height` and
+                `width` must each be between 256 and 8192, cover at most 4096x4096 pixels in total and have an aspect
+                ratio of at most 6:1. Pass both `height` and `width` or neither. With neither, the output is 2048x2048
+                without reference images. With reference images it has the size of the first reference image, so an
+                edit lines up with the image it edits: the image is generated at that size snapped to the reference
+                token grid and then resized (not for `output_type="latent"`). This needs a reference image for every
+                prompt, and their first reference images must share one size.
+            width (`int`, *optional*):
                 Output image width in pixels; must be a multiple of `vae_scale_factor * patch_size`.
-            num_inference_steps (`int`, *optional*, defaults to 48):
-                Number of flow-matching steps. The default is the recommended setting for best quality.
-            guidance_scale (`float`, *optional*):
-                Constant classifier-free guidance scale applied at every step. The conditional and unconditional
-                velocity predictions are blended as `v = guidance_scale * v_pos + (1 - guidance_scale) * v_neg`.
-                Mutually exclusive with `guidance_schedule` (setting both raises). Defaults to `None`.
-            guidance_schedule (`list[float]` or `torch.Tensor`, *optional*):
-                Per-step guidance scale schedule; must have length `num_inference_steps`. The first entry corresponds
-                to the first step (largest noise level). Mutually exclusive with `guidance_scale`; exactly one must be
-                set. Defaults to the recommended schedule (7.0 for the main steps, dropping to 3.0 for the final 3
-                "polish" steps). To use a constant scale instead, pass `guidance_scale` and `guidance_schedule=None`.
-            mu (`float`, *optional*, defaults to 0.0):
-                Base mean of the logit-normal flow-matching schedule. The schedule mean is shifted by half the log of
-                the resolution ratio relative to 512x512.
-            std (`float`, *optional*, defaults to 1.5):
+            num_inference_steps (`int`, *optional*, defaults to 12):
+                Number of flow-matching steps. The model is meant to be sampled in 12 steps and runs without
+                classifier-free guidance, so each step is a single transformer pass.
+            mu (`float`, *optional*, defaults to 1.25):
+                Base mean of the logit-normal flow-matching schedule. The schedule mean is shifted by `alpha` times the
+                log of the resolution ratio relative to 512x512.
+            std (`float`, *optional*, defaults to 2.25):
                 Standard deviation of the logit-normal flow-matching schedule.
-            prompt_upsampling (`bool`, *optional*, defaults to `False`):
-                If `True`, rewrite `prompt` into Ideogram4's native structured JSON caption via
-                [`~Ideogram4Pipeline.upsample_prompt`] before encoding. Requires the optional `prompt_enhancer_head`
-                component; install `outlines` for schema-constrained captions. `generator` is reused to make the
-                upsampling reproducible.
-            prompt_upsampling_temperature (`float`, *optional*, defaults to 1.0):
-                Sampling temperature for prompt upsampling when `prompt_upsampling=True`.
+            alpha (`float`, *optional*, defaults to 0.25):
+                Strength of the resolution shift of the schedule mean (see `mu`).
             max_sequence_length (`int`, *optional*, defaults to 2048):
                 Maximum number of text tokens per prompt.
             num_images_per_prompt (`int`, *optional*, defaults to 1):
@@ -543,12 +696,24 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
                 Generator(s) used to make sampling deterministic.
             latents (`torch.Tensor`, *optional*):
                 Pre-generated noise of shape `(batch_size, num_image_tokens, latent_dim)`.
+            guidance_scale (`float`, *optional*, defaults to 1.0):
+                Classifier-free guidance scale. At 1.0 (the default) each step is a single conditional pass. Above
+                1.0 each step adds a pass on `negative_prompt` and uses `v_neg + guidance_scale * (v - v_neg)`. The
+                released model was not trained for guidance; this is for weights (e.g. a LoRA trained with caption
+                dropout) that were. The `negative_prompt` pass has no reference images, so with `reference_images`
+                it guides away from the unconditional (no text, no image) prediction.
+            negative_prompt (`str`, *optional*, defaults to `""`):
+                The prompt of the guidance's second pass, used for every image when `guidance_scale` > 1.
             output_type (`str`, *optional*, defaults to `"pil"`):
                 One of `"pil"`, `"np"`, `"pt"`, or `"latent"`.
+            snapback (`bool`, *optional*, defaults to `True`):
+                When an output image has the size of its prompt's first reference image, restore the pixels the edit
+                did not change from that reference. Needs `opencv-python`. Has no effect on text-to-image or on
+                `output_type="latent"`.
             return_dict (`bool`, *optional*, defaults to `True`):
-                Whether to return an [`~pipelines.ideogram4.Ideogram4PipelineOutput`].
+                Whether to return an [`~pipelines.ideogram4_6.Ideogram46PipelineOutput`].
             attention_kwargs (`dict`, *optional*):
-                A kwargs dictionary passed along to the attention processor of each transformer. A `"scale"` entry
+                A kwargs dictionary passed along to the attention processor of the transformer. A `"scale"` entry
                 scales the loaded LoRA weights (e.g. `{"scale": 0.7}`) when the PEFT backend is active.
             callback_on_step_end (`Callable`, *optional*):
                 Callback invoked at the end of every denoising step.
@@ -558,15 +723,23 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
         Examples:
 
         Returns:
-            [`~pipelines.ideogram4.Ideogram4PipelineOutput`] or `tuple`.
+            [`~pipelines.ideogram4_6.Ideogram46PipelineOutput`] or `tuple`.
         """
+        if (height is None) != (width is None):
+            raise ValueError("Pass both `height` and `width`, or neither.")
+        output_size = None
+        if height is None or width is None:
+            references = self._check_reference_images(reference_images, len(reference_images or []))
+            if any(references):
+                output_size = self._size_from_references(references)
+                width, height = self._snap_reference_size(output_size)
+            else:
+                height = width = 2048
+
         self.check_inputs(
             prompt=prompt,
             height=height,
             width=width,
-            num_inference_steps=num_inference_steps,
-            guidance_scale=guidance_scale,
-            guidance_schedule=guidance_schedule,
             callback_on_step_end_tensor_inputs=callback_on_step_end_tensor_inputs,
         )
 
@@ -575,22 +748,12 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
         elif isinstance(prompt, list):
             batch_size = len(prompt)
 
+        reference_images = self._check_reference_images(reference_images, batch_size)
+        do_guidance = guidance_scale != 1.0
+
         device = self._execution_device
-        self._guidance_scale = guidance_scale
         self._attention_kwargs = attention_kwargs
         self._interrupt = False
-
-        # 0. Optionally rewrite the prompt(s) into Ideogram4's native structured JSON caption.
-        if prompt_upsampling:
-            prompt = self.upsample_prompt(
-                prompt,
-                height=height,
-                width=width,
-                temperature=prompt_upsampling_temperature,
-                max_new_tokens=max_sequence_length,
-                generator=generator,
-                device=device,
-            )
 
         # 1. Image grid (drives both the packed layout and the latent shape).
         grid_h, grid_w = (
@@ -599,9 +762,10 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
         )
         num_image_tokens = grid_h * grid_w
 
-        # 2. Encode prompts into the packed conditioning (one entry per prompt).
-        llm_features, position_ids, segment_ids, indicator = self.encode_prompt(
+        # 2. Encode prompts and reference images into the packed conditioning (one entry per prompt).
+        llm_features, reference_latents, position_ids, segment_ids, indicator, cond_len = self.encode_prompt(
             prompt=prompt,
+            reference_images=reference_images,
             grid_h=grid_h,
             grid_w=grid_w,
             max_sequence_length=max_sequence_length,
@@ -610,37 +774,41 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
 
         # 3. Replicate the conditioning for num_images_per_prompt.
         llm_features = _expand_tensor_to_effective_batch(llm_features, batch_size, num_images_per_prompt)
+        reference_latents = _expand_tensor_to_effective_batch(reference_latents, batch_size, num_images_per_prompt)
         position_ids = _expand_tensor_to_effective_batch(position_ids, batch_size, num_images_per_prompt)
         segment_ids = _expand_tensor_to_effective_batch(segment_ids, batch_size, num_images_per_prompt)
         indicator = _expand_tensor_to_effective_batch(indicator, batch_size, num_images_per_prompt)
-
-        # 4. Unconditional (image-only) branch, derived from the conditioning: zeroed text features and the
-        # image-region slices of the layout.
-        neg_llm_features = torch.zeros(
-            batch_size * num_images_per_prompt,
-            num_image_tokens,
-            llm_features.shape[-1],
-            dtype=llm_features.dtype,
-            device=device,
-        )
-        neg_position_ids = position_ids[:, max_sequence_length:]
-        neg_segment_ids = segment_ids[:, max_sequence_length:]
-        neg_indicator = indicator[:, max_sequence_length:]
+        if do_guidance:
+            # The negative prompt has its own conditioning length, so it runs as a separate pass, not batched.
+            neg_features, neg_reference, neg_position_ids, neg_segment_ids, neg_indicator, neg_cond_len = (
+                self.encode_prompt(
+                    prompt=[negative_prompt] * batch_size,
+                    reference_images=[[] for _ in range(batch_size)],
+                    grid_h=grid_h,
+                    grid_w=grid_w,
+                    max_sequence_length=max_sequence_length,
+                    device=device,
+                )
+            )
+            neg_features, neg_reference, neg_position_ids, neg_segment_ids, neg_indicator = (
+                _expand_tensor_to_effective_batch(x, batch_size, num_images_per_prompt).to(dtype)
+                for x, dtype in (
+                    (neg_features, self.transformer.dtype),
+                    (neg_reference, self.transformer.dtype),
+                    (neg_position_ids, neg_position_ids.dtype),
+                    (neg_segment_ids, neg_segment_ids.dtype),
+                    (neg_indicator, neg_indicator.dtype),
+                )
+            )
 
         # 4. Set up the resolution-aware logit-normal schedule on the scheduler.
-        schedule_mu = _resolution_aware_mu(height=height, width=width, base_mu=mu)
+        schedule_mu = _resolution_aware_mu(height=height, width=width, base_mu=mu, alpha=alpha)
         sigmas = _logit_normal_sigmas(num_inference_steps, schedule_mu, std=std, device=device)
         self.scheduler.set_timesteps(sigmas=sigmas.tolist(), device=device)
         timesteps = self.scheduler.timesteps
         self._num_timesteps = len(timesteps)
 
-        # 5. Resolve the per-step guidance schedule (a constant `guidance_scale` broadcasts to every step, otherwise
-        # use the provided `guidance_schedule`, validated by `check_inputs`) and the tensor of per-step weights `gw`.
-        if guidance_scale is not None:
-            guidance_schedule = [float(guidance_scale)] * num_inference_steps
-        gw = torch.as_tensor(guidance_schedule, dtype=torch.float32, device=device)
-
-        # 6. Prepare latents in the packed (B, num_image_tokens, latent_dim) layout.
+        # 5. Prepare latents in the packed (B, num_image_tokens, latent_dim) layout.
         latent_dim = self.transformer.config.in_channels
         latents = self.prepare_latents(
             batch_size=batch_size * num_images_per_prompt,
@@ -652,22 +820,22 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
             latents=latents,
         )
 
-        # 7. Padding for the text region of the conditional packed sequence (image latents are appended after it).
-        max_text_tokens = max_sequence_length
-        text_z_padding = torch.zeros(
+        # 6. Padding for the conditioning (text + reference) region of the packed sequence (image latents are appended
+        # after it).
+        cond_z_padding = torch.zeros(
             batch_size * num_images_per_prompt,
-            max_text_tokens,
+            cond_len,
             latent_dim,
             dtype=torch.float32,
             device=device,
         )
 
-        # The transformers run in their loaded compute dtype; cast the (otherwise float32) text features to match.
+        # The transformer runs in its loaded compute dtype; cast the (otherwise float32) conditioning to match.
         # `latents` stay float32 for scheduler precision and are cast per-step at the transformer call below.
         llm_features = llm_features.to(self.transformer.dtype)
-        neg_llm_features = neg_llm_features.to(self.unconditional_transformer.dtype)
+        reference_latents = reference_latents.to(self.transformer.dtype)
 
-        # 8. Denoising loop. The scheduler stores `num_train_timesteps`-scaled timesteps; convert back to model time.
+        # 7. Denoising loop. The scheduler stores `num_train_timesteps`-scaled timesteps; convert back to model time.
         num_train_timesteps = self.scheduler.config.num_train_timesteps
         with self.progress_bar(total=num_inference_steps) as progress_bar:
             for i, t in enumerate(timesteps):
@@ -678,38 +846,37 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
                 t_model = 1.0 - (t.float() / num_train_timesteps)
                 t_model = t_model.expand(batch_size * num_images_per_prompt).to(self.transformer.dtype)
 
-                # Conditional pass operates on the full packed sequence.
-                pos_z = torch.cat([text_z_padding, latents], dim=1).to(self.transformer.dtype)
-                pos_out = self.transformer(
-                    hidden_states=pos_z,
+                packed_latents = torch.cat([cond_z_padding, latents], dim=1).to(self.transformer.dtype)
+                model_out = self.transformer(
+                    hidden_states=packed_latents,
                     timestep=t_model,
                     encoder_hidden_states=llm_features,
+                    reference_hidden_states=reference_latents,
                     position_ids=position_ids,
                     segment_ids=segment_ids,
                     indicator=indicator,
                     attention_kwargs=self.attention_kwargs,
                     return_dict=False,
                 )[0]
-                # Velocity (and guidance) is computed in float32 for scheduler precision; the transformers
-                # return their compute dtype, so cast the predicted velocities up here.
-                pos_v = pos_out[:, max_text_tokens:].to(torch.float32)
-
-                # Unconditional pass uses image-only positions with zeroed text features.
-                neg_v = self.unconditional_transformer(
-                    hidden_states=latents.to(self.unconditional_transformer.dtype),
-                    timestep=t_model,
-                    encoder_hidden_states=neg_llm_features,
-                    position_ids=neg_position_ids,
-                    segment_ids=neg_segment_ids,
-                    indicator=neg_indicator,
-                    attention_kwargs=self.attention_kwargs,
-                    return_dict=False,
-                )[0].to(torch.float32)
-
-                # Expose the current step's guidance weight via `self.guidance_scale` so callbacks can read it.
-                self._guidance_scale = guidance_schedule[i]
-                gw_i = gw[i]
-                v = gw_i * pos_v + (1.0 - gw_i) * neg_v
+                # The scheduler steps in float32 for precision; the transformer returns its compute dtype, so cast the
+                # predicted velocity up here.
+                v = model_out[:, cond_len:].to(torch.float32)
+                if do_guidance:
+                    neg_padding = latents.new_zeros(latents.shape[0], neg_cond_len, latent_dim)
+                    neg_packed = torch.cat([neg_padding, latents], dim=1)
+                    neg_out = self.transformer(
+                        hidden_states=neg_packed.to(self.transformer.dtype),
+                        timestep=t_model,
+                        encoder_hidden_states=neg_features,
+                        reference_hidden_states=neg_reference,
+                        position_ids=neg_position_ids,
+                        segment_ids=neg_segment_ids,
+                        indicator=neg_indicator,
+                        attention_kwargs=self.attention_kwargs,
+                        return_dict=False,
+                    )[0]
+                    v_neg = neg_out[:, neg_cond_len:].to(torch.float32)
+                    v = v_neg + guidance_scale * (v - v_neg)
 
                 latents = self.scheduler.step(-v, t, latents, return_dict=False)[0]
 
@@ -722,7 +889,7 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
 
                 progress_bar.update()
 
-        # 9. Decode: unpatch the latents, denormalize with the VAE batch-norm stats, and decode through the VAE.
+        # 8. Decode: unpatch the latents, denormalize with the VAE batch-norm stats, and decode through the VAE.
         if output_type == "latent":
             image = latents
         else:
@@ -739,11 +906,18 @@ class Ideogram4Pipeline(DiffusionPipeline, Ideogram4LoraLoaderMixin):
             z = z.permute(0, 5, 1, 3, 2, 4).contiguous()
             z = z.view(batch_size * num_images_per_prompt, ae_channels, grid_h * patch, grid_w * patch)
 
-            decoded = self.vae.decode(z.to(self.vae.dtype), return_dict=False)[0]
-            image = self.image_processor.postprocess(decoded.float(), output_type=output_type)
+            decoded = self.vae.decode(z.to(self.vae.dtype), return_dict=False)[0].float()
+            if output_size is not None and output_size != (width, height):
+                decoded = F.interpolate(decoded, size=(output_size[1], output_size[0]), mode="bicubic")
+            if snapback:
+                image = postprocess_with_snapback(
+                    self.image_processor, decoded, reference_images, num_images_per_prompt, output_type
+                )
+            else:
+                image = self.image_processor.postprocess(decoded, output_type=output_type)
 
         self.maybe_free_model_hooks()
 
         if not return_dict:
             return (image,)
-        return Ideogram4PipelineOutput(images=image)
+        return Ideogram46PipelineOutput(images=image)

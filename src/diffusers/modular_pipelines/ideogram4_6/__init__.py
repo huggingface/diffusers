@@ -21,8 +21,8 @@ except OptionalDependencyNotAvailable:
 
     _dummy_objects.update(get_objects_from_module(dummy_torch_and_transformers_objects))
 else:
-    _import_structure["modular_blocks_ideogram4"] = ["Ideogram4AutoBlocks"]
-    _import_structure["modular_pipeline"] = ["Ideogram4ModularPipeline"]
+    _import_structure["modular_blocks_ideogram4_6"] = ["Ideogram46AutoBlocks", "Ideogram46AutoPromptUpsampleStep"]
+    _import_structure["modular_pipeline"] = ["Ideogram46ModularPipeline"]
 
 if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     try:
@@ -31,8 +31,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     except OptionalDependencyNotAvailable:
         from ...utils.dummy_torch_and_transformers_objects import *  # noqa F403
     else:
-        from .modular_blocks_ideogram4 import Ideogram4AutoBlocks
-        from .modular_pipeline import Ideogram4ModularPipeline
+        from .modular_blocks_ideogram4_6 import Ideogram46AutoBlocks, Ideogram46AutoPromptUpsampleStep
+        from .modular_pipeline import Ideogram46ModularPipeline
 else:
     import sys
 

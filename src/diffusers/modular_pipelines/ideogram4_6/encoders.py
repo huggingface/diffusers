@@ -13,169 +13,105 @@
 # limitations under the License.
 
 
+import PIL.Image
 import torch
 from transformers import Qwen2Tokenizer, Qwen3VLModel
-from transformers.masking_utils import create_causal_mask
 
-from ...pipelines.ideogram4.prompt_enhancer import (
-    PROMPT_UPSAMPLE_TEMPERATURE,
-    Ideogram4PromptEnhancerHead,
-    build_caption_logits_processor,
-    build_prompt_enhancer,
-    generate_captions,
-)
-from ...utils import is_outlines_available, logging
+from ...configuration_utils import FrozenDict
+from ...image_processor import VaeImageProcessor
+from ...models import AutoencoderKLFlux2
+from ...utils import is_peft_available, logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
-from .modular_pipeline import Ideogram4ModularPipeline
+from .modular_pipeline import Ideogram46ModularPipeline
+
+
+if is_peft_available():
+    from peft.tuners.tuners_utils import BaseTunerLayer
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 
 # Hidden states of these Qwen3-VL decoder layers are concatenated to form the per-token
-# text conditioning consumed by the Ideogram4 transformer.
+# text conditioning consumed by the Ideogram 4.6 dev transformer.
 QWEN3_VL_ACTIVATION_LAYERS = (0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 35)
 
 
-# auto_docstring
-class Ideogram4PromptUpsampleStep(ModularPipelineBlocks):
-    """
-    Optional step that rewrites the prompt(s) into Ideogram4's native structured JSON caption when
-    `prompt_upsampling=True` (the format the model is trained on). Requires a generative `text_encoder` (a
-    `Qwen3VLForConditionalGeneration`); install `outlines` for schema-constrained captions.
-
-      Components:
-          text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired
-          with the text encoder. prompt_enhancer_head (`Ideogram4PromptEnhancerHead`): LM head grafted onto the text
-          encoder for prompt upsampling.
-
-      Inputs:
-          prompt (`str`):
-              The prompt or prompts to guide image generation.
-          prompt_upsampling (`bool`, *optional*, defaults to False):
-              If True, rewrite the prompt into Ideogram4's native JSON caption before encoding.
-          prompt_upsampling_temperature (`float`, *optional*, defaults to 1.0):
-              Sampling temperature for prompt upsampling.
-          height (`int`, *optional*):
-              The height in pixels of the generated image.
-          width (`int`, *optional*):
-              The width in pixels of the generated image.
-          max_sequence_length (`int`, *optional*, defaults to 2048):
-              Maximum sequence length for prompt encoding.
-          generator (`Generator`, *optional*):
-              Torch generator for deterministic generation.
-
-      Outputs:
-          prompt (`list`):
-              The (possibly upsampled) prompt forwarded to the text encoder.
-    """
-
-    model_name = "ideogram4"
-
-    def __init__(self):
-        # Built lazily on first upsample: the head-less encoder body + `prompt_enhancer_head`, combined.
-        self._prompt_enhancer = None
-        # Outlines logits processor for schema-constrained captions; built lazily on first upsample.
-        self._caption_logits_processor = None
-        super().__init__()
-
-    @property
-    def description(self) -> str:
-        return (
-            "Optional step that rewrites the prompt(s) into Ideogram4's native structured JSON caption when "
-            "`prompt_upsampling=True` (the format the model is trained on). Requires a generative `text_encoder` "
-            "(a `Qwen3VLForConditionalGeneration`); install `outlines` for schema-constrained captions."
+def _get_text_encoder_hidden_states(
+    text_encoder: Qwen3VLModel,
+    token_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+    pos_2d: torch.Tensor,
+) -> list[torch.Tensor]:
+    """Run the text encoder, returning the hidden states tapped at each activation layer."""
+    # The model was trained on the last decoder layer's output before the final norm, which `hidden_states` holds
+    # only with `tie_last_hidden_states=False`; set it for this call only.
+    config = text_encoder.language_model.config
+    tie_last_hidden_states = getattr(config, "tie_last_hidden_states", None)
+    config.tie_last_hidden_states = False
+    try:
+        outputs = text_encoder(
+            input_ids=token_ids, attention_mask=attention_mask, position_ids=pos_2d, output_hidden_states=True
         )
+    finally:
+        config.tie_last_hidden_states = tie_last_hidden_states
+    if outputs.hidden_states[-1] is outputs.last_hidden_state:
+        raise RuntimeError(
+            "The text encoder returned its normalized output as the last hidden state; this transformers version "
+            "does not support `tie_last_hidden_states=False`."
+        )
+    # hidden_states[0] is the embedding output, so layer i is at index i + 1.
+    return [outputs.hidden_states[i + 1] for i in QWEN3_VL_ACTIVATION_LAYERS]
 
-    @property
-    def expected_components(self) -> list[ComponentSpec]:
-        return [
-            ComponentSpec("text_encoder", Qwen3VLModel, description="The Qwen3-VL text encoder."),
-            ComponentSpec("tokenizer", Qwen2Tokenizer, description="The tokenizer paired with the text encoder."),
-            ComponentSpec(
-                "prompt_enhancer_head",
-                Ideogram4PromptEnhancerHead,
-                description="LM head grafted onto the text encoder for prompt upsampling.",
-            ),
-        ]
 
-    @property
-    def inputs(self) -> list[InputParam]:
-        return [
-            InputParam.template("prompt", required=True),
-            InputParam(
-                name="prompt_upsampling",
-                type_hint=bool,
-                default=False,
-                description="If True, rewrite the prompt into Ideogram4's native JSON caption before encoding.",
-            ),
-            InputParam(
-                name="prompt_upsampling_temperature",
-                type_hint=float,
-                default=PROMPT_UPSAMPLE_TEMPERATURE,
-                description="Sampling temperature for prompt upsampling.",
-            ),
-            InputParam.template("height"),
-            InputParam.template("width"),
-            InputParam.template("max_sequence_length", default=2048),
-            InputParam.template("generator"),
-        ]
+def _encode_prompts(
+    text_encoder: Qwen3VLModel,
+    tokenizer: Qwen2Tokenizer,
+    prompts: list[str],
+    max_sequence_length: int,
+    add_generation_prompt: bool,
+    device: torch.device,
+) -> tuple[torch.Tensor, list[int]]:
+    """Encode chat-formatted prompts into per-token text features (left-padded to `max_sequence_length`, padding
+    zeroed) and their real token counts."""
+    if is_peft_available() and any(
+        isinstance(module, BaseTunerLayer) and not module.disable_adapters for module in text_encoder.modules()
+    ):
+        raise ValueError(
+            "The text encoder has a LoRA switched on (e.g. the magic-prompt LoRA used for prompt upsampling); call "
+            "`text_encoder.disable_adapters()` before encoding prompts for image generation."
+        )
+    batch_size = len(prompts)
+    token_ids = torch.zeros(batch_size, max_sequence_length, dtype=torch.long)
+    attention_mask = torch.zeros(batch_size, max_sequence_length, dtype=torch.long)
+    text_position_ids = torch.zeros(batch_size, max_sequence_length, dtype=torch.long)
+    text_lengths = []
+    for b, text_prompt in enumerate(prompts):
+        text = f"<|im_start|>user\n{text_prompt}<|im_end|>\n"
+        if add_generation_prompt:
+            text += "<|im_start|>assistant\n"
+        toks = tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"][0]
+        n = int(toks.shape[0])
+        if n > max_sequence_length:
+            raise ValueError(f"prompt has {n} tokens, exceeds max_sequence_length={max_sequence_length}")
+        text_lengths.append(n)
+        offset = max_sequence_length - n
+        token_ids[b, offset:] = toks
+        attention_mask[b, offset:] = 1
+        text_position_ids[b, offset:] = torch.arange(n)
 
-    @property
-    def intermediate_outputs(self) -> list[OutputParam]:
-        return [
-            OutputParam(
-                name="prompt",
-                type_hint=list,
-                description="The (possibly upsampled) prompt forwarded to the text encoder.",
-            ),
-        ]
-
-    @torch.no_grad()
-    def __call__(
-        self, components: Ideogram4ModularPipeline, state: PipelineState
-    ) -> tuple[Ideogram4ModularPipeline, PipelineState]:
-        block_state = self.get_block_state(state)
-
-        if block_state.prompt_upsampling:
-            if components.prompt_enhancer_head is None:
-                raise ValueError(
-                    "Prompt upsampling requires the `prompt_enhancer_head` component, which is not loaded. Load an "
-                    "`Ideogram4PromptEnhancerHead` and add it to the pipeline."
-                )
-            if self._prompt_enhancer is None:
-                self._prompt_enhancer = build_prompt_enhancer(components.text_encoder, components.prompt_enhancer_head)
-            if self._caption_logits_processor is None and is_outlines_available():
-                self._caption_logits_processor = build_caption_logits_processor(
-                    self._prompt_enhancer, components.tokenizer
-                )
-            if self._caption_logits_processor is None:
-                logger.warning_once(
-                    "`outlines` is not installed; prompt upsampling runs unconstrained and may not return "
-                    "schema-valid JSON. Install with `pip install outlines` for structured captions."
-                )
-            height = block_state.height or components.default_height
-            width = block_state.width or components.default_width
-            block_state.prompt = generate_captions(
-                self._prompt_enhancer,
-                components.tokenizer,
-                self._caption_logits_processor,
-                block_state.prompt,
-                height,
-                width,
-                temperature=block_state.prompt_upsampling_temperature,
-                max_new_tokens=block_state.max_sequence_length,
-                generator=block_state.generator,
-                device=components._execution_device,
-            )
-
-        self.set_block_state(state, block_state)
-        return components, state
+    attention_mask = attention_mask.to(device)
+    selected = _get_text_encoder_hidden_states(
+        text_encoder, token_ids.to(device), attention_mask, text_position_ids.to(device)
+    )
+    text_features = torch.stack(selected, dim=0).permute(1, 2, 3, 0).reshape(batch_size, max_sequence_length, -1)
+    text_features = (text_features * attention_mask.to(text_features.dtype).unsqueeze(-1)).to(torch.float32)
+    return text_features, text_lengths
 
 
 # auto_docstring
-class Ideogram4TextEncoderStep(ModularPipelineBlocks):
+class Ideogram46TextEncoderStep(ModularPipelineBlocks):
     """
     Text encoder step that tokenizes the prompt(s) and runs the Qwen3-VL text encoder, returning the per-token text
     features (concatenated from a fixed set of activation layers). Only the text tokens are encoded; the packed image
@@ -198,7 +134,7 @@ class Ideogram4TextEncoderStep(ModularPipelineBlocks):
               Per-prompt real text-token counts, used to lay out the packed sequence.
     """
 
-    model_name = "ideogram4"
+    model_name = "ideogram4_6"
 
     @property
     def description(self) -> str:
@@ -238,94 +174,321 @@ class Ideogram4TextEncoderStep(ModularPipelineBlocks):
             ),
         ]
 
-    @staticmethod
-    # Copied from diffusers.pipelines.ideogram4.pipeline_ideogram4.Ideogram4Pipeline._get_text_encoder_hidden_states
-    def _get_text_encoder_hidden_states(
-        text_encoder,
-        token_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
-        pos_2d: torch.Tensor,
-    ) -> list[torch.Tensor]:
-        """Run the text encoder's decoder layers, returning the hidden states tapped at each activation layer."""
+    @torch.no_grad()
+    def __call__(
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
+        block_state = self.get_block_state(state)
 
-        language_model = text_encoder.language_model
-
-        inputs_embeds = language_model.embed_tokens(token_ids)
-
-        position_ids_4d = pos_2d[None, ...].expand(4, pos_2d.shape[0], -1)
-        text_position_ids = position_ids_4d[0]
-        mrope_position_ids = position_ids_4d[1:]
-
-        causal_mask = create_causal_mask(
-            config=language_model.config,
-            inputs_embeds=inputs_embeds,
-            attention_mask=attention_mask,
-            past_key_values=None,
-            position_ids=text_position_ids,
+        prompts = [block_state.prompt] if isinstance(block_state.prompt, str) else list(block_state.prompt)
+        block_state.text_features, block_state.text_lengths = _encode_prompts(
+            components.text_encoder,
+            components.tokenizer,
+            prompts,
+            block_state.max_sequence_length,
+            add_generation_prompt=True,
+            device=components._execution_device,
         )
-        position_embeddings = language_model.rotary_emb(inputs_embeds, mrope_position_ids)
 
-        tap_set = set(QWEN3_VL_ACTIVATION_LAYERS)
-        captured: dict[int, torch.Tensor] = {}
-        hidden_states = inputs_embeds
-        for layer_idx, decoder_layer in enumerate(language_model.layers):
-            hidden_states = decoder_layer(
-                hidden_states,
-                attention_mask=causal_mask,
-                position_ids=text_position_ids,
-                past_key_values=None,
-                position_embeddings=position_embeddings,
-            )
-            if layer_idx in tap_set:
-                captured[layer_idx] = hidden_states
+        self.set_block_state(state, block_state)
+        return components, state
 
-        return [captured[i] for i in QWEN3_VL_ACTIVATION_LAYERS]
+
+# auto_docstring
+class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
+    """
+    Text encoder step for an edit: encodes the single prompt like the text-to-image step, but without the assistant
+    generation prompt, since the reference image tokens continue the user turn.
+
+      Components:
+          text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired
+          with the text encoder.
+
+      Inputs:
+          prompt (`str`):
+              The edit prompt (a single one).
+          max_sequence_length (`int`, *optional*, defaults to 2048):
+              Maximum sequence length for prompt encoding.
+
+      Outputs:
+          text_features (`Tensor`):
+              Text features (1, max_sequence_length, llm_features_dim), padding zeroed.
+          text_lengths (`list`):
+              The real text-token count, used to lay out the packed sequence.
+    """
+
+    model_name = "ideogram4_6"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Text encoder step for an edit: encodes the single prompt like the text-to-image step, but without the "
+            "assistant generation prompt, since the reference image tokens continue the user turn."
+        )
+
+    @property
+    def expected_components(self) -> list[ComponentSpec]:
+        return [
+            ComponentSpec("text_encoder", Qwen3VLModel, description="The Qwen3-VL text encoder."),
+            ComponentSpec("tokenizer", Qwen2Tokenizer, description="The tokenizer paired with the text encoder."),
+        ]
+
+    @property
+    def inputs(self) -> list[InputParam]:
+        return [
+            InputParam(name="prompt", required=True, type_hint=str, description="The edit prompt (a single one)."),
+            InputParam.template("max_sequence_length", default=2048),
+        ]
+
+    @property
+    def intermediate_outputs(self) -> list[OutputParam]:
+        return [
+            OutputParam(
+                name="text_features",
+                type_hint=torch.Tensor,
+                description="Text features (1, max_sequence_length, llm_features_dim), padding zeroed.",
+            ),
+            OutputParam(
+                name="text_lengths",
+                type_hint=list,
+                description="The real text-token count, used to lay out the packed sequence.",
+            ),
+        ]
 
     @torch.no_grad()
     def __call__(
-        self, components: Ideogram4ModularPipeline, state: PipelineState
-    ) -> tuple[Ideogram4ModularPipeline, PipelineState]:
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
 
-        device = components._execution_device
-        tokenizer = components.tokenizer
-        max_text_tokens = block_state.max_sequence_length
-
         prompts = [block_state.prompt] if isinstance(block_state.prompt, str) else list(block_state.prompt)
-        batch_size = len(prompts)
-
-        # Tokenize each chat-formatted prompt and left-pad to `max_sequence_length`.
-        token_ids = torch.zeros(batch_size, max_text_tokens, dtype=torch.long)
-        attention_mask = torch.zeros(batch_size, max_text_tokens, dtype=torch.long)
-        text_position_ids = torch.zeros(batch_size, max_text_tokens, dtype=torch.long)
-        text_lengths = []
-        for b, text_prompt in enumerate(prompts):
-            messages = [{"role": "user", "content": [{"type": "text", "text": text_prompt}]}]
-            text = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
-            toks = tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"][0]
-            n = int(toks.shape[0])
-            if n > max_text_tokens:
-                raise ValueError(f"prompt has {n} tokens, exceeds max_sequence_length={max_text_tokens}")
-            text_lengths.append(n)
-            offset = max_text_tokens - n
-            token_ids[b, offset:] = toks
-            attention_mask[b, offset:] = 1
-            text_position_ids[b, offset:] = torch.arange(n)
-
-        token_ids = token_ids.to(device)
-        attention_mask = attention_mask.to(device)
-        text_position_ids = text_position_ids.to(device)
-
-        # Run the text encoder, tapping the activation-layer hidden states, then concatenate them into per-token
-        # text features (padding zeroed).
-        selected = self._get_text_encoder_hidden_states(
-            components.text_encoder, token_ids, attention_mask, text_position_ids
+        if len(prompts) != 1:
+            raise ValueError(
+                f"An edit takes a single prompt, got {len(prompts)}; use `num_images_per_prompt` for more images."
+            )
+        block_state.text_features, block_state.text_lengths = _encode_prompts(
+            components.text_encoder,
+            components.tokenizer,
+            prompts,
+            block_state.max_sequence_length,
+            add_generation_prompt=False,
+            device=components._execution_device,
         )
-        text_features = torch.stack(selected, dim=0).permute(1, 2, 3, 0).reshape(batch_size, max_text_tokens, -1)
-        text_features = (text_features * attention_mask.to(text_features.dtype).unsqueeze(-1)).to(torch.float32)
 
-        block_state.text_features = text_features
-        block_state.text_lengths = text_lengths
+        self.set_block_state(state, block_state)
+        return components, state
+
+
+# auto_docstring
+class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
+    """
+    Step that VAE-encodes the reference images of an edit into packed reference-latent tokens. Without `height` and
+    `width`, the output gets the size of the first reference image: it is generated at that size snapped to the
+    reference token grid and resized back by the decode step.
+
+      Components:
+          vae (`AutoencoderKLFlux2`) image_processor (`VaeImageProcessor`)
+
+      Inputs:
+          reference_images (`list`):
+              The reference images of the edit, a list of PIL images.
+          height (`int`, *optional*):
+              The height in pixels of the generated image.
+          width (`int`, *optional*):
+              The width in pixels of the generated image.
+
+      Outputs:
+          reference_latents (`Tensor`):
+              Packed reference latents of all reference images (num_reference_tokens, ref_dim).
+          reference_grids (`list`):
+              The token grid (grid_h, grid_w) of each reference image.
+          height (`int`):
+              Output height (from the references if not given).
+          width (`int`):
+              Output width (from the references if not given).
+          output_size (`tuple`):
+              (width, height) to resize the decoded image to, or None.
+    """
+
+    model_name = "ideogram4_6"
+
+    reference_patch_size = 4
+    max_reference_tokens = 20480
+
+    @property
+    def description(self) -> str:
+        return (
+            "Step that VAE-encodes the reference images of an edit into packed reference-latent tokens. Without "
+            "`height` and `width`, the output gets the size of the first reference image: it is generated at that "
+            "size snapped to the reference token grid and resized back by the decode step."
+        )
+
+    @property
+    def expected_components(self) -> list[ComponentSpec]:
+        return [
+            ComponentSpec("vae", AutoencoderKLFlux2),
+            ComponentSpec(
+                "image_processor",
+                VaeImageProcessor,
+                config=FrozenDict({"vae_scale_factor": 16}),
+                default_creation_method="from_config",
+            ),
+        ]
+
+    @property
+    def inputs(self) -> list[InputParam]:
+        return [
+            InputParam(
+                name="reference_images",
+                required=True,
+                type_hint=list,
+                description="The reference images of the edit, a list of PIL images.",
+            ),
+            InputParam.template("height"),
+            InputParam.template("width"),
+        ]
+
+    @property
+    def intermediate_outputs(self) -> list[OutputParam]:
+        return [
+            OutputParam(
+                name="reference_latents",
+                type_hint=torch.Tensor,
+                description="Packed reference latents of all reference images (num_reference_tokens, ref_dim).",
+            ),
+            OutputParam(
+                name="reference_grids",
+                type_hint=list,
+                description="The token grid (grid_h, grid_w) of each reference image.",
+            ),
+            OutputParam(name="height", type_hint=int, description="Output height (from the references if not given)."),
+            OutputParam(name="width", type_hint=int, description="Output width (from the references if not given)."),
+            OutputParam(
+                name="output_size",
+                type_hint=tuple,
+                description="(width, height) to resize the decoded image to, or None.",
+            ),
+        ]
+
+    @staticmethod
+    def _check_image_size(
+        name: str,
+        width: int,
+        height: int,
+        min_image_side: int = 256,
+        max_image_side: int = 8192,
+        max_image_pixels: int = 4096 * 4096,
+        max_aspect_ratio: float = 6.0,
+    ) -> None:
+        """Raise if a (width, height) is outside the sizes the model supports."""
+        if (
+            min(width, height) < min_image_side
+            or max(width, height) > max_image_side
+            or width * height > max_image_pixels
+            or max(width, height) > max_aspect_ratio * min(width, height)
+        ):
+            raise ValueError(
+                f"{name} is {width}x{height} (width x height), outside the sizes the model supports: each side from "
+                f"{min_image_side} to {max_image_side} pixels, at most {max_image_pixels} pixels in "
+                f"total and an aspect ratio of at most {max_aspect_ratio:g}:1."
+            )
+
+    @staticmethod
+    def _snap_reference_size(
+        size: tuple[int, int],
+        pixels_per_side: int,
+        max_reference_pixels: int = 4096 * 4096,
+    ) -> tuple[int, int]:
+        """Snap a (width, height) to multiples of `pixels_per_side`, covering at most `max_reference_pixels`."""
+        width, height = size
+        scale = min(1.0, (max_reference_pixels / float(width * height)) ** 0.5)
+        new_width = max(pixels_per_side, int(width * scale) // pixels_per_side * pixels_per_side)
+        new_height = max(pixels_per_side, int(height * scale) // pixels_per_side * pixels_per_side)
+        return new_width, new_height
+
+    @staticmethod
+    def _encode_reference_image(
+        image: PIL.Image.Image,
+        vae: AutoencoderKLFlux2,
+        image_processor: VaeImageProcessor,
+        patch_size: int,
+        reference_patch_size: int,
+        device: torch.device,
+    ) -> tuple[torch.Tensor, tuple[int, int]]:
+        """Encode one reference image, already snapped to the reference token grid, into packed reference-latent
+        tokens plus its token grid."""
+        pixel_values = image_processor.preprocess(image).to(device=device, dtype=vae.dtype)
+        z = vae.encode(pixel_values).latent_dist.mode().to(torch.float32)
+
+        # The VAE batch-norm statistics live on the packed-channel latent space (per (patch, patch, ae_channels)
+        # slot), so undo the packing to tile them over the latent grid.
+        ae_channels = vae.config.latent_channels
+        bn_mean = vae.bn.running_mean.to(device=z.device, dtype=z.dtype)
+        bn_std = torch.sqrt(vae.bn.running_var + vae.config.batch_norm_eps).to(device=z.device, dtype=z.dtype)
+        shift = bn_mean.view(patch_size, patch_size, ae_channels).permute(2, 0, 1)
+        scale = bn_std.view(patch_size, patch_size, ae_channels).permute(2, 0, 1)
+        _, _, latent_h, latent_w = z.shape
+        tiles = (1, latent_h // patch_size, latent_w // patch_size)
+        z = (z - shift.repeat(tiles)) / scale.repeat(tiles)
+
+        grid_h = latent_h // reference_patch_size
+        grid_w = latent_w // reference_patch_size
+        z = z.view(1, ae_channels, grid_h, reference_patch_size, grid_w, reference_patch_size)
+        # (patch row, patch col, channel) fastest-last, matching the packed output-image latent layout.
+        z = z.permute(0, 2, 4, 3, 5, 1).reshape(grid_h * grid_w, ae_channels * reference_patch_size**2)
+        return z, (grid_h, grid_w)
+
+    @torch.no_grad()
+    def __call__(
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
+        block_state = self.get_block_state(state)
+
+        images = block_state.reference_images
+        if not isinstance(images, list) or not images or not all(isinstance(i, PIL.Image.Image) for i in images):
+            raise TypeError("`reference_images` must be a non-empty list of PIL images.")
+        if (block_state.height is None) != (block_state.width is None):
+            raise ValueError("Pass both `height` and `width`, or neither.")
+
+        pixels_per_side = components.vae_scale_factor * self.reference_patch_size
+        block_state.output_size = None
+        if block_state.height is None:
+            block_state.output_size = images[0].size
+            block_state.width, block_state.height = self._snap_reference_size(images[0].size, pixels_per_side)
+
+        # Checked from the snapped sizes, before paying for the VAE.
+        sizes = [self._snap_reference_size(image.size, pixels_per_side) for image in images]
+        for i, (image, (w, h)) in enumerate(zip(images, sizes)):
+            self._check_image_size(f"Reference image {i} ({image.size[0]}x{image.size[1]} before resizing)", w, h)
+        num_tokens = sum((w // pixels_per_side) * (h // pixels_per_side) for w, h in sizes)
+        if num_tokens > self.max_reference_tokens:
+            raise ValueError(
+                f"{len(images)} reference image(s) need {num_tokens} tokens at sizes {sizes}, exceeding "
+                f"max_reference_tokens={self.max_reference_tokens}."
+            )
+
+        device = components._execution_device
+        latents, grids = [], []
+        for image, size in zip(images, sizes):
+            image = image.convert("RGB")
+            if size != image.size:
+                logger.warning(
+                    f"Reference image {image.size} resized to {size}: sides must be multiples of {pixels_per_side} "
+                    "and cover at most 4096 * 4096 pixels."
+                )
+                image = image.resize(size, PIL.Image.Resampling.BICUBIC)
+            z, grid = self._encode_reference_image(
+                image,
+                components.vae,
+                components.image_processor,
+                components.patch_size,
+                self.reference_patch_size,
+                device,
+            )
+            latents.append(z)
+            grids.append(grid)
+        block_state.reference_latents = torch.cat(latents)
+        block_state.reference_grids = grids
 
         self.set_block_state(state, block_state)
         return components, state

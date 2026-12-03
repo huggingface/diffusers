@@ -13,9 +13,11 @@
 # limitations under the License.
 
 
+import inspect
+
 import torch
 
-from ...models.transformers.transformer_ideogram4 import Ideogram4Transformer2DModel
+from ...models.transformers.transformer_ideogram4_6 import Ideogram46Transformer2DModel
 from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import logging
 from ..modular_pipeline import (
@@ -25,20 +27,20 @@ from ..modular_pipeline import (
     PipelineState,
 )
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
-from .modular_pipeline import Ideogram4ModularPipeline
+from .modular_pipeline import Ideogram46ModularPipeline
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 
-class Ideogram4LoopBeforeDenoiser(ModularPipelineBlocks):
-    model_name = "ideogram4"
+class Ideogram46LoopBeforeDenoiser(ModularPipelineBlocks):
+    model_name = "ideogram4_6"
 
     @property
     def description(self) -> str:
         return (
-            "Within the denoising loop: build the conditional packed input `[text-padding][image latents]` and the "
-            "model timestep. Compose into the `sub_blocks` of `Ideogram4DenoiseLoopWrapper`."
+            "Within the denoising loop: build the packed input `[conditioning-padding][image latents]` and the "
+            "model timestep. Compose into the `sub_blocks` of `Ideogram46DenoiseLoopWrapper`."
         )
 
     @property
@@ -49,27 +51,26 @@ class Ideogram4LoopBeforeDenoiser(ModularPipelineBlocks):
     def inputs(self) -> list[InputParam]:
         return [
             InputParam(name="latents", required=True, type_hint=torch.Tensor, description="Packed image latents."),
-            InputParam(
-                name="position_ids", required=True, type_hint=torch.Tensor, description="Conditional position ids."
-            ),
+            InputParam(name="position_ids", required=True, type_hint=torch.Tensor, description="Position ids."),
             InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
         ]
 
     @torch.no_grad()
     def __call__(
-        self, components: Ideogram4ModularPipeline, block_state: BlockState, i: int, t: torch.Tensor
-    ) -> tuple[Ideogram4ModularPipeline, BlockState]:
-        # Conditional packed sequence is [text-padding][image latents]; text region length = total - image tokens.
-        max_text_tokens = block_state.position_ids.shape[1] - block_state.latents.shape[1]
-        text_z_padding = torch.zeros(
+        self, components: Ideogram46ModularPipeline, block_state: BlockState, i: int, t: torch.Tensor
+    ) -> tuple[Ideogram46ModularPipeline, BlockState]:
+        # The packed sequence is [conditioning-padding][image latents]; the conditioning (text + reference)
+        # region length = total - image tokens.
+        cond_len = block_state.position_ids.shape[1] - block_state.latents.shape[1]
+        cond_z_padding = torch.zeros(
             block_state.latents.shape[0],
-            max_text_tokens,
+            cond_len,
             block_state.latents.shape[-1],
             dtype=block_state.latents.dtype,
             device=block_state.latents.device,
         )
-        block_state.pos_z = torch.cat([text_z_padding, block_state.latents], dim=1)
-        block_state.max_text_tokens = max_text_tokens
+        block_state.packed_latents = torch.cat([cond_z_padding, block_state.latents], dim=1)
+        block_state.cond_len = cond_len
 
         # Map sigma-domain timestep to model time t in [0, 1] (0 = noise, 1 = clean data).
         num_train_timesteps = components.scheduler.config.num_train_timesteps
@@ -78,23 +79,19 @@ class Ideogram4LoopBeforeDenoiser(ModularPipelineBlocks):
         return components, block_state
 
 
-class Ideogram4LoopDenoiser(ModularPipelineBlocks):
-    model_name = "ideogram4"
+class Ideogram46LoopDenoiser(ModularPipelineBlocks):
+    model_name = "ideogram4_6"
 
     @property
     def description(self) -> str:
         return (
-            "Within the denoising loop: run the conditional `transformer` on the full packed sequence and the "
-            "`unconditional_transformer` on the image-only sequence, then blend with the per-step guidance weight "
-            "(asymmetric CFG, no guider). Compose into `Ideogram4DenoiseLoopWrapper`."
+            "Within the denoising loop: run the `transformer` on the full packed sequence (one pass per step, no "
+            "classifier-free guidance). Compose into `Ideogram46DenoiseLoopWrapper`."
         )
 
     @property
     def expected_components(self) -> list[ComponentSpec]:
-        return [
-            ComponentSpec("transformer", Ideogram4Transformer2DModel),
-            ComponentSpec("unconditional_transformer", Ideogram4Transformer2DModel),
-        ]
+        return [ComponentSpec("transformer", Ideogram46Transformer2DModel)]
 
     @property
     def inputs(self) -> list[InputParam]:
@@ -103,97 +100,69 @@ class Ideogram4LoopDenoiser(ModularPipelineBlocks):
                 name="prompt_embeds",
                 required=True,
                 type_hint=torch.Tensor,
-                description="Packed conditional encoder_hidden_states.",
+                description="Packed encoder_hidden_states.",
             ),
             InputParam(
                 name="position_ids",
                 required=True,
                 type_hint=torch.Tensor,
-                description="Conditional 3-axis MRoPE position ids.",
+                description="3-axis MRoPE position ids.",
             ),
             InputParam(
                 name="segment_ids",
                 required=True,
                 type_hint=torch.Tensor,
-                description="Conditional block-diagonal segment ids.",
+                description="Block-diagonal segment ids.",
             ),
             InputParam(
                 name="indicator",
                 required=True,
                 type_hint=torch.Tensor,
-                description="Conditional per-token text/image/pad role.",
+                description="Per-token text/image/pad role.",
             ),
-            InputParam(
-                name="negative_prompt_embeds",
-                required=True,
-                type_hint=torch.Tensor,
-                description="Unconditional (zeroed) text features.",
-            ),
-            InputParam(
-                name="negative_position_ids",
-                required=True,
-                type_hint=torch.Tensor,
-                description="Unconditional position ids (image region).",
-            ),
-            InputParam(
-                name="negative_segment_ids",
-                required=True,
-                type_hint=torch.Tensor,
-                description="Unconditional segment ids (image region).",
-            ),
-            InputParam(
-                name="negative_indicator",
-                required=True,
-                type_hint=torch.Tensor,
-                description="Unconditional indicator (image region).",
-            ),
-            InputParam(name="gw", required=True, type_hint=torch.Tensor, description="Per-step guidance weights."),
             InputParam(name="latents", required=True, type_hint=torch.Tensor, description="Packed image latents."),
+            InputParam.template("denoiser_input_fields"),
         ]
 
     @torch.no_grad()
     def __call__(
-        self, components: Ideogram4ModularPipeline, block_state: BlockState, i: int, t: torch.Tensor
-    ) -> tuple[Ideogram4ModularPipeline, BlockState]:
+        self, components: Ideogram46ModularPipeline, block_state: BlockState, i: int, t: torch.Tensor
+    ) -> tuple[Ideogram46ModularPipeline, BlockState]:
         transformer = components.transformer
-        unconditional_transformer = components.unconditional_transformer
 
-        # Conditional pass operates on the full packed sequence; the velocity is the image-token region.
-        pos_out = transformer(
-            hidden_states=block_state.pos_z.to(transformer.dtype),
+        # Tagged fields that match the forward signature go straight to the transformer (`reference_hidden_states`
+        # for edits).
+        transformer_args = set(inspect.signature(transformer.forward).parameters.keys())
+        transformer_kwargs = {
+            k: v.to(transformer.dtype) if torch.is_tensor(v) and v.is_floating_point() else v
+            for k, v in block_state.denoiser_input_fields.items()
+            if k in transformer_args
+        }
+
+        # The transformer operates on the full packed sequence; the velocity is the image-token region.
+        model_out = transformer(
+            hidden_states=block_state.packed_latents.to(transformer.dtype),
             timestep=block_state.t_model.to(transformer.dtype),
             encoder_hidden_states=block_state.prompt_embeds.to(transformer.dtype),
             position_ids=block_state.position_ids,
             segment_ids=block_state.segment_ids,
             indicator=block_state.indicator,
             return_dict=False,
+            **transformer_kwargs,
         )[0]
-        pos_v = pos_out[:, block_state.max_text_tokens :].to(torch.float32)
-
-        # Unconditional pass uses the image-only positions with zeroed text features.
-        neg_v = unconditional_transformer(
-            hidden_states=block_state.latents.to(unconditional_transformer.dtype),
-            timestep=block_state.t_model.to(unconditional_transformer.dtype),
-            encoder_hidden_states=block_state.negative_prompt_embeds.to(unconditional_transformer.dtype),
-            position_ids=block_state.negative_position_ids,
-            segment_ids=block_state.negative_segment_ids,
-            indicator=block_state.negative_indicator,
-            return_dict=False,
-        )[0].to(torch.float32)
-
-        gw_i = block_state.gw[i]
-        v = gw_i * pos_v + (1.0 - gw_i) * neg_v
+        v = model_out[:, block_state.cond_len :].to(torch.float32)
         # The scheduler integrates `-v` (Ideogram predicts velocity v = x0 - noise).
         block_state.noise_pred = -v
         return components, block_state
 
 
-class Ideogram4LoopAfterDenoiser(ModularPipelineBlocks):
-    model_name = "ideogram4"
+# Copied from diffusers.modular_pipelines.ideogram4.denoise.Ideogram4LoopAfterDenoiser with Ideogram4->Ideogram46, ideogram4->ideogram4_6
+class Ideogram46LoopAfterDenoiser(ModularPipelineBlocks):
+    model_name = "ideogram4_6"
 
     @property
     def description(self) -> str:
-        return "Within the denoising loop: scheduler step. Compose into `Ideogram4DenoiseLoopWrapper`."
+        return "Within the denoising loop: scheduler step. Compose into `Ideogram46DenoiseLoopWrapper`."
 
     @property
     def expected_components(self) -> list[ComponentSpec]:
@@ -205,8 +174,8 @@ class Ideogram4LoopAfterDenoiser(ModularPipelineBlocks):
 
     @torch.no_grad()
     def __call__(
-        self, components: Ideogram4ModularPipeline, block_state: BlockState, i: int, t: torch.Tensor
-    ) -> tuple[Ideogram4ModularPipeline, BlockState]:
+        self, components: Ideogram46ModularPipeline, block_state: BlockState, i: int, t: torch.Tensor
+    ) -> tuple[Ideogram46ModularPipeline, BlockState]:
         block_state.latents = components.scheduler.step(
             block_state.noise_pred, t, block_state.latents, return_dict=False
         )[0]
@@ -214,59 +183,50 @@ class Ideogram4LoopAfterDenoiser(ModularPipelineBlocks):
 
 
 # auto_docstring
-class Ideogram4DenoiseStep(LoopSequentialPipelineBlocks):
+class Ideogram46DenoiseStep(LoopSequentialPipelineBlocks):
     """
-    Denoising loop that iteratively denoises the packed image latents over `timesteps`, running both the conditional
-    and unconditional transformers and blending with the per-step guidance schedule.
+    Denoising loop that iteratively denoises the packed image latents over `timesteps`, with one transformer pass per
+    step (no classifier-free guidance).
 
       Components:
-          scheduler (`FlowMatchEulerDiscreteScheduler`) transformer (`Ideogram4Transformer2DModel`)
-          unconditional_transformer (`Ideogram4Transformer2DModel`)
+          scheduler (`FlowMatchEulerDiscreteScheduler`) transformer (`Ideogram46Transformer2DModel`)
 
       Inputs:
           timesteps (`Tensor`):
               Denoising timesteps from set_timesteps.
-          num_inference_steps (`int`, *optional*, defaults to 48):
+          num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
           latents (`Tensor`):
               Packed image latents.
           position_ids (`Tensor`):
-              Conditional position ids.
+              Position ids.
           batch_size (`int`):
               Effective batch size.
           prompt_embeds (`Tensor`):
-              Packed conditional encoder_hidden_states.
+              Packed encoder_hidden_states.
           position_ids (`Tensor`):
-              Conditional 3-axis MRoPE position ids.
+              3-axis MRoPE position ids.
           segment_ids (`Tensor`):
-              Conditional block-diagonal segment ids.
+              Block-diagonal segment ids.
           indicator (`Tensor`):
-              Conditional per-token text/image/pad role.
-          negative_prompt_embeds (`Tensor`):
-              Unconditional (zeroed) text features.
-          negative_position_ids (`Tensor`):
-              Unconditional position ids (image region).
-          negative_segment_ids (`Tensor`):
-              Unconditional segment ids (image region).
-          negative_indicator (`Tensor`):
-              Unconditional indicator (image region).
-          gw (`Tensor`):
-              Per-step guidance weights.
+              Per-token text/image/pad role.
+          **denoiser_input_fields (`None`, *optional*):
+              conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 
       Outputs:
           latents (`Tensor`):
               The denoised latents.
     """
 
-    model_name = "ideogram4"
-    block_classes = [Ideogram4LoopBeforeDenoiser, Ideogram4LoopDenoiser, Ideogram4LoopAfterDenoiser]
+    model_name = "ideogram4_6"
+    block_classes = [Ideogram46LoopBeforeDenoiser, Ideogram46LoopDenoiser, Ideogram46LoopAfterDenoiser]
     block_names = ["before_denoiser", "denoiser", "after_denoiser"]
 
     @property
     def description(self) -> str:
         return (
-            "Denoising loop that iteratively denoises the packed image latents over `timesteps`, running both the "
-            "conditional and unconditional transformers and blending with the per-step guidance schedule."
+            "Denoising loop that iteratively denoises the packed image latents over `timesteps`, with one "
+            "transformer pass per step (no classifier-free guidance)."
         )
 
     @property
@@ -282,13 +242,13 @@ class Ideogram4DenoiseStep(LoopSequentialPipelineBlocks):
                 type_hint=torch.Tensor,
                 description="Denoising timesteps from set_timesteps.",
             ),
-            InputParam.template("num_inference_steps", default=48),
+            InputParam.template("num_inference_steps", default=12),
         ]
 
     @torch.no_grad()
     def __call__(
-        self, components: Ideogram4ModularPipeline, state: PipelineState
-    ) -> tuple[Ideogram4ModularPipeline, PipelineState]:
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
 
         with self.progress_bar(total=block_state.num_inference_steps) as progress_bar:
@@ -301,7 +261,8 @@ class Ideogram4DenoiseStep(LoopSequentialPipelineBlocks):
 
 
 # auto_docstring
-class Ideogram4AfterDenoiseStep(ModularPipelineBlocks):
+# Copied from diffusers.modular_pipelines.ideogram4.denoise.Ideogram4AfterDenoiseStep with Ideogram4->Ideogram46, ideogram4->ideogram4_6
+class Ideogram46AfterDenoiseStep(ModularPipelineBlocks):
     """
     Step that runs after the denoising loop: unpatchifies the packed image latents (B, num_image_tokens, ae_channels *
     patch ** 2) into a (B, ae_channels, H, W) latent for the decoder.
@@ -319,7 +280,7 @@ class Ideogram4AfterDenoiseStep(ModularPipelineBlocks):
               Unpatchified latents (B, ae_channels, H, W) ready for the VAE decoder.
     """
 
-    model_name = "ideogram4"
+    model_name = "ideogram4_6"
 
     @property
     def description(self) -> str:
@@ -353,8 +314,8 @@ class Ideogram4AfterDenoiseStep(ModularPipelineBlocks):
 
     @torch.no_grad()
     def __call__(
-        self, components: Ideogram4ModularPipeline, state: PipelineState
-    ) -> tuple[Ideogram4ModularPipeline, PipelineState]:
+        self, components: Ideogram46ModularPipeline, state: PipelineState
+    ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
 
         z = block_state.latents
