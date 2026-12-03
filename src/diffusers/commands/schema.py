@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`diffusers-cli schema` — print the input schema for any pipeline repo.
+"""`diffusers schema` — print the input schema for any pipeline repo.
 
 Tries `DiffusionPipeline.config_name` first (so standard repos get their `__call__` signature introspected); falls back
 to `ModularPipelineBlocks.from_pretrained` for modular repos. No weights are downloaded — only the small index file
@@ -230,19 +230,19 @@ class SchemaCommand(BaseDiffusersCLICommand):
 
         epilog = (
             "Examples\n"
-            "  $ diffusers-cli schema -m stabilityai/stable-diffusion-xl-base-1.0\n"
-            "  $ diffusers-cli schema -m black-forest-labs/FLUX.1-dev --verbose\n"
-            "  $ diffusers-cli --format json schema -m stabilityai/stable-diffusion-xl-base-1.0\n"
+            "  $ diffusers schema -m stabilityai/stable-diffusion-xl-base-1.0\n"
+            "  $ diffusers schema -m black-forest-labs/FLUX.1-dev --verbose\n"
+            "  $ diffusers --format json schema -m stabilityai/stable-diffusion-xl-base-1.0\n"
             "\n"
             "Learn more\n"
-            "  Use `diffusers-cli <command> --help` for more information about a command.\n"
+            "  Use `diffusers <command> --help` for more information about a command.\n"
             "  Read the documentation at https://huggingface.co/docs/diffusers\n"
         )
 
         parser: ArgumentParser = subparsers.add_parser(
             "schema",
             help="Print the input schema for a diffusers pipeline repo. No weights downloaded.",
-            usage="\n  diffusers-cli schema [options]",
+            usage="\n  diffusers schema [options]",
             epilog=epilog,
             formatter_class=RawDescriptionHelpFormatter,
         )

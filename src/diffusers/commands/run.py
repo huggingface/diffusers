@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`diffusers-cli run` — single agentic entry point.
+"""`diffusers run` — single agentic entry point.
 
 Runs any diffusers pipeline (standard or modular) by forwarding `--pipeline-kwargs` verbatim, saves the output by
 detecting its runtime type, and can submit the same call to an HF Sandbox via `--remote`.
@@ -105,15 +105,15 @@ _DEFAULT_REMOTE_DEPS = (
     "imageio-ffmpeg",  # bundles a static ffmpeg; the cv2 fallback needs system libs the slim image lacks
 )
 
-# Base sandbox image — torch + CUDA with `_DEFAULT_REMOTE_DEPS` and `diffusers-cli` baked in, so a
+# Base sandbox image — torch + CUDA with `_DEFAULT_REMOTE_DEPS` and the diffusers CLI baked in, so a
 # cold sandbox boots straight into the run instead of resolving and installing them first. Built
 # nightly from `docker/diffusers-cli-cuda/`. Its cuda12.8 base is the highest cuda12.x tag below
 # the HF Jobs host driver's CUDA 12.9 max.
 _DEFAULT_REMOTE_IMAGE = "diffusers/diffusers-cli-cuda:latest"
 
-# Console-script name invoked inside the sandbox — baked into the default image, installed
-# with the `diffusers` dep on any other one.
-_CONTAINER_CLI_BINARY = "diffusers-cli"
+# Invoked as a module rather than a console script: the sandbox may run a released diffusers that
+# predates the `diffusers` entry point, and the deprecated `diffusers-cli` one warns.
+_CONTAINER_CLI_ARGV = ("python", "-m", "diffusers.commands.diffusers_cli")
 
 # Working directories inside the sandbox: local media from `--pipeline-kwargs` is uploaded
 # under _SANDBOX_INPUTS_DIR, and the sandbox CLI is told to write its outputs under
@@ -1142,7 +1142,7 @@ def _maybe_submit_remote(args: Namespace, task: str) -> bool:
                 *cli_argv,
             ]
         else:
-            cli_argv = [_CONTAINER_CLI_BINARY, *format_argv, *cli_argv]
+            cli_argv = [*_CONTAINER_CLI_ARGV, *format_argv, *cli_argv]
 
         started = time.perf_counter()
         # Per-invocation env: RUN_ID_ENV must be fresh each run. Sandbox.create-time env is
@@ -1207,27 +1207,27 @@ class RunCommand(BaseDiffusersCLICommand):
     def register_subcommand(subparsers: _SubParsersAction) -> None:
         epilog = (
             "Examples\n"
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
             '      --pipeline-kwargs \'{"prompt": "a cat on the moon"}\'\n'
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
             '      --pipeline-kwargs \'{"prompt": "make the fur grey", "image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png"}\'\n'
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
             '      --pipeline-kwargs \'{"prompt": "a tiny cat"}\' \\\n'
             '      --lora \'{"lora_id": "alvdansen/littletinies", "lora_scale": 0.8}\'\n'
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
             '      --pipeline-kwargs \'{"prompt": "a cat"}\' --remote --flavor a100-large\n'
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 --context-parallel \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 --context-parallel \\\n"
             '      --pipeline-kwargs \'{"prompt": "a cat"}\' --remote --flavor 4xa100-large\n'
             "\n"
             "Learn more\n"
-            "  Use `diffusers-cli <command> --help` for more information about a command.\n"
+            "  Use `diffusers <command> --help` for more information about a command.\n"
             "  Read the documentation at https://huggingface.co/docs/diffusers\n"
         )
 
         parser: ArgumentParser = subparsers.add_parser(
             "run",
             help="Run any diffusers pipeline locally or remotely in an HF Sandbox.",
-            usage="\n  diffusers-cli run [options]",
+            usage="\n  diffusers run [options]",
             epilog=epilog,
             formatter_class=RawDescriptionHelpFormatter,
         )

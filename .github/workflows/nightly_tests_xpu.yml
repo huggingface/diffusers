@@ -84,7 +84,7 @@ jobs:
           fetch-depth: 2
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
       - name: Pipeline XPU Test
         env:
           HF_OIDC_RESOURCE: Diffusers-CI-Bot
@@ -136,7 +136,7 @@ jobs:
         fetch-depth: 2
 
     - name: Environment
-      run: diffusers-cli env
+      run: diffusers env
 
     - name: Run nightly PyTorch XPU tests for non-pipeline modules
       if: ${{ matrix.module != 'examples'}}
@@ -199,7 +199,7 @@ jobs:
 
     - name: Environment
       run: |
-        diffusers-cli env
+        diffusers env
     - name: Run torch compile tests on XPU
       env:
         HF_OIDC_RESOURCE: Diffusers-CI-Bot

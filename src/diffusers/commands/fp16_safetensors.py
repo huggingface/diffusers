@@ -14,7 +14,7 @@
 
 """
 Usage example:
-    diffusers-cli fp16_safetensors --ckpt_id=openai/shap-e --fp16 --use_safetensors
+    diffusers fp16_safetensors --ckpt_id=openai/shap-e --fp16 --use_safetensors
 """
 
 import glob
@@ -34,7 +34,7 @@ from . import BaseDiffusersCLICommand
 
 def conversion_command_factory(args: Namespace):
     warnings.warn(
-        "`diffusers-cli fp16_safetensors` is deprecated and will be removed in a future version. "
+        "`diffusers fp16_safetensors` is deprecated and will be removed in a future version. "
         "Convert weights to fp16 safetensors directly with `safetensors.torch.save_file` or via "
         "`pipeline.save_pretrained(..., safe_serialization=True, variant='fp16')`.",
         FutureWarning,
@@ -54,7 +54,7 @@ class FP16SafetensorsCommand(BaseDiffusersCLICommand):
         conversion_parser = parser.add_parser(
             "fp16_safetensors",
             help="[DEPRECATED] Convert a Hub checkpoint's weights to fp16 safetensors and push back as a PR.",
-            usage="\n  diffusers-cli fp16_safetensors [options]",
+            usage="\n  diffusers fp16_safetensors [options]",
         )
         conversion_parser._optionals.title = "Options"
         conversion_parser.add_argument(

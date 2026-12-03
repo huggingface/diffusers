@@ -12,7 +12,7 @@ description: >
 
 A `ModularPipelineBlocks` subclass is a unit of pipeline logic — input/output spec plus a `__call__` — that
 slots into diffusers' modular pipeline composition. Once you have one defined locally, you almost always want to
-publish it as a small Hub repo so others can `from_pretrained` it. `diffusers-cli custom_blocks` automates the
+publish it as a small Hub repo so others can `from_pretrained` it. `diffusers custom_blocks` automates the
 packaging step: it parses your Python file, instantiates the chosen block class, and writes a
 `save_pretrained`-style directory in your cwd that's ready to push to the Hub.
 
@@ -23,19 +23,19 @@ Use this skill when:
 - You're scaffolding a new modular pipeline repo and need the on-disk layout that `ModularPipelineBlocks.from_pretrained`
   expects.
 
-Don't use this skill for: running an existing modular pipeline (`diffusers-cli run`), introspecting one
-(`diffusers-cli schema`), or writing the block class itself — this skill packages an *already-written* block.
+Don't use this skill for: running an existing modular pipeline (`diffusers run`), introspecting one
+(`diffusers schema`), or writing the block class itself — this skill packages an *already-written* block.
 
 ## The end-to-end workflow
 
 ```
-[you: write block.py] → diffusers-cli custom_blocks → [packaged dir in cwd]
+[you: write block.py] → diffusers custom_blocks → [packaged dir in cwd]
                                                             ↓
                                             hf upload <repo> .
                                                             ↓
                                 consumers: ModularPipeline.from_pretrained(<repo>, trust_remote_code=True)
-                                           diffusers-cli schema --model <repo> --trust-remote-code
-                                           diffusers-cli run --model <repo> --trust-remote-code ...
+                                           diffusers schema --model <repo> --trust-remote-code
+                                           diffusers run --model <repo> --trust-remote-code ...
 ```
 
 The skill covers the middle box. The bookends (writing the block and uploading) are out of scope.
@@ -43,7 +43,7 @@ The skill covers the middle box. The bookends (writing the block and uploading) 
 ## Command surface
 
 ```bash
-diffusers-cli custom_blocks [--block_module_name <file.py>] [--block_class_name <ClassName>]
+diffusers custom_blocks [--block_module_name <file.py>] [--block_class_name <ClassName>]
 ```
 
 ### Flags
@@ -98,7 +98,7 @@ class MyDenoiseBlock(ModularPipelineBlocks):
 Package it:
 
 ```bash
-diffusers-cli custom_blocks --block_module_name block.py
+diffusers custom_blocks --block_module_name block.py
 ```
 
 Output in cwd:
@@ -126,8 +126,8 @@ pipe = ModularPipeline.from_pretrained("my-user/my-denoise-block", trust_remote_
 Or via CLI:
 
 ```bash
-diffusers-cli schema --model my-user/my-denoise-block --trust-remote-code
-diffusers-cli run --model my-user/my-denoise-block --trust-remote-code \
+diffusers schema --model my-user/my-denoise-block --trust-remote-code
+diffusers run --model my-user/my-denoise-block --trust-remote-code \
     --pipeline-kwargs '{"latents": "...", "guidance_scale": 7.5}'
 ```
 
@@ -147,14 +147,14 @@ diffusers-cli run --model my-user/my-denoise-block --trust-remote-code \
 
 ## Verifying the install
 
-If `diffusers-cli` isn't on PATH after `pip install -e .`, reinstall with
-`pip install -e . --force-reinstall --no-deps` and check `which diffusers-cli`. If the binary is missing recent
+If `diffusers` isn't on PATH after `pip install -e .`, reinstall with
+`pip install -e . --force-reinstall --no-deps` and check `which diffusers`. If the binary is missing recent
 features (e.g. `unrecognized arguments: --lora`), reinstall. See the
 [`diffusers-cli` skill](https://github.com/huggingface/diffusers/blob/main/.ai/skills/diffusers-cli/SKILL.md#verifying-the-cli-is-installed) for more.
 
 ## Related
 
-- the [`diffusers-cli` docs](https://github.com/huggingface/diffusers/blob/main/docs/source/en/using-diffusers/cli.md) — once your block
+- the [`diffusers` CLI docs](https://github.com/huggingface/diffusers/blob/main/docs/source/en/using-diffusers/cli.md) — once your block
   is uploaded, `schema` and `run` call it from the terminal without writing Python.
 - diffusers' [modular pipelines docs](https://huggingface.co/docs/diffusers/main/en/modular_diffusers/overview) — for writing the block
   class itself.

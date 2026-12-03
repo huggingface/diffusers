@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`diffusers-cli custom_blocks` — package a local `ModularPipelineBlocks` subclass for the Hub.
+"""`diffusers custom_blocks` — package a local `ModularPipelineBlocks` subclass for the Hub.
 
 Parses `block.py` (or `--block_module_name`), instantiates the chosen block, and calls `save_pretrained` in the current
 working directory.
@@ -49,19 +49,19 @@ class CustomBlocksCommand(BaseDiffusersCLICommand):
 
         epilog = (
             "Examples\n"
-            "  $ diffusers-cli custom_blocks\n"
-            "  $ diffusers-cli custom_blocks --block_module_name my_block.py\n"
-            "  $ diffusers-cli custom_blocks --block_module_name my_block.py --block_class_name MyDenoiseBlock\n"
+            "  $ diffusers custom_blocks\n"
+            "  $ diffusers custom_blocks --block_module_name my_block.py\n"
+            "  $ diffusers custom_blocks --block_module_name my_block.py --block_class_name MyDenoiseBlock\n"
             "\n"
             "Learn more\n"
-            "  Use `diffusers-cli <command> --help` for more information about a command.\n"
+            "  Use `diffusers <command> --help` for more information about a command.\n"
             "  Read the documentation at https://huggingface.co/docs/diffusers\n"
         )
 
         conversion_parser = parser.add_parser(
             "custom_blocks",
             help="Package a local ModularPipelineBlocks subclass for the Hub.",
-            usage="\n  diffusers-cli custom_blocks [options]",
+            usage="\n  diffusers custom_blocks [options]",
             epilog=epilog,
             formatter_class=RawDescriptionHelpFormatter,
         )
@@ -112,7 +112,7 @@ class CustomBlocksCommand(BaseDiffusersCLICommand):
         spec.loader.exec_module(module)
         block = getattr(module, child_class)()
         block.save_pretrained(os.getcwd())
-        # `ModularPipeline.from_pretrained` (and therefore `diffusers-cli run`) loads a repo
+        # `ModularPipeline.from_pretrained` (and therefore `diffusers run`) loads a repo
         # through `modular_model_index.json`, which only the pipeline-level save writes — without
         # it the packaged repo is importable as blocks but not runnable as a pipeline.
         block.init_pipeline().save_pretrained(os.getcwd())
