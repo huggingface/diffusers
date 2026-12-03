@@ -90,8 +90,8 @@ def _logit_normal_sigmas(
     Sigmas are returned in `[0, 1]` in decreasing order (sigma close to 1 corresponds to pure noise, sigma close to 0
     to clean data), matching diffusers conventions.
 
-    The Ideogram 4.6 dev schedule applies `sigma(s) = 1 - logit_normal_cdf_inverse(1 - s)` to `s = linspace(0, 1, N + 1)`
-    and keeps the first `N` entries; a terminal zero is appended downstream by the scheduler.
+    The Ideogram 4.6 dev schedule applies `sigma(s) = 1 - logit_normal_cdf_inverse(1 - s)` to `s = linspace(0, 1, N +
+    1)` and keeps the first `N` entries; a terminal zero is appended downstream by the scheduler.
     """
     intervals = torch.linspace(0.0, 1.0, num_inference_steps + 1, dtype=torch.float64)
     # Apply the inverse CDF of a normal then push through the logistic to obtain a logit-normal CDF inverse.
@@ -172,9 +172,9 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
     Text-to-image and image-to-image pipeline for Ideogram 4.6 dev.
 
     Ideogram 4.6 dev is a flow-matching model: by default it runs without classifier-free guidance, with a single
-    `transformer` pass per step that consumes text-conditioned features alongside the image latents. On top of
-    Ideogram 4, the 4.6 transformer additionally conditions on VAE-encoded reference images (`reference_images`)
-    packed into the sequence between the text tokens and the output-image tokens.
+    `transformer` pass per step that consumes text-conditioned features alongside the image latents. On top of Ideogram
+    4, the 4.6 transformer additionally conditions on VAE-encoded reference images (`reference_images`) packed into the
+    sequence between the text tokens and the output-image tokens.
 
     Args:
         scheduler ([`FlowMatchEulerDiscreteScheduler`]):
@@ -599,6 +599,10 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
     def interrupt(self) -> bool:
         return self._interrupt
 
+    @property
+    def guidance_scale(self) -> float:
+        return self._guidance_scale
+
     def check_inputs(
         self,
         prompt,
@@ -697,11 +701,11 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
             latents (`torch.Tensor`, *optional*):
                 Pre-generated noise of shape `(batch_size, num_image_tokens, latent_dim)`.
             guidance_scale (`float`, *optional*, defaults to 1.0):
-                Classifier-free guidance scale. At 1.0 (the default) each step is a single conditional pass. Above
-                1.0 each step adds a pass on `negative_prompt` and uses `v_neg + guidance_scale * (v - v_neg)`. The
+                Classifier-free guidance scale. At 1.0 (the default) each step is a single conditional pass. Above 1.0
+                each step adds a pass on `negative_prompt` and uses `v_neg + guidance_scale * (v - v_neg)`. The
                 released model was not trained for guidance; this is for weights (e.g. a LoRA trained with caption
-                dropout) that were. The `negative_prompt` pass has no reference images, so with `reference_images`
-                it guides away from the unconditional (no text, no image) prediction.
+                dropout) that were. The `negative_prompt` pass has no reference images, so with `reference_images` it
+                guides away from the unconditional (no text, no image) prediction.
             negative_prompt (`str`, *optional*, defaults to `""`):
                 The prompt of the guidance's second pass, used for every image when `guidance_scale` > 1.
             output_type (`str`, *optional*, defaults to `"pil"`):
@@ -752,6 +756,7 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
         do_guidance = guidance_scale != 1.0
 
         device = self._execution_device
+        self._guidance_scale = guidance_scale
         self._attention_kwargs = attention_kwargs
         self._interrupt = False
 
@@ -876,7 +881,7 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
                         return_dict=False,
                     )[0]
                     v_neg = neg_out[:, neg_cond_len:].to(torch.float32)
-                    v = v_neg + guidance_scale * (v - v_neg)
+                    v = v_neg + self.guidance_scale * (v - v_neg)
 
                 latents = self.scheduler.step(-v, t, latents, return_dict=False)[0]
 

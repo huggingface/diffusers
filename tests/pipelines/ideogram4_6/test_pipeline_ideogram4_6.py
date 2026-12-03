@@ -360,15 +360,21 @@ class Ideogram46PipelineTests(unittest.TestCase):
         self.assertTrue(np.isfinite(image).all())
         self.assertEqual(len(calls), 3)
 
-    def test_has_no_classifier_free_guidance(self):
+    def test_has_no_unconditional_transformer_and_no_guidance_by_default(self):
         self.assertNotIn("unconditional_transformer", inspect.signature(Ideogram46Pipeline.__init__).parameters)
         self.assertNotIn("unconditional_transformer", _get_pipe().components)
 
+        # Guidance is opt-in (for LoRAs trained with caption dropout); by default each step is one transformer pass.
         call_parameters = inspect.signature(Ideogram46Pipeline.__call__).parameters
-        self.assertNotIn("guidance_scale", call_parameters)
+        self.assertEqual(call_parameters["guidance_scale"].default, 1.0)
         self.assertNotIn("guidance_schedule", call_parameters)
-        with self.assertRaises(TypeError):
-            _get_pipe()(**_get_dummy_inputs(guidance_scale=3.0))
+        pipe = _get_pipe()
+        calls = []
+        pipe.transformer.register_forward_hook(lambda *_: calls.append(1))
+        default = pipe(**_get_dummy_inputs(output_type="latent", num_inference_steps=2)).images
+        explicit = pipe(**_get_dummy_inputs(output_type="latent", num_inference_steps=2, guidance_scale=1.0)).images
+        self.assertEqual(len(calls), 4)
+        self.assertTrue(torch.equal(default, explicit))
 
     def test_default_sampler_settings(self):
         call_parameters = inspect.signature(Ideogram46Pipeline.__call__).parameters
@@ -497,7 +503,10 @@ class Ideogram46PipelineTests(unittest.TestCase):
             loaded = Ideogram46Pipeline.from_pretrained(tmpdir).to(torch_device)
         loaded.set_progress_bar_config(disable=True)
 
-        self.assertTrue(torch.equal(expected, loaded(**_get_dummy_inputs(output_type="latent")).images))
+        # The weights round-trip exactly, but loaded weights can sit at a different memory alignment, which changes
+        # the CPU matmul kernel's rounding in the last bit.
+        actual = loaded(**_get_dummy_inputs(output_type="latent")).images
+        self.assertTrue(torch.allclose(expected, actual, atol=1e-5, rtol=0))
 
     def test_modular_pipeline_matches_pipeline(self):
         components = _get_dummy_components()

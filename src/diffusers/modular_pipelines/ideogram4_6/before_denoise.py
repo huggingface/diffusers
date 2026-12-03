@@ -51,8 +51,8 @@ def _logit_normal_sigmas(
     Sigmas are returned in `[0, 1]` in decreasing order (sigma close to 1 corresponds to pure noise, sigma close to 0
     to clean data), matching diffusers conventions.
 
-    The Ideogram 4.6 dev schedule applies `sigma(s) = 1 - logit_normal_cdf_inverse(1 - s)` to `s = linspace(0, 1, N + 1)`
-    and keeps the first `N` entries; a terminal zero is appended downstream by the scheduler.
+    The Ideogram 4.6 dev schedule applies `sigma(s) = 1 - logit_normal_cdf_inverse(1 - s)` to `s = linspace(0, 1, N +
+    1)` and keeps the first `N` entries; a terminal zero is appended downstream by the scheduler.
     """
     intervals = torch.linspace(0.0, 1.0, num_inference_steps + 1, dtype=torch.float64)
     # Apply the inverse CDF of a normal then push through the logistic to obtain a logit-normal CDF inverse.
