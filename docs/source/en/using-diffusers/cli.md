@@ -12,7 +12,7 @@ specific language governing permissions and limitations under the License.
 
 # Command line interface
 
-`diffusers-cli` is a command line client for running, inspecting, and packaging Diffusers pipelines.
+`diffusers` is a command line client for running, inspecting, and packaging Diffusers pipelines.
 
 ## Available commands
 
@@ -26,7 +26,7 @@ specific language governing permissions and limitations under the License.
 | [`skills`](#skills) | Install pre-authored skill bundles into your AI coding agent. |
 
 > [!TIP]
-> This page does not provide details for all options under each subcommand. For the full, always current list of options for any subcommand, run `diffusers-cli <command> --help` (`diffusers-cli run --help`).
+> This page does not provide details for all options under each subcommand. For the full, always current list of options for any subcommand, run `diffusers <command> --help` (`diffusers run --help`).
 
 ## env
 
@@ -34,7 +34,7 @@ Prints Python, PyTorch, Diffusers versions, CUDA info, and installed optional de
 issue so maintainers can reproduce your setup.
 
 ```bash
-diffusers-cli env
+diffusers env
 ```
 
 ## schema
@@ -44,8 +44,8 @@ Returns the pipeline's accepted inputs without downloading weights. Use it when 
 Only the index file is fetched. Standard pipelines read `model_index.json`. Modular pipelines read `modular_model_index.json`. Custom-block repos read `modular_config.json` and need `--trust-remote-code`, because loading them runs Hub code.
 
 ```bash
-diffusers-cli --format json schema --model black-forest-labs/FLUX.1-dev
-diffusers-cli schema --model my-org/my-custom-blocks --trust-remote-code
+diffusers --format json schema --model black-forest-labs/FLUX.1-dev
+diffusers schema --model my-org/my-custom-blocks --trust-remote-code
 ```
 
 ## run
@@ -55,7 +55,7 @@ Run a pipeline end-to-end. The CLI auto-detects standard vs modular repos. It au
 Minimal example:
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.1-dev \
     --dtype bf16 \
     --pipeline-kwargs '{"prompt": "an astronaut riding a horse"}'
@@ -72,7 +72,7 @@ media-input keys are auto-loaded:
 - Audio (`initial_audio_waveforms`, `reference_audio`, `src_audio`) → `torch.Tensor` via `torchaudio.load`.
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B --dtype bf16 \
     --pipeline-kwargs '{"prompt": "make the fur grey", "image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png", "strength": 0.6}'
 ```
@@ -82,7 +82,7 @@ in a media list is loaded individually (URL, local path, or bucket-mount path), 
 whole list in one forward pass on the GPU:
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.1-Kontext-dev --dtype bf16 \
     --pipeline-kwargs '{
         "prompt": ["make it grey", "make it pink", "make it blue"],
@@ -127,7 +127,7 @@ Configure how the CLI loads model weights and custom pipeline code.
   `enable_auto_cpu_offload` as `memory_reserve_margin` (default `3GB`). Raise it when a large canvas runs out
   of memory mid-forward. The offloader keeps components resident while they fit, so on a high-VRAM card the
   default margin can leave too little room for the activations of a long video.
-- `--attention-backend` — Hub-hosted attention kernels, auto-downloaded on first use. Choices are `default` plus the Hub backends registered in Diffusers (for example `flash_hub`, `flash_varlen_hub`, `flash_4_hub`, `sage_hub`, `sage_blackwell_hub`). Run `diffusers-cli run --help` for the current list. It only supports Transformer-based pipelines only, and is ignored with a warning on legacy UNet pipelines. See [Attention backends](../optimization/attention_backends).
+- `--attention-backend` — Hub-hosted attention kernels, auto-downloaded on first use. Choices are `default` plus the Hub backends registered in Diffusers (for example `flash_hub`, `flash_varlen_hub`, `flash_4_hub`, `sage_hub`, `sage_blackwell_hub`). Run `diffusers run --help` for the current list. It only supports Transformer-based pipelines only, and is ignored with a warning on legacy UNet pipelines. See [Attention backends](../optimization/attention_backends).
 - `--vae-tiling` / `--vae-slicing` — lower VAE decode VRAM. See
   [VAE tiling](../optimization/memory#vae-tiling) and [VAE slicing](../optimization/memory#vae-slicing).
 - `--compile [JSON]` — compile denoiser modules with [torch.compile](../optimization/fp16#torchcompile). The
@@ -150,7 +150,7 @@ video and audio), `fl2va` (first and/or last keyframe) and `ref2va` (an ordered 
 references). Pass `--workflow` to select one:
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model MiniMaxAI/MiniMax-H3 --workflow fl2va \
     --pipeline-kwargs '{
         "prompt": "the camera pushes in slowly as rain falls",
@@ -168,7 +168,7 @@ Selecting a workflow keeps only that task's blocks, so the pipeline declares onl
 pipeline pick per call from the inputs it is given.
 
 ```bash
-diffusers-cli --format json schema --model MiniMaxAI/MiniMax-H3 --trust-remote-code
+diffusers --format json schema --model MiniMaxAI/MiniMax-H3 --trust-remote-code
 ```
 
 `--workflow` applies to modular pipelines only. It is ignored with a warning on standard pipelines.
@@ -245,7 +245,7 @@ prebuilt image that already ships torch, CUDA, and the CLI's dependencies, so a 
 of installing first.
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.1-dev --dtype bf16 \
     --pipeline-kwargs '{"prompt": "an astronaut riding a horse"}' \
     --remote --flavor a100-large
@@ -276,11 +276,11 @@ reconnect:
 
 ```bash
 # First run keeps the sandbox alive and prints sandbox_id=<id>.
-diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \
+diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \
     --pipeline-kwargs '{"prompt": "a cat"}' --remote --flavor a100-large --keep-alive
 
 # Reconnect for the next run — the model is already cached, so only inference runs.
-diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \
+diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \
     --pipeline-kwargs '{"prompt": "a dog"}' --remote --flavor a100-large --sandbox-id <id>
 
 # Stop it when done (or let it timeout).
@@ -296,10 +296,10 @@ calls `save_pretrained` in the current working directory.
 
 ```bash
 # Package the first block found in ./block.py
-diffusers-cli custom_blocks
+diffusers custom_blocks
 
 # Point at a different file / pick a specific class
-diffusers-cli custom_blocks --block_module_name my_block.py --block_class_name MyDenoiseBlock
+diffusers custom_blocks --block_module_name my_block.py --block_class_name MyDenoiseBlock
 ```
 
 The block class must be instantiable with zero constructor args and hardcodes defaults in `__init__` or read
@@ -311,7 +311,7 @@ config from the pipeline `state` at call time.
 > This command is now deprecated and will be removed in a future version.
 
 Convert a checkpoint on the Hub to fp16 `.safetensors` and push the result. Useful for shrinking a repo's
-weight size for faster loading. See `diffusers-cli fp16_safetensors --help` for the exact args.
+weight size for faster loading. See `diffusers fp16_safetensors --help` for the exact args.
 
 ## `skills`
 
@@ -319,25 +319,25 @@ Install skills from the diffusers repo ([`.ai/skills/`](https://github.com/huggi
 
 ```bash
 # Install a single skill
-diffusers-cli skills add "<skill name>"
+diffusers skills add "<skill name>"
 
 # Install every skill in the registry
-diffusers-cli skills add --all
+diffusers skills add --all
 
 # List available skills with a one-line summary of each
-diffusers-cli skills list
+diffusers skills list
 
 # Preview a skill's SKILL.md without installing
-diffusers-cli skills preview diffusers-cli
+diffusers skills preview diffusers-cli
 
 # Refetch and reinstall every managed skill
-diffusers-cli skills update
+diffusers skills update
 
 # Install to the user-level directory instead of the current project
-diffusers-cli skills add diffusers-cli --global
+diffusers skills add diffusers-cli --global
 
 # Install for one agent instead of detecting it from the environment
-diffusers-cli skills add --all --claude   # or --codex / --cursor
+diffusers skills add --all --claude   # or --codex / --cursor
 ```
 
 Without a target flag, the CLI installs for the agent that launched it, or for every agent when it cannot tell. Claude Code gets a plugin bundle under `.claude/skills/diffusers/` (namespaced as `/diffusers:<skill name>`). Codex and Cursor get `.agents/skills/<skill name>/`.

@@ -1,6 +1,6 @@
-# `diffusers-cli run` — reference
+# `diffusers run` — reference
 
-Full surface for `diffusers-cli run`. Use this file as the source of truth when constructing a `run`
+Full surface for `diffusers run`. Use this file as the source of truth when constructing a `run`
 invocation. The top-level [`SKILL.md`](SKILL.md) covers when to use the CLI; this file covers how.
 
 ## The schema → run flow
@@ -10,10 +10,10 @@ the right `--pipeline-kwargs`:
 
 ```bash
 # 1. Discover what kwargs the pipeline takes (no weight download)
-diffusers-cli --format json schema --model black-forest-labs/FLUX.2-klein-9B
+diffusers --format json schema --model black-forest-labs/FLUX.2-klein-9B
 
 # 2. Run it
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "Make the cats fur grey", "image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png"}' \
     --dtype bf16
@@ -44,7 +44,7 @@ auto-loaded before the pipeline is called:
   `initial_audio_sampling_rate` if you didn't pass it explicitly.
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png", "prompt": "make the fur grey", "strength": 0.6}'
 ```
@@ -57,7 +57,7 @@ individually, and the pipeline processes the whole list in one forward pass on t
 have several inputs that share flavor/model/dtype and want them batched:
 
 ```bash
-diffusers-cli run --model black-forest-labs/FLUX.1-Kontext-dev \
+diffusers run --model black-forest-labs/FLUX.1-Kontext-dev \
     --pipeline-kwargs '{"prompt": ["make it grey", "make it pink", "make it blue"],
                         "image": ["https://.../cat1.png", "https://.../cat2.png", "https://.../cat3.png"]}'
 ```
@@ -72,7 +72,7 @@ Attach one or more LoRAs after the pipeline loads via a JSON spec. `--lora` acce
 Single adapter:
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "a tiny grey cat"}' \
     --lora '{"lora_id": "alvdansen/littletinies", "lora_scale": 0.8}'
@@ -81,7 +81,7 @@ diffusers-cli run \
 Multiple stacked adapters:
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "a tiny grey cat"}' \
     --lora '[
@@ -155,7 +155,7 @@ Add `--remote` to run the same call inside a [Hugging Face Sandbox](https://hugg
 downloads outputs, then terminates the sandbox.
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "Make the cats fur grey", "image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png"}' \
     --remote --flavor a100-large \
@@ -209,11 +209,11 @@ it — deps, the HF weight cache, and the `torch.compile` cache all survive on i
 
 ```bash
 # First run: create + keep alive. Prints sandbox_id=<id>.
-diffusers-cli run -m black-forest-labs/FLUX.2-klein-9B --dtype bf16 \
+diffusers run -m black-forest-labs/FLUX.2-klein-9B --dtype bf16 \
     --pipeline-kwargs '{"prompt": "a cat"}' --remote --flavor a100-large --keep-alive
 
 # Subsequent runs: reconnect — model already cached, only inference runs.
-diffusers-cli run -m black-forest-labs/FLUX.2-klein-9B --dtype bf16 \
+diffusers run -m black-forest-labs/FLUX.2-klein-9B --dtype bf16 \
     --pipeline-kwargs '{"prompt": "a dog"}' --remote --flavor a100-large --sandbox-id <id>
 
 # Stop it when done (or let --idle-timeout reap it).
@@ -235,10 +235,10 @@ metadata is declared.
 
 ```bash
 # Bare — uses fullgraph=true
-diffusers-cli run --model <id> --dtype bf16 --compile --pipeline-kwargs '...'
+diffusers run --model <id> --dtype bf16 --compile --pipeline-kwargs '...'
 
 # With kwargs forwarded to torch.compile
-diffusers-cli run --model <id> --dtype bf16 \
+diffusers run --model <id> --dtype bf16 \
     --compile '{"mode": "max-autotune", "fullgraph": true}' \
     --pipeline-kwargs '...'
 ```
@@ -271,7 +271,7 @@ torchrun --nproc-per-node=2 -m diffusers.commands.diffusers_cli run \
 a multi-GPU flavor:
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "Make the cats fur grey", "image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png"}' \
     --remote --flavor 4xa100-large \
@@ -304,5 +304,5 @@ mode** automatically — TSV tables, `key=value` results, compact JSON dicts, no
 Override explicitly with `--format {auto, human, agent, json, quiet}` placed **before** the subcommand:
 
 ```bash
-diffusers-cli --format json run --model <id> --pipeline-kwargs '...'
+diffusers --format json run --model <id> --pipeline-kwargs '...'
 ```
