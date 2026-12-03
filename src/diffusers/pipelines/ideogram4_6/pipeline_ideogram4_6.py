@@ -17,7 +17,6 @@ from typing import Any, Callable
 
 import PIL.Image
 import torch
-import torch.nn.functional as F
 from transformers import AutoTokenizer, PreTrainedModel
 from transformers.masking_utils import create_causal_mask
 
@@ -145,6 +144,17 @@ def _expand_tensor_to_effective_batch(
         )
 
     return torch.repeat_interleave(tensor, repeats=repeat_by, dim=0, output_size=tensor.shape[0] * repeat_by)
+
+
+def _resize_to_output_size(
+    image_processor: VaeImageProcessor, decoded: torch.Tensor, output_size: tuple[int, int]
+) -> torch.Tensor:
+    """Resize decoded images (in [-1, 1]) to `output_size` (width, height) the way Ideogram's reference code does: as
+    8-bit PIL images, with PIL's bicubic filter."""
+    images = image_processor.postprocess(decoded, output_type="pil")
+    images = [image.resize(output_size, PIL.Image.Resampling.BICUBIC) for image in images]
+    resized = image_processor.numpy_to_pt(image_processor.pil_to_numpy(images))
+    return image_processor.normalize(resized).to(device=decoded.device, dtype=decoded.dtype)
 
 
 def _reference_position_ids(grids: list[tuple[int, int]], start_position: int) -> torch.Tensor:
@@ -913,7 +923,7 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
 
             decoded = self.vae.decode(z.to(self.vae.dtype), return_dict=False)[0].float()
             if output_size is not None and output_size != (width, height):
-                decoded = F.interpolate(decoded, size=(output_size[1], output_size[0]), mode="bicubic")
+                decoded = _resize_to_output_size(self.image_processor, decoded, output_size)
             if snapback:
                 image = postprocess_with_snapback(
                     self.image_processor, decoded, reference_images, num_images_per_prompt, output_type

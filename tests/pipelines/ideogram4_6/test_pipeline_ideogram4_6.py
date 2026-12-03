@@ -446,6 +446,20 @@ class Ideogram46PipelineTests(unittest.TestCase):
         explicit = pipe(**_get_dummy_inputs(reference_images=[[reference]], height=36, width=68)).images
         self.assertEqual(explicit.shape, (1, 36, 68, 3))
 
+    def test_off_grid_output_is_resized_like_the_reference_code(self):
+        # Ideogram's reference code resizes the decoded 8-bit image with PIL's bicubic filter.
+        pipe = _get_pipe()
+        reference = PIL.Image.fromarray(np.random.RandomState(0).randint(0, 255, (37, 70, 3), dtype=np.uint8))
+        inputs = _get_dummy_inputs(reference_images=[[reference]], output_type="pil", snapback=False)
+        del inputs["height"], inputs["width"]
+        resized = pipe(**inputs).images[0]
+        on_grid = pipe(
+            **_get_dummy_inputs(reference_images=[[reference]], height=36, width=68, output_type="pil", snapback=False)
+        ).images[0]
+
+        self.assertEqual(resized.size, (70, 37))
+        self.assertEqual(resized.tobytes(), on_grid.resize((70, 37), PIL.Image.Resampling.BICUBIC).tobytes())
+
     def test_output_size_from_references_needs_one_shared_size(self):
         pipe = _get_pipe()
         small, wide = PIL.Image.new("RGB", (32, 32)), PIL.Image.new("RGB", (64, 32))

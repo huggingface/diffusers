@@ -16,7 +16,6 @@
 import numpy as np
 import PIL.Image
 import torch
-import torch.nn.functional as F
 
 from ...configuration_utils import FrozenDict
 from ...image_processor import VaeImageProcessor
@@ -112,6 +111,18 @@ def _from_lab(lab: np.ndarray) -> np.ndarray:
 
 
 # auto_docstring
+# Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6._resize_to_output_size
+def _resize_to_output_size(
+    image_processor: VaeImageProcessor, decoded: torch.Tensor, output_size: tuple[int, int]
+) -> torch.Tensor:
+    """Resize decoded images (in [-1, 1]) to `output_size` (width, height) the way Ideogram's reference code does: as
+    8-bit PIL images, with PIL's bicubic filter."""
+    images = image_processor.postprocess(decoded, output_type="pil")
+    images = [image.resize(output_size, PIL.Image.Resampling.BICUBIC) for image in images]
+    resized = image_processor.numpy_to_pt(image_processor.pil_to_numpy(images))
+    return image_processor.normalize(resized).to(device=decoded.device, dtype=decoded.dtype)
+
+
 # Copied from diffusers.modular_pipelines.ideogram4.decoders.Ideogram4DecodeStep with Ideogram4->Ideogram46, ideogram4->ideogram4_6
 class Ideogram46DecodeStep(ModularPipelineBlocks):
     """
@@ -289,7 +300,7 @@ class Ideogram46ImageConditionedDecodeStep(ModularPipelineBlocks):
         decoded = components.vae.decode(z.to(components.vae.dtype), return_dict=False)[0].float()
         output_size = block_state.output_size
         if output_size is not None and output_size != (decoded.shape[-1], decoded.shape[-2]):
-            decoded = F.interpolate(decoded, size=(output_size[1], output_size[0]), mode="bicubic")
+            decoded = _resize_to_output_size(components.image_processor, decoded, output_size)
         block_state.images = components.image_processor.postprocess(decoded, output_type=block_state.output_type)
 
         self.set_block_state(state, block_state)
