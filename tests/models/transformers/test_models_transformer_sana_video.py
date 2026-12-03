@@ -111,6 +111,43 @@ class TestSanaVideoTransformer3DAttention(SanaVideoTransformer3DTesterConfig, At
 
 
 class TestSanaVideoTransformer3DTraining(SanaVideoTransformer3DTesterConfig, TrainingTesterMixin):
+    @pytest.mark.parametrize("use_autocast", [False, True], ids=["fp16", "autocast_fp16"])
+    def test_long_sequence_fp16_attention_gradients(self, use_autocast):
+        torch.manual_seed(19)
+        dtype = torch.float32 if use_autocast else torch.float16
+        model = SanaVideoTransformer3DModel(
+            in_channels=4,
+            out_channels=4,
+            num_layers=1,
+            num_attention_heads=1,
+            attention_head_dim=112,
+            num_cross_attention_heads=1,
+            cross_attention_head_dim=112,
+            cross_attention_dim=112,
+            caption_channels=32,
+            mlp_ratio=2,
+            sample_size=64,
+        ).to(device=torch_device, dtype=dtype)
+        hidden_states = torch.randn(1, 4, 9, 64, 64).to(device=torch_device, dtype=dtype)
+        encoder_hidden_states = torch.randn(1, 8, 32).to(device=torch_device, dtype=dtype)
+
+        with torch.autocast(device_type=torch.device(torch_device).type, dtype=torch.float16, enabled=use_autocast):
+            output = model(
+                hidden_states=hidden_states,
+                encoder_hidden_states=encoder_hidden_states,
+                timestep=torch.tensor([500.0], device=torch_device),
+            ).sample
+            loss = output.float().square().mean()
+        loss.backward()
+
+        assert output.isfinite().all()
+        assert loss.isfinite()
+        attn = model.transformer_blocks[0].attn1
+        for projection in (attn.to_q, attn.to_k, attn.to_v):
+            assert projection.weight.grad is not None
+            assert projection.weight.grad.isfinite().all()
+            assert projection.weight.grad.count_nonzero() > 0
+
     def test_gradient_checkpointing_is_applied(self):
         expected_set = {"SanaVideoTransformer3DModel"}
         super().test_gradient_checkpointing_is_applied(expected_set=expected_set)
