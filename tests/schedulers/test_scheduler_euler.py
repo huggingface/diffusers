@@ -1,6 +1,6 @@
 import torch
 
-from diffusers import EulerDiscreteScheduler
+from diffusers import DDIMScheduler, EulerDiscreteScheduler
 
 from ..testing_utils import torch_device
 from .test_schedulers import SchedulerCommonTest
@@ -36,6 +36,51 @@ class EulerDiscreteSchedulerTest(SchedulerCommonTest):
     def test_prediction_type(self):
         for prediction_type in ["epsilon", "v_prediction"]:
             self.check_over_configs(prediction_type=prediction_type)
+
+    def test_get_velocity_matches_ddim(self):
+        config = self.get_scheduler_config(
+            num_train_timesteps=1000,
+            beta_start=0.00085,
+            beta_end=0.012,
+            beta_schedule="scaled_linear",
+            prediction_type="v_prediction",
+        )
+        scheduler = EulerDiscreteScheduler(**config)
+        ddim = DDIMScheduler(**config)
+        sample = torch.tensor([[1.0, -2.0], [0.5, 3.0]])
+        noise = torch.tensor([[0.25, 0.5], [-0.75, 1.0]])
+        timesteps = torch.tensor([999.0, 500.0])
+        expected = ddim.get_velocity(sample, noise, timesteps.long())
+
+        with self.subTest(schedule="training"):
+            torch.testing.assert_close(scheduler.get_velocity(sample, noise, timesteps), expected)
+
+        scheduler.set_timesteps(timesteps=[999, 500])
+        with self.subTest(schedule="custom"):
+            torch.testing.assert_close(scheduler.get_velocity(sample, noise, timesteps), expected)
+
+    def test_get_velocity_with_fractional_timestep(self):
+        scheduler = EulerDiscreteScheduler(num_train_timesteps=6)
+        ddim = DDIMScheduler(num_train_timesteps=6)
+        scheduler.set_timesteps(3)
+
+        sample = torch.tensor([[1.0]])
+        noise = torch.tensor([[0.25]])
+        timesteps = scheduler.timesteps[1:2]
+        self.assertEqual(timesteps.item(), 2.5)
+        expected = ddim.get_velocity(sample, noise, torch.tensor([1]))
+        torch.testing.assert_close(scheduler.get_velocity(sample, noise, timesteps), expected)
+
+    def test_get_velocity_with_continuous_timesteps(self):
+        # A continuous timestep can be exactly zero when its sigma is one.
+        config = {"num_train_timesteps": 2, "trained_betas": [0.5, 0.25], "prediction_type": "v_prediction"}
+        scheduler = EulerDiscreteScheduler(**config, timestep_type="continuous")
+        ddim = DDIMScheduler(**config)
+        sample = torch.tensor([[1.0], [0.5]])
+        noise = torch.tensor([[0.25], [-0.75]])
+        self.assertEqual(scheduler.timesteps[1].item(), 0.0)
+        expected = ddim.get_velocity(sample, noise, torch.tensor([0, 1]))
+        torch.testing.assert_close(scheduler.get_velocity(sample, noise, scheduler.timesteps), expected)
 
     def test_timestep_type(self):
         timestep_types = ["discrete", "continuous"]
