@@ -197,7 +197,7 @@ class Ideogram46TextEncoderStep(ModularPipelineBlocks):
 # auto_docstring
 class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
     """
-    Text encoder step for an edit: encodes the single prompt like the text-to-image step, but without the assistant
+    Text encoder step for an edit: encodes the prompt(s) like the text-to-image step, but without the assistant
     generation prompt, since the reference image tokens continue the user turn.
 
       Components:
@@ -206,15 +206,15 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
 
       Inputs:
           prompt (`str`):
-              The edit prompt (a single one).
+              The prompt or prompts to guide image generation.
           max_sequence_length (`int`, *optional*, defaults to 2048):
               Maximum sequence length for prompt encoding.
 
       Outputs:
           text_features (`Tensor`):
-              Text features (1, max_sequence_length, llm_features_dim), padding zeroed.
+              Per-prompt text features (B, max_sequence_length, llm_features_dim), padding zeroed.
           text_lengths (`list`):
-              The real text-token count, used to lay out the packed sequence.
+              Per-prompt real text-token counts, used to lay out the packed sequence.
     """
 
     model_name = "ideogram4_6"
@@ -222,7 +222,7 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
     @property
     def description(self) -> str:
         return (
-            "Text encoder step for an edit: encodes the single prompt like the text-to-image step, but without the "
+            "Text encoder step for an edit: encodes the prompt(s) like the text-to-image step, but without the "
             "assistant generation prompt, since the reference image tokens continue the user turn."
         )
 
@@ -236,7 +236,7 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam(name="prompt", required=True, type_hint=str, description="The edit prompt (a single one)."),
+            InputParam.template("prompt"),
             InputParam.template("max_sequence_length", default=2048),
         ]
 
@@ -246,12 +246,12 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
             OutputParam(
                 name="text_features",
                 type_hint=torch.Tensor,
-                description="Text features (1, max_sequence_length, llm_features_dim), padding zeroed.",
+                description="Per-prompt text features (B, max_sequence_length, llm_features_dim), padding zeroed.",
             ),
             OutputParam(
                 name="text_lengths",
                 type_hint=list,
-                description="The real text-token count, used to lay out the packed sequence.",
+                description="Per-prompt real text-token counts, used to lay out the packed sequence.",
             ),
         ]
 
@@ -262,10 +262,6 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
         block_state = self.get_block_state(state)
 
         prompts = [block_state.prompt] if isinstance(block_state.prompt, str) else list(block_state.prompt)
-        if len(prompts) != 1:
-            raise ValueError(
-                f"An edit takes a single prompt, got {len(prompts)}; use `num_images_per_prompt` for more images."
-            )
         block_state.text_features, block_state.text_lengths = _encode_prompts(
             components.text_encoder,
             components.tokenizer,
@@ -282,16 +278,18 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
 # auto_docstring
 class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
     """
-    Step that VAE-encodes the reference images of an edit into normalized reference latents. Without `height` and
-    `width`, the output gets the size of the first reference image: it is generated at that size snapped to the
-    reference token grid and resized back by the decode step.
+    Step that VAE-encodes the reference images of an edit into normalized reference latents. `reference_images` is one
+    list of images shared by every prompt, or one list per prompt. Without `height` and `width`, the output gets the
+    size of the first reference image: it is generated at that size snapped to the reference token grid and resized
+    back by the decode step.
 
       Components:
           vae (`AutoencoderKLFlux2`) image_processor (`VaeImageProcessor`)
 
       Inputs:
           reference_images (`list`):
-              The reference images of the edit, a list of PIL images.
+              The reference images of the edit: a list of PIL images shared by every prompt, or one list of PIL images
+              per prompt.
           height (`int`, *optional*):
               The height in pixels of the generated image.
           width (`int`, *optional*):
@@ -299,7 +297,8 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
 
       Outputs:
           reference_latents (`list`):
-              The normalized latents of each reference image, one (1, C, H, W) tensor per image.
+              The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list when the
+              prompts share the references, one list per prompt otherwise.
           height (`int`):
               Output height (from the references if not given).
           width (`int`):
@@ -315,7 +314,8 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
     @property
     def description(self) -> str:
         return (
-            "Step that VAE-encodes the reference images of an edit into normalized reference latents. Without "
+            "Step that VAE-encodes the reference images of an edit into normalized reference latents. "
+            "`reference_images` is one list of images shared by every prompt, or one list per prompt. Without "
             "`height` and `width`, the output gets the size of the first reference image: it is generated at that "
             "size snapped to the reference token grid and resized back by the decode step."
         )
@@ -339,7 +339,10 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
                 name="reference_images",
                 required=True,
                 type_hint=list,
-                description="The reference images of the edit, a list of PIL images.",
+                description=(
+                    "The reference images of the edit: a list of PIL images shared by every prompt, or one list of "
+                    "PIL images per prompt."
+                ),
             ),
             InputParam.template("height"),
             InputParam.template("width"),
@@ -350,8 +353,11 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
         return [
             OutputParam(
                 name="reference_latents",
-                type_hint=list[torch.Tensor],
-                description="The normalized latents of each reference image, one (1, C, H, W) tensor per image.",
+                type_hint=list,
+                description=(
+                    "The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list "
+                    "when the prompts share the references, one list per prompt otherwise."
+                ),
             ),
             OutputParam(name="height", type_hint=int, description="Output height (from the references if not given)."),
             OutputParam(name="width", type_hint=int, description="Output width (from the references if not given)."),
@@ -429,44 +435,61 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
     ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
 
-        images = block_state.reference_images
-        if not isinstance(images, list) or not images or not all(isinstance(i, PIL.Image.Image) for i in images):
-            raise TypeError("`reference_images` must be a non-empty list of PIL images.")
+        # One list of images shared by every prompt, or one list of images per prompt.
+        reference_images = block_state.reference_images
+        if not isinstance(reference_images, list) or not reference_images:
+            raise TypeError("`reference_images` must be a non-empty list of PIL images, or one such list per prompt.")
+        per_prompt = all(isinstance(images, list) for images in reference_images)
+        image_lists = reference_images if per_prompt else [reference_images]
+        for images in image_lists:
+            if not images or not all(isinstance(image, PIL.Image.Image) for image in images):
+                raise TypeError(
+                    "`reference_images` must be a non-empty list of PIL images, or one such list per prompt."
+                )
         if (block_state.height is None) != (block_state.width is None):
             raise ValueError("Pass both `height` and `width`, or neither.")
 
         pixels_per_side = components.vae_scale_factor * components.reference_patch_size
         block_state.output_size = None
         if block_state.height is None:
-            block_state.output_size = images[0].size
-            block_state.width, block_state.height = self._snap_reference_size(images[0].size, pixels_per_side)
-
-        # Checked from the snapped sizes, before paying for the VAE.
-        sizes = [self._snap_reference_size(image.size, pixels_per_side) for image in images]
-        for i, (image, (w, h)) in enumerate(zip(images, sizes)):
-            self._check_image_size(f"Reference image {i} ({image.size[0]}x{image.size[1]} before resizing)", w, h)
-        num_tokens = sum((w // pixels_per_side) * (h // pixels_per_side) for w, h in sizes)
-        if num_tokens > self.max_reference_tokens:
-            raise ValueError(
-                f"{len(images)} reference image(s) need {num_tokens} tokens at sizes {sizes}, exceeding "
-                f"max_reference_tokens={self.max_reference_tokens}."
-            )
+            first_sizes = {images[0].size for images in image_lists}
+            if len(first_sizes) > 1:
+                raise ValueError(
+                    "`height` and `width` are required when the prompts' first reference images differ in size: "
+                    f"{sorted(first_sizes)}."
+                )
+            block_state.output_size = first_sizes.pop()
+            block_state.width, block_state.height = self._snap_reference_size(block_state.output_size, pixels_per_side)
 
         device = components._execution_device
         reference_latents = []
-        for image, size in zip(images, sizes):
-            image = image.convert("RGB")
-            if size != image.size:
-                logger.warning(
-                    f"Reference image {image.size} resized to {size}: sides must be multiples of {pixels_per_side} "
-                    "and cover at most 4096 * 4096 pixels."
+        for images in image_lists:
+            # Checked from the snapped sizes, before paying for the VAE.
+            sizes = [self._snap_reference_size(image.size, pixels_per_side) for image in images]
+            for i, (image, (w, h)) in enumerate(zip(images, sizes)):
+                self._check_image_size(f"Reference image {i} ({image.size[0]}x{image.size[1]} before resizing)", w, h)
+            num_tokens = sum((w // pixels_per_side) * (h // pixels_per_side) for w, h in sizes)
+            if num_tokens > self.max_reference_tokens:
+                raise ValueError(
+                    f"{len(images)} reference image(s) need {num_tokens} tokens at sizes {sizes}, exceeding "
+                    f"max_reference_tokens={self.max_reference_tokens}."
                 )
-                image = image.resize(size, PIL.Image.Resampling.BICUBIC)
-            z = self._encode_reference_image(
-                image, components.vae, components.image_processor, components.patch_size, device
-            )
-            reference_latents.append(z)
-        block_state.reference_latents = reference_latents
+
+            latents = []
+            for image, size in zip(images, sizes):
+                image = image.convert("RGB")
+                if size != image.size:
+                    logger.warning(
+                        f"Reference image {image.size} resized to {size}: sides must be multiples of "
+                        f"{pixels_per_side} and cover at most 4096 * 4096 pixels."
+                    )
+                    image = image.resize(size, PIL.Image.Resampling.BICUBIC)
+                z = self._encode_reference_image(
+                    image, components.vae, components.image_processor, components.patch_size, device
+                )
+                latents.append(z)
+            reference_latents.append(latents)
+        block_state.reference_latents = reference_latents if per_prompt else reference_latents[0]
 
         self.set_block_state(state, block_state)
         return components, state

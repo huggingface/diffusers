@@ -649,11 +649,8 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
     """
     Step that prepares the additional denoiser inputs of an edit from the packed `[pad][text][reference
     latents][image]` layout: the encoder_hidden_states (text features packed with padding), the packed reference
-    latents and the position_ids/segment_ids/indicator. Every image in the batch uses the same reference images. Place
-    after prepare_latents.
-
-      Components:
-          transformer (`Ideogram46Transformer2DModel`)
+    latents and the position_ids/segment_ids/indicator. The prompts either share the reference images or have their
+    own. Place after prepare_latents.
 
       Inputs:
           height (`int`):
@@ -666,9 +663,11 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
               Batch-expanded text-token counts.
           batch_size (`int`):
               Effective batch size.
+          num_images_per_prompt (`int`, *optional*, defaults to 1):
+              The number of images to generate per prompt.
           reference_latents (`list`):
-              The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference
-              image encoder.
+              The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
+              per image: a flat list when the prompts share the references, one list per prompt otherwise.
 
       Outputs:
           prompt_embeds (`Tensor`):
@@ -690,13 +689,9 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
         return (
             "Step that prepares the additional denoiser inputs of an edit from the packed "
             "`[pad][text][reference latents][image]` layout: the encoder_hidden_states (text features packed with "
-            "padding), the packed reference latents and the position_ids/segment_ids/indicator. Every image in the "
-            "batch uses the same reference images. Place after prepare_latents."
+            "padding), the packed reference latents and the position_ids/segment_ids/indicator. The prompts either "
+            "share the reference images or have their own. Place after prepare_latents."
         )
-
-    @property
-    def expected_components(self) -> list[ComponentSpec]:
-        return [ComponentSpec("transformer", Ideogram46Transformer2DModel)]
 
     @property
     def inputs(self) -> list[InputParam]:
@@ -713,11 +708,16 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
                 name="text_lengths", required=True, type_hint=list, description="Batch-expanded text-token counts."
             ),
             InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
+            InputParam.template("num_images_per_prompt", default=1),
             InputParam(
                 name="reference_latents",
                 required=True,
-                type_hint=list[torch.Tensor],
-                description="The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference image encoder.",
+                type_hint=list,
+                description=(
+                    "The normalized latents of each reference image from the reference image encoder, one "
+                    "(1, C, H, W) tensor per image: a flat list when the prompts share the references, one list per "
+                    "prompt otherwise."
+                ),
             ),
         ]
 
@@ -809,26 +809,43 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
         text_features = block_state.text_features
         batch_size = block_state.batch_size
 
+        # A flat list holds the references every prompt shares, a list of lists holds each prompt's own.
+        reference_latents = block_state.reference_latents
+        per_prompt = isinstance(reference_latents[0], list)
+        latent_lists = reference_latents if per_prompt else [reference_latents]
+        num_prompts = batch_size // block_state.num_images_per_prompt
+        if per_prompt and len(latent_lists) != num_prompts:
+            raise ValueError(
+                f"`reference_images` has {len(latent_lists)} lists, expected one list per prompt ({num_prompts})."
+            )
+
         # Pack each reference's latent grid into tokens; its token grid follows from the latent's shape.
         reference_patch_size = components.reference_patch_size
-        packed_latents, grids = [], []
-        for z in block_state.reference_latents:
-            _, ae_channels, latent_h, latent_w = z.shape
-            ref_h = latent_h // reference_patch_size
-            ref_w = latent_w // reference_patch_size
-            z = z.view(1, ae_channels, ref_h, reference_patch_size, ref_w, reference_patch_size)
-            # (patch row, patch col, channel) fastest-last, matching the packed output-image latent layout.
-            z = z.permute(0, 2, 4, 3, 5, 1).reshape(ref_h * ref_w, ae_channels * reference_patch_size**2)
-            packed_latents.append(z)
-            grids.append((ref_h, ref_w))
-        reference_latents = torch.cat(packed_latents)
-        num_ref = reference_latents.shape[0]
+        reference_tokens, reference_grids = [], []
+        for latents in latent_lists:
+            packed_latents, grids = [], []
+            for z in latents:
+                _, ae_channels, latent_h, latent_w = z.shape
+                ref_h = latent_h // reference_patch_size
+                ref_w = latent_w // reference_patch_size
+                z = z.view(1, ae_channels, ref_h, reference_patch_size, ref_w, reference_patch_size)
+                # (patch row, patch col, channel) fastest-last, matching the packed output-image latent layout.
+                z = z.permute(0, 2, 4, 3, 5, 1).reshape(ref_h * ref_w, ae_channels * reference_patch_size**2)
+                packed_latents.append(z)
+                grids.append((ref_h, ref_w))
+            reference_tokens.append(torch.cat(packed_latents))
+            reference_grids.append(grids)
+
+        # One entry per image of the batch: a prompt's references repeat for its `num_images_per_prompt` images.
+        repeats = block_state.num_images_per_prompt if per_prompt else batch_size
+        reference_tokens = [tokens for tokens in reference_tokens for _ in range(repeats)]
+        reference_grids = [grids for grids in reference_grids for _ in range(repeats)]
+        reference_lengths = [tokens.shape[0] for tokens in reference_tokens]
 
         # Layout: [pad][text][reference latents][image]. The text features are already left-padded, so the
-        # conditioning region is the padded text followed by the reference tokens.
+        # conditioning region is the padded text followed by the longest run of reference tokens.
         max_text_tokens = text_features.shape[1]
-        cond_len = max_text_tokens + num_ref
-        reference_grids = [grids for _ in range(batch_size)]
+        cond_len = max_text_tokens + max(reference_lengths)
         position_ids, segment_ids, indicator = self._prepare_ids(
             block_state.text_lengths, reference_grids, grid_h, grid_w, cond_len, device
         )
@@ -837,18 +854,13 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
         prompt_embeds = torch.zeros(
             batch_size, total_seq_len, text_features.shape[-1], dtype=text_features.dtype, device=device
         )
-        for b, num_text in enumerate(block_state.text_lengths):
-            prompt_embeds[b, max_text_tokens - num_text : max_text_tokens] = text_features[
-                b, max_text_tokens - num_text :
-            ]
         reference_hidden_states = torch.zeros(
-            batch_size,
-            total_seq_len,
-            components.transformer.config.ref_in_channels,
-            dtype=torch.float32,
-            device=device,
+            batch_size, total_seq_len, reference_tokens[0].shape[-1], dtype=torch.float32, device=device
         )
-        reference_hidden_states[:, max_text_tokens:cond_len] = reference_latents.to(device)
+        for b, (num_text, num_ref) in enumerate(zip(block_state.text_lengths, reference_lengths)):
+            text_start = cond_len - num_text - num_ref
+            prompt_embeds[b, text_start : text_start + num_text] = text_features[b, max_text_tokens - num_text :]
+            reference_hidden_states[b, cond_len - num_ref : cond_len] = reference_tokens[b].to(device)
 
         block_state.prompt_embeds = prompt_embeds
         block_state.reference_hidden_states = reference_hidden_states

@@ -384,7 +384,9 @@ class Ideogram46SnapbackStep(ModularPipelineBlocks):
             )
 
         image_processor = components.image_processor
-        reference = block_state.reference_images[0]
+        # One list of images shared by every prompt, or one list of images per prompt.
+        reference_images = block_state.reference_images
+        per_prompt = all(isinstance(images, list) for images in reference_images)
         images = block_state.images
         for i in range(len(images)):
             if output_type == "pil":
@@ -393,6 +395,10 @@ class Ideogram46SnapbackStep(ModularPipelineBlocks):
                 output = image_processor.numpy_to_pil(images[i : i + 1])[0]
             else:
                 output = image_processor.numpy_to_pil(image_processor.pt_to_numpy(images[i : i + 1]))[0]
+            # Image i belongs to prompt i // num_images_per_prompt.
+            reference = (
+                reference_images[i * len(reference_images) // len(images)][0] if per_prompt else reference_images[0]
+            )
             if output.size != reference.size:
                 continue
             snapped = diff_snapback(output, reference)

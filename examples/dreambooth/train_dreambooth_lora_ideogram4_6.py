@@ -47,6 +47,7 @@ from typing import Any
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 import transformers
 from accelerate import Accelerator
 from accelerate.logging import get_logger
@@ -68,13 +69,25 @@ import diffusers
 from diffusers import (
     AutoencoderKLFlux2,
     BitsAndBytesConfig,
+    Ideogram46AutoBlocks,
     Ideogram46AutoPromptUpsampleStep,
-    Ideogram46Pipeline,
+    Ideogram46ModularPipeline,
     Ideogram46Transformer2DModel,
 )
 from diffusers.models.transformers.transformer_ideogram4_6 import SEQUENCE_PADDING_INDICATOR
+from diffusers.modular_pipelines import SequentialPipelineBlocks
+from diffusers.modular_pipelines.ideogram4_6.before_denoise import (
+    Ideogram46ImageConditionedPrepareAdditionalInputsStep,
+    Ideogram46PrepareAdditionalInputsStep,
+    Ideogram46TextInputsStep,
+    _resolution_aware_mu,
+)
+from diffusers.modular_pipelines.ideogram4_6.encoders import (
+    Ideogram46ImageConditionedTextEncoderStep,
+    Ideogram46ReferenceImageEncoderStep,
+    Ideogram46TextEncoderStep,
+)
 from diffusers.optimization import get_scheduler
-from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6 import _resolution_aware_mu
 from diffusers.training_utils import (
     EMAModel,
     _collate_lora_metadata,
@@ -166,13 +179,14 @@ Ideogram 4.6 dev is trained on structured JSON captions, so for best results pas
 ## Use it with the [🧨 diffusers library](https://github.com/huggingface/diffusers)
 {inference_note}
 ```py
-from diffusers import Ideogram46Pipeline
+from diffusers import Ideogram46AutoBlocks
 import torch
 
-pipeline = Ideogram46Pipeline.from_pretrained("{base_model}", torch_dtype=torch.bfloat16)
+pipeline = Ideogram46AutoBlocks().init_pipeline("{base_model}")
+pipeline.load_components(torch_dtype=torch.bfloat16)
 pipeline.to('cuda')
 pipeline.load_lora_weights('{repo_id}', weight_name='pytorch_lora_weights.safetensors')
-image = pipeline('{card_prompt}').images[0]
+image = pipeline(prompt='{card_prompt}', output="images")[0]
 ```
 
 For more details, including weighting, merging and fusing LoRAs, check the [documentation on loading LoRAs in diffusers](https://huggingface.co/docs/diffusers/main/en/using-diffusers/loading_adapters)
@@ -218,10 +232,7 @@ def log_validation(
         f" {args.validation_prompt}."
     )
     # The base may be quantized (nf4): casting a quantized pipeline to a dtype is unsupported, and
-    # from_pretrained already loads the components in the right dtype, so we skip the dtype cast here.
-    # We move the whole pipeline to device rather than enable_model_cpu_offload(): the pipeline's
-    # encode_prompt reaches into the text-encoder submodules directly, so the offload hooks never fire
-    # and leave the encoder on CPU (device-mismatch on token embedding).
+    # the components are already loaded in the right dtype, so we skip the dtype cast here.
     pipeline = pipeline.to(accelerator.device)
     pipeline.set_progress_bar_config(disable=True)
 
@@ -269,7 +280,8 @@ def log_validation(
                 height=args.resolution,
                 width=args.resolution,
                 generator=generator,
-            ).images[0]
+                output="images",
+            )[0]
             images.append(image)
 
     for tracker in accelerator.trackers:
@@ -1260,7 +1272,7 @@ def save_ema_lora_weights(
         layers = {k: v.detach().cpu().clone() for k, v in get_peft_model_state_dict(transformer).items()}
     finally:
         ema_model.restore(params)
-    Ideogram46Pipeline.save_lora_weights(
+    Ideogram46ModularPipeline.save_lora_weights(
         save_directory=save_directory,
         transformer_lora_layers=layers,
         **_collate_lora_metadata({"transformer": transformer}),
@@ -1366,12 +1378,8 @@ def main(args):
             elif args.prior_generation_precision == "bf16":
                 torch_dtype = torch.bfloat16
 
-            pipeline = Ideogram46Pipeline.from_pretrained(
-                args.pretrained_model_name_or_path,
-                torch_dtype=torch_dtype,
-                revision=args.revision,
-                variant=args.variant,
-            )
+            pipeline = Ideogram46AutoBlocks().init_pipeline(args.pretrained_model_name_or_path)
+            pipeline.load_components(torch_dtype=torch_dtype, revision=args.revision, variant=args.variant)
             pipeline.set_progress_bar_config(disable=True)
 
             num_new_images = args.num_class_images - cur_class_images
@@ -1387,7 +1395,7 @@ def main(args):
                 sample_dataloader, desc="Generating class images", disable=not accelerator.is_local_main_process
             ):
                 with torch.autocast(device_type=accelerator.device.type, dtype=torch_dtype):
-                    images = pipeline(prompt=example["prompt"]).images
+                    images = pipeline(prompt=example["prompt"], output="images")
 
                 for i, image in enumerate(images):
                     hash_image = insecure_hashlib.sha1(image.tobytes()).hexdigest()
@@ -1408,14 +1416,17 @@ def main(args):
                 exist_ok=True,
             ).repo_id
 
-    # Initialize a text encoding pipeline and keep it to CPU for now.
-    text_encoding_pipeline = Ideogram46Pipeline.from_pretrained(
-        args.pretrained_model_name_or_path,
-        vae=None,
-        transformer=None,
-        scheduler=None,
-        revision=args.revision,
+    # Initialize a text encoding pipeline from the modular blocks that build the packed text conditioning, and keep
+    # it to CPU for now.
+    text_encoding_blocks = SequentialPipelineBlocks.from_blocks_dict(
+        {
+            "text_encoder": Ideogram46TextEncoderStep(),
+            "text_inputs": Ideogram46TextInputsStep(),
+            "prepare_additional_inputs": Ideogram46PrepareAdditionalInputsStep(),
+        }
     )
+    text_encoding_pipeline = text_encoding_blocks.init_pipeline(args.pretrained_model_name_or_path)
+    text_encoding_pipeline.load_components(revision=args.revision)
     tokenizer = text_encoding_pipeline.tokenizer
     text_encoder = text_encoding_pipeline.text_encoder
 
@@ -1646,7 +1657,7 @@ def main(args):
             if weights:
                 weights.pop()
 
-            Ideogram46Pipeline.save_lora_weights(
+            Ideogram46ModularPipeline.save_lora_weights(
                 output_dir,
                 transformer_lora_layers=transformer_lora_layers_to_save,
                 **_collate_lora_metadata(modules_to_save),
@@ -1670,7 +1681,7 @@ def main(args):
             )
             transformer_.add_adapter(transformer_lora_config)
 
-        lora_state_dict = Ideogram46Pipeline.lora_state_dict(input_dir)
+        lora_state_dict = Ideogram46ModularPipeline.lora_state_dict(input_dir)
 
         transformer_state_dict = {
             f"{k.replace('transformer.', '')}": v for k, v in lora_state_dict.items() if k.startswith("transformer.")
@@ -1819,97 +1830,65 @@ def main(args):
         num_workers=args.dataloader_num_workers,
     )
 
-    def compute_text_embeddings(prompt, grid_h, grid_w, text_encoding_pipeline, upsample=True):
-        # encode_prompt builds the full packed conditioning for the given image grid. Training is
-        # text-to-image only (no reference images), and the conditioning region is left-padded from its
-        # dynamic per-batch width to the fixed `--max_sequence_length` so bundles from different
-        # encode_prompt calls can be concatenated and the training loop can slice at a fixed offset.
+    def compute_text_embeddings(prompt, height, width, text_encoding_pipeline, upsample=True):
+        # The text encoding pipeline builds the full packed conditioning for the given image size. Training is
+        # text-to-image only (no reference images), and the conditioning region is left-padded to the fixed
+        # `--max_sequence_length` so bundles from different calls can be concatenated and the training loop can
+        # slice at a fixed offset.
         with torch.no_grad():
             if upsample and prompt_upsampler is not None:
                 # Ideogram46 is conditioned on a structured JSON caption; rewrite the caption(s) into that schema
                 # (matching the image aspect ratio) before encoding. Done once here, then cached.
-                prompt = upsample_prompts(prompt, height=grid_h * patch_pixels, width=grid_w * patch_pixels)
+                prompt = upsample_prompts(prompt, height=height, width=width)
             prompts = [prompt] if isinstance(prompt, str) else list(prompt)
-            prompt_embeds, _, position_ids, segment_ids, indicator, cond_len = text_encoding_pipeline.encode_prompt(
+            # The blocks divide the image size by the pipeline's own pixels per token, which is a default while the
+            # pipeline has no VAE; rescale so they get exactly this image's token grid.
+            pixels_per_token = text_encoding_pipeline.vae_scale_factor * text_encoding_pipeline.patch_size
+            prompt_embeds, position_ids, segment_ids, indicator = text_encoding_pipeline(
                 prompt=prompts,
-                reference_images=[[] for _ in prompts],
-                grid_h=grid_h,
-                grid_w=grid_w,
+                height=height // patch_pixels * pixels_per_token,
+                width=width // patch_pixels * pixels_per_token,
                 max_sequence_length=args.max_sequence_length,
-                device=accelerator.device,
-            )
+                output=["prompt_embeds", "position_ids", "segment_ids", "indicator"],
+            ).values()
+            # left-pad the conditioning region (everything before the image tokens) to `--max_sequence_length`
+            cond_len = position_ids.shape[1] - (height // patch_pixels) * (width // patch_pixels)
             pad_len = args.max_sequence_length - cond_len
-            batch_size = prompt_embeds.shape[0]
-            device = prompt_embeds.device
-            prompt_embeds = torch.cat(
-                [
-                    torch.zeros(
-                        batch_size, pad_len, prompt_embeds.shape[-1], dtype=prompt_embeds.dtype, device=device
-                    ),
-                    prompt_embeds,
-                ],
-                dim=1,
-            )
-            position_ids = torch.cat(
-                [torch.zeros(batch_size, pad_len, 3, dtype=position_ids.dtype, device=device), position_ids], dim=1
-            )
-            segment_ids = torch.cat(
-                [
-                    torch.full(
-                        (batch_size, pad_len), SEQUENCE_PADDING_INDICATOR, dtype=segment_ids.dtype, device=device
-                    ),
-                    segment_ids,
-                ],
-                dim=1,
-            )
-            indicator = torch.cat(
-                [
-                    torch.full(
-                        (batch_size, pad_len), SEQUENCE_PADDING_INDICATOR, dtype=indicator.dtype, device=device
-                    ),
-                    indicator,
-                ],
-                dim=1,
-            )
+            prompt_embeds = F.pad(prompt_embeds, (0, 0, pad_len, 0))
+            position_ids = F.pad(position_ids, (0, 0, pad_len, 0))
+            segment_ids = F.pad(segment_ids, (pad_len, 0), value=SEQUENCE_PADDING_INDICATOR)
+            indicator = F.pad(indicator, (pad_len, 0), value=SEQUENCE_PADDING_INDICATOR)
         return prompt_embeds, position_ids, segment_ids, indicator
 
-    def compute_reference_conditioning(prompts, reference_images, grid_h, grid_w, reference_encoding_pipeline):
-        # As compute_text_embeddings, plus each sample's reference images packed after its text by the pipeline's
-        # own encode_prompt, so the layout matches inference. Returns the four tensors of compute_text_embeddings
-        # and the reference-latent stream, all left-padded to `--max_sequence_length` conditioning tokens.
+    def compute_reference_conditioning(prompts, reference_images, height, width, reference_encoding_pipeline):
+        # As compute_text_embeddings, plus each sample's reference images packed after its text by the same modular
+        # blocks an edit runs, so the layout matches inference. Returns the four tensors of compute_text_embeddings
+        # and the reference-latent stream, with a conditioning region of `--max_sequence_length` tokens.
         with torch.no_grad():
-            prompt_embeds, reference_latents, position_ids, segment_ids, indicator, cond_len = (
-                reference_encoding_pipeline.encode_prompt(
-                    prompt=list(prompts),
-                    reference_images=reference_images,
-                    grid_h=grid_h,
-                    grid_w=grid_w,
-                    max_sequence_length=args.max_sequence_length,
-                    device=accelerator.device,
-                )
-            )
+            prompt_embeds, position_ids, segment_ids, indicator, reference_latents = reference_encoding_pipeline(
+                prompt=list(prompts),
+                reference_images=reference_images,
+                height=height,
+                width=width,
+                max_sequence_length=args.max_sequence_length,
+                output=["prompt_embeds", "position_ids", "segment_ids", "indicator", "reference_hidden_states"],
+            ).values()
+        # The blocks size the conditioning region for the batch; bring it to `--max_sequence_length`. A negative
+        # `pad_len` drops columns on the left, which must all be padding.
+        cond_len = position_ids.shape[1] - (height // patch_pixels) * (width // patch_pixels)
         pad_len = args.max_sequence_length - cond_len
-        if pad_len < 0:
-            raise ValueError(
-                f"caption plus reference tokens ({cond_len}) exceed --max_sequence_length={args.max_sequence_length}"
-            )
-        batch_size = prompt_embeds.shape[0]
-        device = prompt_embeds.device
-
-        def left_pad(tensor, value):
-            padding = torch.full((batch_size, pad_len, *tensor.shape[2:]), value, dtype=tensor.dtype, device=device)
-            return torch.cat([padding, tensor], dim=1)
-
+        if pad_len < 0 and (indicator[:, :-pad_len] != SEQUENCE_PADDING_INDICATOR).any():
+            raise ValueError(f"caption plus reference tokens exceed --max_sequence_length={args.max_sequence_length}")
         return (
-            left_pad(prompt_embeds, 0),
-            left_pad(position_ids, 0),
-            left_pad(segment_ids, SEQUENCE_PADDING_INDICATOR),
-            left_pad(indicator, SEQUENCE_PADDING_INDICATOR),
-            left_pad(reference_latents, 0),
+            F.pad(prompt_embeds, (0, 0, pad_len, 0)),
+            F.pad(position_ids, (0, 0, pad_len, 0)),
+            F.pad(segment_ids, (pad_len, 0), value=SEQUENCE_PADDING_INDICATOR),
+            F.pad(indicator, (pad_len, 0), value=SEQUENCE_PADDING_INDICATOR),
+            F.pad(reference_latents, (0, 0, pad_len, 0)),
         )
 
     def patchify_latents(z, patch_size):
-        """Inverse of Ideogram46Pipeline._decode (w/o the bn de-normalization): pack a VAE latent
+        """Inverse of the decode step's unpacking (w/o the bn de-normalization): pack a VAE latent
         (B, ae_channels, H, W) into the transformer's token layout (B, grid_h*grid_w, ae*patch**2)."""
         batch_size = z.shape[0]
         patch = patch_size
@@ -1932,20 +1911,19 @@ def main(args):
     # If no type of tuning is done on the text_encoder and custom instance prompts are NOT
     # provided (i.e. the --instance_prompt is used for all images), we encode the instance prompt once to avoid
     # the redundant encoding.
-    # The packed conditioning depends on the image grid, so for the single instance prompt we use the
-    # fixed training-resolution grid (single-bucket training).
-    static_grid_h = static_grid_w = args.resolution // patch_pixels
+    # The packed conditioning depends on the image size, so for the single instance prompt we use the
+    # fixed training resolution (single-bucket training).
     if not train_dataset.custom_instance_prompts:
-        with offload_models(text_encoding_pipeline, device=accelerator.device, offload=args.offload):
+        with offload_models(text_encoding_pipeline.text_encoder, device=accelerator.device, offload=args.offload):
             instance_bundle = compute_text_embeddings(
-                args.instance_prompt, static_grid_h, static_grid_w, text_encoding_pipeline
+                args.instance_prompt, args.resolution, args.resolution, text_encoding_pipeline
             )
 
     # Handle class prompt for prior-preservation.
     if args.with_prior_preservation:
-        with offload_models(text_encoding_pipeline, device=accelerator.device, offload=args.offload):
+        with offload_models(text_encoding_pipeline.text_encoder, device=accelerator.device, offload=args.offload):
             class_bundle = compute_text_embeddings(
-                args.class_prompt, static_grid_h, static_grid_w, text_encoding_pipeline
+                args.class_prompt, args.resolution, args.resolution, text_encoding_pipeline
             )
 
     # Init FSDP for text encoder
@@ -1960,7 +1938,7 @@ def main(args):
             fsdp_kwargs=fsdp_kwargs,
         )
 
-        text_encoding_pipeline.text_encoder = text_encoder_fsdp
+        text_encoding_pipeline.update_components(text_encoder=text_encoder_fsdp)
         dist.barrier()
 
     # If custom instance prompts are NOT provided (i.e. the instance prompt is used for all images),
@@ -1985,13 +1963,20 @@ def main(args):
         # The empty prompt's conditioning per image grid, for --caption_dropout_prob.
         empty_bundles = {}
         if has_references:
-            # Shares the text encoder, tokenizer and VAE; the transformer is only read for its config.
-            reference_encoding_pipeline = Ideogram46Pipeline(
-                scheduler=None,
+            # The modular blocks an edit runs before denoising. Shares the text encoder, tokenizer and VAE.
+            reference_encoding_blocks = SequentialPipelineBlocks.from_blocks_dict(
+                {
+                    "reference_image_encoder": Ideogram46ReferenceImageEncoderStep(),
+                    "text_encoder": Ideogram46ImageConditionedTextEncoderStep(),
+                    "text_inputs": Ideogram46TextInputsStep(),
+                    "prepare_additional_inputs": Ideogram46ImageConditionedPrepareAdditionalInputsStep(),
+                }
+            )
+            reference_encoding_pipeline = reference_encoding_blocks.init_pipeline()
+            reference_encoding_pipeline.update_components(
                 vae=vae,
                 text_encoder=text_encoding_pipeline.text_encoder,
                 tokenizer=text_encoding_pipeline.tokenizer,
-                transformer=transformer,
             )
         for batch in tqdm(train_dataloader, desc="Caching latents"):
             cache_keys.append(tuple(batch["indices"]))
@@ -2003,18 +1988,19 @@ def main(args):
                         )
                         latents_cache.append(vae.encode(batch["pixel_values"]).latent_dist)
                 if train_dataset.custom_instance_prompts:
-                    # grid for this batch's actual image size (drives the packed layout); each batch is a
-                    # single bucket, so this is correct under aspect-ratio bucketing.
-                    grid_h = batch["pixel_values"].shape[-2] // patch_pixels
-                    grid_w = batch["pixel_values"].shape[-1] // patch_pixels
+                    # this batch's actual image size (drives the packed layout); each batch is a single bucket,
+                    # so this is correct under aspect-ratio bucketing.
+                    height, width = batch["pixel_values"].shape[-2:]
                     if has_references:
-                        with offload_models(text_encoding_pipeline, device=accelerator.device, offload=args.offload):
+                        with offload_models(
+                            text_encoding_pipeline.text_encoder, device=accelerator.device, offload=args.offload
+                        ):
                             with offload_models(vae, device=accelerator.device, offload=args.offload):
                                 *bundle, reference_latents = compute_reference_conditioning(
                                     batch["prompts"],
                                     batch["reference_images"],
-                                    grid_h,
-                                    grid_w,
+                                    height,
+                                    width,
                                     reference_encoding_pipeline,
                                 )
                         assert not reference_latents[:, args.max_sequence_length :].any()
@@ -2024,10 +2010,12 @@ def main(args):
                             )
                         )
                     elif args.fsdp_text_encoder:
-                        bundle = compute_text_embeddings(batch["prompts"], grid_h, grid_w, text_encoding_pipeline)
+                        bundle = compute_text_embeddings(batch["prompts"], height, width, text_encoding_pipeline)
                     else:
-                        with offload_models(text_encoding_pipeline, device=accelerator.device, offload=args.offload):
-                            bundle = compute_text_embeddings(batch["prompts"], grid_h, grid_w, text_encoding_pipeline)
+                        with offload_models(
+                            text_encoding_pipeline.text_encoder, device=accelerator.device, offload=args.offload
+                        ):
+                            bundle = compute_text_embeddings(batch["prompts"], height, width, text_encoding_pipeline)
                     # prompt_embeds is zero past the conditioning region, i.e. at every image position (~1 GB per
                     # 1024px image in float32), so cache only the conditioning region; the training step re-pads it.
                     # Under --disable_training_autocast the forward casts it to weight_dtype anyway.
@@ -2035,13 +2023,15 @@ def main(args):
                     assert not prompt_embeds[:, args.max_sequence_length :].any()
                     cache_dtype = weight_dtype if args.disable_training_autocast else prompt_embeds.dtype
                     bundle_cache.append((prompt_embeds[:, : args.max_sequence_length].to(cache_dtype), *ids))
-                    if args.caption_dropout_prob > 0 and (grid_h, grid_w) not in empty_bundles:
-                        with offload_models(text_encoding_pipeline, device=accelerator.device, offload=args.offload):
+                    if args.caption_dropout_prob > 0 and (height, width) not in empty_bundles:
+                        with offload_models(
+                            text_encoding_pipeline.text_encoder, device=accelerator.device, offload=args.offload
+                        ):
                             # The dropped caption stays empty: it is the unconditional input, never upsampled.
                             empty_embeds, *empty_ids = compute_text_embeddings(
-                                [""], grid_h, grid_w, text_encoding_pipeline, upsample=False
+                                [""], height, width, text_encoding_pipeline, upsample=False
                             )
-                        empty_bundles[(grid_h, grid_w)] = (
+                        empty_bundles[(height, width)] = (
                             empty_embeds[:, : args.max_sequence_length].to(cache_dtype),
                             *empty_ids,
                         )
@@ -2073,7 +2063,7 @@ def main(args):
     # progresses. Upsample the validation prompt once here (while the enhancer is still loaded) so
     # validation matches the training conditioning distribution.
     if prompt_upsampler is not None and args.validation_prompt is not None:
-        # The upsampler returns a list; keep validation_prompt a str so downstream (tracker hparams, encode_prompt)
+        # The upsampler returns a list; keep validation_prompt a str so downstream (tracker hparams, validation)
         # handles it as a single prompt.
         args.validation_prompt = upsample_prompts(
             args.validation_prompt, height=args.resolution, width=args.resolution
@@ -2220,9 +2210,8 @@ def main(args):
                     cond_embeds, position_ids, segment_ids, indicator = bundle_cache[cache_step]
                     if args.caption_dropout_prob > 0:
                         # Each dropped sample gets the empty prompt's whole packed row (embeds and ids), built for
-                        # this grid, exactly what the pipeline feeds for an empty (negative) prompt.
-                        grid = tuple(s // patch_pixels for s in batch["pixel_values"].shape[-2:])
-                        empty = empty_bundles[grid]
+                        # this image size, exactly what the pipeline feeds for an empty (negative) prompt.
+                        empty = empty_bundles[tuple(batch["pixel_values"].shape[-2:])]
                         drop = torch.rand(cond_embeds.shape[0], device=cond_embeds.device) < args.caption_dropout_prob
                         cond_embeds, position_ids, segment_ids, indicator = (
                             torch.where(drop.view(-1, *([1] * (t.dim() - 1))), e.to(t.device), t)
@@ -2250,7 +2239,7 @@ def main(args):
 
                 # Pack the VAE latent into the transformer's token layout, then bn-normalize.
                 # The packed conditioning (prompt_embeds + position/segment/indicator) was built for this
-                # same grid by encode_prompt, so the sequence lengths line up.
+                # same grid by the encoding blocks, so the sequence lengths line up.
                 image_height = model_input.shape[-2] * vae_scale_factor
                 image_width = model_input.shape[-1] * vae_scale_factor
                 model_input = patchify_latents(model_input, patch_size)  # (B, grid_h*grid_w, latent_dim)
@@ -2436,13 +2425,14 @@ def main(args):
             if args.validation_prompt is not None and epoch % args.validation_epochs == 0:
                 # create pipeline
                 # With --upsample_prompt the validation prompt was upsampled once already; don't upsample it again.
-                pipeline = Ideogram46Pipeline.from_pretrained(
-                    args.pretrained_model_name_or_path,
-                    transformer=unwrap_model(transformer),
+                pipeline = Ideogram46AutoBlocks().init_pipeline(args.pretrained_model_name_or_path)
+                pipeline.load_components(
+                    names=["vae", "text_encoder", "tokenizer", "scheduler"],
                     revision=args.revision,
                     variant=args.variant,
                     torch_dtype=weight_dtype,
                 )
+                pipeline.update_components(transformer=unwrap_model(transformer))
                 images = log_validation(
                     pipeline=pipeline,
                     args=args,
@@ -2495,7 +2485,7 @@ def main(args):
 
         modules_to_save["transformer"] = transformer
 
-        Ideogram46Pipeline.save_lora_weights(
+        Ideogram46ModularPipeline.save_lora_weights(
             save_directory=args.output_dir,
             transformer_lora_layers=transformer_lora_layers,
             **_collate_lora_metadata(modules_to_save),
@@ -2509,18 +2499,14 @@ def main(args):
         run_validation = (args.validation_prompt and args.num_validation_images > 0) or (args.final_validation_prompt)
         should_run_final_inference = not args.skip_final_inference and run_validation
         if should_run_final_inference:
-            pipeline = Ideogram46Pipeline.from_pretrained(
-                args.pretrained_model_name_or_path,
-                revision=args.revision,
-                variant=args.variant,
-                torch_dtype=weight_dtype,
-            )
+            pipeline = Ideogram46AutoBlocks().init_pipeline(args.pretrained_model_name_or_path)
+            pipeline.load_components(revision=args.revision, variant=args.variant, torch_dtype=weight_dtype)
             if fp8_is_sdnq:
                 # A freshly-loaded SDNQ fp8 base can't run plain inference (no fp8 `addmm` kernel), so
                 # dequantize it to bf16 for the final validation before loading the trained LoRA on top.
                 from sdnq.quantizer import dequantize_sdnq_model
 
-                pipeline.transformer = dequantize_sdnq_model(pipeline.transformer)
+                pipeline.update_components(transformer=dequantize_sdnq_model(pipeline.transformer))
             # load attention processors
             pipeline.load_lora_weights(args.output_dir)
 

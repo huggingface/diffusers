@@ -600,11 +600,25 @@ class Ideogram46PipelineTests(unittest.TestCase):
         self.assertEqual(np.asarray(image).shape, (1, 37, 70, 3))
         self.assertTrue(np.allclose(np.asarray(image), expected, atol=1e-4))
 
-    def test_modular_edit_takes_a_single_prompt(self):
-        modular_pipe = self._modular_pipe(_get_dummy_components())
-        inputs = _get_dummy_inputs(prompt=["a", "b"], reference_images=[PIL.Image.new("RGB", (32, 32))])
-        with self.assertRaisesRegex(ValueError, "single prompt"):
-            modular_pipe(**inputs, output="images")
+    def test_modular_pipeline_matches_pipeline_with_reference_images_per_prompt(self):
+        components = _get_dummy_components()
+        pipe = Ideogram46Pipeline(**components).to(torch_device)
+        pipe.set_progress_bar_config(disable=True)
+        first = PIL.Image.fromarray(np.random.RandomState(0).randint(0, 255, (32, 48, 3), dtype=np.uint8))
+        second = PIL.Image.fromarray(np.random.RandomState(1).randint(0, 255, (64, 32, 3), dtype=np.uint8))
+        # Each prompt has its own references, with a different number of reference tokens.
+        inputs = {
+            "prompt": ["make the dog red", "a cat in a hat"],
+            "num_images_per_prompt": 2,
+            "reference_images": [[first, second], [second]],
+        }
+        expected = pipe(**_get_dummy_inputs(**inputs)).images
+
+        modular_pipe = self._modular_pipe(components, pipe.image_processor)
+        image = modular_pipe(**_get_dummy_inputs(**inputs), output="images")
+
+        self.assertEqual(np.asarray(image).shape, (4, 16, 16, 3))
+        self.assertTrue(np.allclose(np.asarray(image), expected, atol=1e-4))
 
     def test_modular_edit_needs_reference_images(self):
         modular_pipe = self._modular_pipe(_get_dummy_components())

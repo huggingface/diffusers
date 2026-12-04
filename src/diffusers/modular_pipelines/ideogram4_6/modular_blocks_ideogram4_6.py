@@ -54,7 +54,8 @@ class Ideogram46AutoReferenceImageEncoderStep(AutoPipelineBlocks):
 
       Inputs:
           reference_images (`list`, *optional*):
-              The reference images of the edit, a list of PIL images.
+              The reference images of the edit: a list of PIL images shared by every prompt, or one list of PIL images
+              per prompt.
           height (`int`, *optional*):
               The height in pixels of the generated image.
           width (`int`, *optional*):
@@ -62,7 +63,8 @@ class Ideogram46AutoReferenceImageEncoderStep(AutoPipelineBlocks):
 
       Outputs:
           reference_latents (`list`):
-              The normalized latents of each reference image, one (1, C, H, W) tensor per image.
+              The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list when the
+              prompts share the references, one list per prompt otherwise.
           height (`int`):
               Output height (from the references if not given).
           width (`int`):
@@ -156,15 +158,15 @@ class Ideogram46AutoTextEncoderStep(AutoPipelineBlocks):
 
       Inputs:
           prompt (`str`):
-              The edit prompt (a single one).
+              The prompt or prompts to guide image generation.
           max_sequence_length (`int`, *optional*, defaults to 2048):
               Maximum sequence length for prompt encoding.
 
       Outputs:
           text_features (`Tensor`):
-              Text features (1, max_sequence_length, llm_features_dim), padding zeroed.
+              Per-prompt text features (B, max_sequence_length, llm_features_dim), padding zeroed.
           text_lengths (`list`):
-              The real text-token count, used to lay out the packed sequence.
+              Per-prompt real text-token counts, used to lay out the packed sequence.
     """
 
     model_name = "ideogram4_6"
@@ -305,8 +307,8 @@ class Ideogram46ImageConditionedCoreDenoiseStep(SequentialPipelineBlocks):
           alpha (`float`, *optional*, defaults to 0.25):
               Strength of the resolution shift of the schedule mean.
           reference_latents (`list`):
-              The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference
-              image encoder.
+              The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
+              per image: a flat list when the prompts share the references, one list per prompt otherwise.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 
@@ -365,8 +367,8 @@ class Ideogram46AutoCoreDenoiseStep(AutoPipelineBlocks):
           alpha (`float`, *optional*, defaults to 0.25):
               Strength of the resolution shift of the schedule mean.
           reference_latents (`list`, *optional*):
-              The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference
-              image encoder.
+              The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
+              per image: a flat list when the prompts share the references, one list per prompt otherwise.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 
@@ -504,13 +506,14 @@ class Ideogram46AutoBlocks(SequentialPipelineBlocks):
 
       Inputs:
           reference_images (`list`, *optional*):
-              The reference images of the edit, a list of PIL images.
+              The reference images of the edit: a list of PIL images shared by every prompt, or one list of PIL images
+              per prompt.
           height (`int`, *optional*):
               The height in pixels of the generated image.
           width (`int`, *optional*):
               The width in pixels of the generated image.
           prompt (`str`):
-              The edit prompt (a single one).
+              The prompt or prompts to guide image generation.
           max_sequence_length (`int`, *optional*, defaults to 2048):
               Maximum sequence length for prompt encoding.
           num_images_per_prompt (`int`, *optional*, defaults to 1):
@@ -528,8 +531,8 @@ class Ideogram46AutoBlocks(SequentialPipelineBlocks):
           alpha (`float`, *optional*, defaults to 0.25):
               Strength of the resolution shift of the schedule mean.
           reference_latents (`list`, *optional*):
-              The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference
-              image encoder.
+              The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
+              per image: a flat list when the prompts share the references, one list per prompt otherwise.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
           output_type (`str`, *optional*, defaults to pil):
