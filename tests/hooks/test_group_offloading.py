@@ -715,7 +715,11 @@ class DummyModelWithStandaloneBatchNorm(ModelMixin):
         x = self.linear_1(x)
         for block in self.blocks:
             x = block(x)
-        return self.linear_2(x)
+        x = self.linear_2(x)
+        # Read the running statistics directly instead of calling `self.bn`, like the FLUX.2 pipelines do.
+        mean = self.bn.running_mean.to(x.device, x.dtype)
+        var = self.bn.running_var.to(x.device, x.dtype)
+        return (x - mean) / torch.sqrt(var + self.bn.eps)
 
 
 @require_torch_accelerator
@@ -742,11 +746,12 @@ class TestDirectBufferAccessGroupOffload:
         self, offload_type: str, use_stream: bool, offload_to_disk: bool, tmp_path
     ):
         """Buffers read directly, without calling the forward of the module that owns them, must hold their real
-        values while offloaded.
+        values while offloaded, and the outputs must match the model without offloading.
         """
         if use_stream and torch.device(torch_device).type not in ["cuda", "xpu"]:
             pytest.skip("Test requires a CUDA or XPU device for streams.")
 
+        model_ref = self.get_model().to(torch_device)
         model = self.get_model()
         running_mean = model.bn.running_mean.clone()
         running_var = model.bn.running_var.clone()
@@ -761,7 +766,9 @@ class TestDirectBufferAccessGroupOffload:
 
         x = torch.randn(4, self.in_features).to(torch_device)
         with torch.no_grad():
+            out_ref = model_ref(x)
             for _ in range(2):
-                model(x)
+                out = model(x)
                 assert torch.equal(model.bn.running_mean.cpu(), running_mean)
                 assert torch.equal(model.bn.running_var.cpu(), running_var)
+                assert torch.allclose(out_ref, out, atol=1e-5), "Outputs do not match with and without offloading."
