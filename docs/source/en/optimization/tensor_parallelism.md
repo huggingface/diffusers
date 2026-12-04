@@ -81,6 +81,87 @@ Loading with `parallel_config` is faster and uses less CPU memory per rank than 
 | 4 | `from_pretrained(parallel_config=...)` | 12.5s | 6.8GB |
 | 4 | `from_pretrained` + `enable_parallelism` | 30.4s | 64.1GB |
 
+## Combine with context parallelism
+
+Tensor parallelism shards the weights, and context parallelism splits the sequence. When a model's weights don't fit on one device and its sequence is too long for one device's attention, you need both, because neither one splits what the other does.
+
+Set both in one [`ParallelConfig`]. [`~ModelMixin.enable_parallelism`] (or `from_pretrained(..., parallel_config=...)`) builds a single device mesh with a dimension for each, `("tp", "ring", "ulysses")`, so the communication for each strategy stays inside its own process group. The model must define both a `_tp_plan` and a `_cp_plan`. Both [Ring Attention](./context_parallelism#ring-attention) (`ring_degree`) and [Ulysses Attention](./context_parallelism#ulysses-attention) (`ulysses_degree`) work with tensor parallelism.
+
+The example below needs 8 GPUs: `tp_degree` × `ulysses_degree` = 4 × 2.
+
+```py
+import os
+import torch
+from torch import distributed as dist
+from diffusers import (
+    ContextParallelConfig,
+    DiffusionPipeline,
+    Flux2Transformer2DModel,
+    ParallelConfig,
+    TensorParallelConfig,
+)
+
+def main():
+    dist.init_process_group(backend="nccl")
+    rank = dist.get_rank()
+    # torchrun sets LOCAL_RANK to this process's GPU index on its node
+    device = torch.device(f"cuda:{int(os.environ['LOCAL_RANK'])}")
+    torch.cuda.set_device(device)
+
+    # Each weight is sharded 4 ways, and each shard's sequence is split 2 ways with Ulysses.
+    transformer = Flux2Transformer2DModel.from_pretrained(
+        "black-forest-labs/FLUX.2-dev",
+        subfolder="transformer",
+        dtype=torch.bfloat16,
+        parallel_config=ParallelConfig(
+            tensor_parallel_config=TensorParallelConfig(tp_degree=4),
+            context_parallel_config=ContextParallelConfig(ulysses_degree=2),
+        ),
+    )
+
+    pipe = DiffusionPipeline.from_pretrained(
+        "black-forest-labs/FLUX.2-dev", transformer=transformer, dtype=torch.bfloat16
+    )
+    # As with tensor parallelism alone, move the other components individually, not with `pipe.to(device)`.
+    pipe.text_encoder.to(device)
+    pipe.vae.to(device)
+
+    generator = torch.Generator().manual_seed(42)
+    image = pipe(prompt="a cat holding a sign that says hello", generator=generator).images[0]
+    if rank == 0:
+        image.save("output.png")
+    dist.destroy_process_group()
+
+if __name__ == "__main__":
+    main()
+```
+
+Save the script as `tp_cp_flux2.py` and launch it with `torchrun`.
+
+```shell
+torchrun --nproc-per-node 8 tp_cp_flux2.py
+```
+
+`from_pretrained` and `enable_parallelism` check the degrees before sharding any weights. [`ParallelConfig`] also checks the world size when you create it, if `torch.distributed` is already initialized.
+
+- `tp_degree` × `ring_degree` × `ulysses_degree` must not exceed the world size.
+- Ulysses splits the heads that TP left on each rank, so `num_attention_heads` must be divisible by `tp_degree` × `ulysses_degree`. Ring attention doesn't touch the head dimension, so with `ring_degree` only `tp_degree` has to divide the head count. If the heads don't divide evenly and `ring_degree` is 1, pass `ulysses_anything=True` to pad the head dimension instead. `tp_degree` still has to divide the head count.
+
+The default mesh puts `"tp"` outermost, so each Ulysses group is a run of consecutive ranks. To use a different layout, for example to keep TP inside one NVLink domain on multi-node CUDA, build a mesh with `"tp"`, `"ring"`, and `"ulysses"` dimensions and pass it as `mesh=` on either config. The default layout suits runtimes like AWS Neuron, which only accept contiguous replica groups for all-to-all but tolerate strided groups for the all-reduce that TP needs. Only one axis of the mesh can be contiguous.
+
+Which degree to raise first depends on what you are short of. Tensor parallelism lowers weight memory. Context parallelism lowers activation memory and latency, but leaves each device's share of the weights unchanged. For example, [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) (a 33B audio-video DiT, 56 heads) was loaded in bf16 with `from_pretrained(..., parallel_config=...)` and denoised at 1344×768 and 124 frames, on 8 H200 GPUs connected with NVLink and on 8 RTX PRO 6000 GPUs connected over PCIe. Memory is the same on both, and was measured with `torch.cuda.max_memory_allocated` during denoising:
+
+| GPUs | config | weights / GPU | peak memory / GPU | s / step (H200) | s / step (RTX PRO 6000) |
+|---|---|---|---|---|---|
+| 4 | TP=4 | 15.59 GiB | 19.1 GiB | 2.02 | 5.08 |
+| 8 | TP=8 | 7.87 GiB | 11.3 GiB | 1.18 | 4.18 |
+| 8 | TP=4 × Ulysses=2 | 15.59 GiB | 17.9 GiB | 1.07 | 3.51 |
+| 8 | TP=2 × Ulysses=4\* | 31.03 GiB | 33.0 GiB | 1.01 | 2.58 |
+
+\* 56 heads split over TP=2 leaves 28 per rank, which Ulysses=4 does not divide evenly, so this row sets `ulysses_anything=True`.
+
+On the same 8 GPUs, moving degree from TP to context parallelism makes each step faster but raises the memory per GPU. The difference is larger over PCIe, where TP's per-layer all-reduce costs more: TP=2 × Ulysses=4 is 1.6× faster than TP=8 on the RTX PRO 6000 GPUs, and 1.2× faster on the H200 GPUs. Use the smallest `tp_degree` that fits the weights in memory, and the remaining devices for context parallelism. Once the head count caps `tp_degree`, raise the context parallel degree to use more devices.
+
 ## Limitations
 
 Tensor parallelism doesn't work with some loading options and features, and you can't save a sharded model.

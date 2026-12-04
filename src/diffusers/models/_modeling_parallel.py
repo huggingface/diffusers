@@ -198,7 +198,8 @@ class TensorParallelConfig:
 @dataclass
 class ParallelConfig:
     """
-    Configuration for applying different parallelisms.
+    Both `enable_parallelism` and `from_pretrained(..., parallel_config=...)` can combine tensor and context
+    parallelism. Each uses its own process groups on a shared `("tp", "ring", "ulysses")` device mesh.
 
     Args:
         context_parallel_config (`ContextParallelConfig`, *optional*):
@@ -216,11 +217,40 @@ class ParallelConfig:
     _mesh: torch.distributed.device_mesh.DeviceMesh = None
 
     def __post_init__(self):
-        if self.context_parallel_config is not None and self.tensor_parallel_config is not None:
+        if self.context_parallel_config is None and self.tensor_parallel_config is None:
             raise ValueError(
-                "Combining context parallelism and tensor parallelism in a single `ParallelConfig` is not supported. "
-                "Please specify only one of `context_parallel_config` or `tensor_parallel_config`."
+                "A `ParallelConfig` must specify at least one of `context_parallel_config` or "
+                "`tensor_parallel_config`."
             )
+
+        if self._is_combined:
+            cp_config, tp_config = self.context_parallel_config, self.tensor_parallel_config
+            mesh = cp_config.mesh or tp_config.mesh
+            if mesh is not None:
+                dim_names = mesh.mesh_dim_names
+                missing = [d for d in ("ring", "ulysses", "tp") if dim_names is None or d not in dim_names]
+                if missing:
+                    raise ValueError(
+                        f"Combining context and tensor parallelism requires a device mesh with 'ring', 'ulysses' and "
+                        f"'tp' dimensions, but {missing} {'is' if len(missing) == 1 else 'are'} missing (got "
+                        f"{dim_names}). Leave `mesh` unset to have it built from `ring_degree`/`ulysses_degree`/"
+                        f"`tp_degree`."
+                    )
+            elif dist.is_available() and dist.is_initialized():
+                # Without a process group the world size is unknown, and `init_device_mesh` raises later instead.
+                world_size = dist.get_world_size()
+                requested = cp_config.ring_degree * cp_config.ulysses_degree * tp_config.tp_degree
+                if requested > world_size:
+                    raise ValueError(
+                        f"Combining context and tensor parallelism needs `ring_degree` ({cp_config.ring_degree}) * "
+                        f"`ulysses_degree` ({cp_config.ulysses_degree}) * `tp_degree` ({tp_config.tp_degree}) = "
+                        f"{requested} devices, which exceeds the world size ({world_size})."
+                    )
+
+    @property
+    def _is_combined(self) -> bool:
+        """Whether both context and tensor parallelism are requested, i.e. they must share one mesh."""
+        return self.context_parallel_config is not None and self.tensor_parallel_config is not None
 
     def setup(
         self,
@@ -234,10 +264,16 @@ class ParallelConfig:
         self._world_size = world_size
         self._device = device
         self._mesh = mesh
+
+        cp_mesh = tp_mesh = mesh
+        if self._is_combined:
+            # CP selects its axes in setup. TP takes a one-dimensional submesh.
+            tp_mesh = mesh["tp"]
+
         if self.context_parallel_config is not None:
-            self.context_parallel_config.setup(rank, world_size, device, mesh)
+            self.context_parallel_config.setup(rank, world_size, device, cp_mesh)
         if self.tensor_parallel_config is not None:
-            self.tensor_parallel_config.setup(rank, world_size, device, mesh)
+            self.tensor_parallel_config.setup(rank, world_size, device, tp_mesh)
 
 
 @dataclass(frozen=True)
