@@ -32,6 +32,7 @@ else:
         "PipelineState",
         "BlockState",
     ]
+    _import_structure["step_callback"] = ["insert_step_callback"]
     _import_structure["modular_pipeline_utils"] = [
         "ComponentSpec",
         "ConfigSpec",
@@ -172,6 +173,10 @@ else:
         "PH3ImageBlocks",
         "PH3ImageModularPipeline",
     ]
+    _import_structure["p_image_oss"] = [
+        "PImageOSSBlocks",
+        "PImageOSSModularPipeline",
+    ]
     _import_structure["pika_h3_flex"] = [
         "PikaH3FlexBlocks",
         "PikaH3FlexModularPipeline",
@@ -271,6 +276,10 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PH3ImageBlocks,
             PH3ImageModularPipeline,
         )
+        from .p_image_oss import (
+            PImageOSSBlocks,
+            PImageOSSModularPipeline,
+        )
         from .pan2 import PAN2Blocks, PAN2ModularPipeline, PAN2SafetyChecker
         from .pika_h3_flex import (
             PikaH3FlexBlocks,
@@ -294,6 +303,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         )
         from .stable_diffusion_3 import StableDiffusion3AutoBlocks, StableDiffusion3ModularPipeline
         from .stable_diffusion_xl import StableDiffusionXLAutoBlocks, StableDiffusionXLModularPipeline
+        from .step_callback import insert_step_callback
         from .wan import (
             Wan22Blocks,
             Wan22Image2VideoBlocks,
