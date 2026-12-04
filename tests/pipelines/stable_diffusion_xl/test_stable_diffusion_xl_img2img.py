@@ -215,6 +215,32 @@ class TestStableDiffusionXLImg2ImgPipeline(StableDiffusionXLImg2ImgPipelineTeste
         # fmt: on
         assert_tensors_close(image[0, -1, -3:, -3:].flatten(), expected_slice, atol=1e-2)
 
+    @pytest.mark.parametrize("num_inference_steps,strength", [(1, 0.8), (10, 0.05), (10, 0.0)])
+    def test_stable_diffusion_xl_img2img_empty_timesteps_raises(self, num_inference_steps, strength):
+        sd_pipe = self.get_pipeline()
+        inputs = self.get_dummy_inputs()
+        inputs["num_inference_steps"] = num_inference_steps
+        inputs["strength"] = strength
+        with pytest.raises(ValueError, match="The timestep schedule is empty"):
+            sd_pipe(**inputs)
+
+    def test_stable_diffusion_xl_img2img_single_step_full_strength(self):
+        sd_pipe = self.get_pipeline()
+        inputs = self.get_dummy_inputs()
+        inputs["num_inference_steps"] = 1
+        inputs["strength"] = 1.0
+        image = sd_pipe(**inputs).images
+        assert image.shape == (1, 3, 32, 32)
+
+    def test_stable_diffusion_xl_img2img_denoising_start_empty_timesteps_raises(self):
+        sd_pipe = self.get_pipeline()
+        inputs = self.get_dummy_inputs()
+        inputs["strength"] = 1.0
+        inputs["denoising_start"] = 0.9
+        inputs["timesteps"] = [500]
+        with pytest.raises(ValueError, match="The timestep schedule is empty"):
+            sd_pipe(**inputs)
+
     def test_stable_diffusion_xl_img2img_euler_lcm(self):
         # Run on CPU: the expected slice below is CPU-specific.
         sd_pipe = self.get_pipeline(**self.get_dummy_components(time_cond_proj_dim=256))
