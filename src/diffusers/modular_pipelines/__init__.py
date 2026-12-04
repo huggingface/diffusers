@@ -92,6 +92,7 @@ else:
         "Ideogram4AutoBlocks",
         "Ideogram4ModularPipeline",
     ]
+    _import_structure["kandinsky_imagesr"] = ["KandinskyImageSRBlocks", "KandinskyImageSRModularPipeline"]
     _import_structure["kandinsky_s2v"] = [
         "KandinskyS2VAutoBlocks",
         "KandinskyS2VDistilledAutoBlocks",
@@ -235,6 +236,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             Ideogram4AutoBlocks,
             Ideogram4ModularPipeline,
         )
+        from .kandinsky_imagesr import KandinskyImageSRBlocks, KandinskyImageSRModularPipeline
         from .kandinsky_s2v import (
             KandinskyS2VAutoBlocks,
             KandinskyS2VDistilledAutoBlocks,
