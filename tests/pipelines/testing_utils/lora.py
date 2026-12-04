@@ -707,7 +707,7 @@ class LoraTesterMixin(BaseLoraTesterMixin, BasePipelineOutputMixin):
         adapter_names = ["adapter-1", "adapter-2"]
         adapted = self.add_adapters_to_pipeline(pipe, adapter_name=adapter_names[0])
         self.add_adapters_to_pipeline(pipe, adapter_name=adapter_names[1])
-        component_weights = dict.fromkeys(adapted, weight)
+        component_weights = {name: weight for name in adapted}
 
         pipe.set_adapters(adapter_names, [component_weights.copy() for _ in adapter_names])
         expected_output = self.run_pipe(pipe)
