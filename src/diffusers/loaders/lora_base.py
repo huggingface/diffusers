@@ -278,6 +278,25 @@ def _get_lora_adapter_metadata(state_dict):
     return json.loads(raw) if raw else None
 
 
+def _fetch_state_dict_and_metadata(pretrained_model_name_or_path_or_dict, load_kwargs, *, metadata=None):
+    use_safetensors = load_kwargs.get("use_safetensors")
+    state_dict = _fetch_state_dict(
+        pretrained_model_name_or_path_or_dict,
+        weight_name=load_kwargs.get("weight_name"),
+        use_safetensors=True if use_safetensors is None else use_safetensors,
+        local_files_only=load_kwargs.get("local_files_only"),
+        cache_dir=load_kwargs.get("cache_dir"),
+        force_download=load_kwargs.get("force_download", False),
+        proxies=load_kwargs.get("proxies"),
+        token=load_kwargs.get("token"),
+        revision=load_kwargs.get("revision"),
+        subfolder=load_kwargs.get("subfolder"),
+        user_agent={"file_type": "attn_procs_weights", "framework": "pytorch"},
+        allow_pickle=use_safetensors is None,
+    )
+    return state_dict, metadata or _get_lora_adapter_metadata(state_dict)
+
+
 def _best_guess_weight_name(
     pretrained_model_name_or_path_or_dict, file_extension=".safetensors", local_files_only=False
 ):
