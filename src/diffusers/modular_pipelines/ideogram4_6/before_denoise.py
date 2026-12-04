@@ -666,10 +666,9 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
               Batch-expanded text-token counts.
           batch_size (`int`):
               Effective batch size.
-          reference_latents (`Tensor`):
-              Packed reference latents (num_reference_tokens, ref_dim) from the reference image encoder.
-          reference_grids (`list`):
-              The token grid (grid_h, grid_w) of each reference image, from the reference image encoder.
+          reference_latents (`list`):
+              The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference
+              image encoder.
 
       Outputs:
           prompt_embeds (`Tensor`):
@@ -717,14 +716,8 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
             InputParam(
                 name="reference_latents",
                 required=True,
-                type_hint=torch.Tensor,
-                description="Packed reference latents (num_reference_tokens, ref_dim) from the reference image encoder.",
-            ),
-            InputParam(
-                name="reference_grids",
-                required=True,
-                type_hint=list,
-                description="The token grid (grid_h, grid_w) of each reference image, from the reference image encoder.",
+                type_hint=list[torch.Tensor],
+                description="The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference image encoder.",
             ),
         ]
 
@@ -815,16 +808,27 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
 
         text_features = block_state.text_features
         batch_size = block_state.batch_size
-        reference_latents = block_state.reference_latents
+
+        # Pack each reference's latent grid into tokens; its token grid follows from the latent's shape.
+        reference_patch_size = components.reference_patch_size
+        packed_latents, grids = [], []
+        for z in block_state.reference_latents:
+            _, ae_channels, latent_h, latent_w = z.shape
+            ref_h = latent_h // reference_patch_size
+            ref_w = latent_w // reference_patch_size
+            z = z.view(1, ae_channels, ref_h, reference_patch_size, ref_w, reference_patch_size)
+            # (patch row, patch col, channel) fastest-last, matching the packed output-image latent layout.
+            z = z.permute(0, 2, 4, 3, 5, 1).reshape(ref_h * ref_w, ae_channels * reference_patch_size**2)
+            packed_latents.append(z)
+            grids.append((ref_h, ref_w))
+        reference_latents = torch.cat(packed_latents)
         num_ref = reference_latents.shape[0]
-        if num_ref != sum(h * w for h, w in block_state.reference_grids):
-            raise ValueError("`reference_latents` and `reference_grids` describe different numbers of tokens.")
 
         # Layout: [pad][text][reference latents][image]. The text features are already left-padded, so the
         # conditioning region is the padded text followed by the reference tokens.
         max_text_tokens = text_features.shape[1]
         cond_len = max_text_tokens + num_ref
-        reference_grids = [block_state.reference_grids for _ in range(batch_size)]
+        reference_grids = [grids for _ in range(batch_size)]
         position_ids, segment_ids, indicator = self._prepare_ids(
             block_state.text_lengths, reference_grids, grid_h, grid_w, cond_len, device
         )

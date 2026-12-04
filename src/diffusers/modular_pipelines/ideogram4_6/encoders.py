@@ -282,7 +282,7 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
 # auto_docstring
 class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
     """
-    Step that VAE-encodes the reference images of an edit into packed reference-latent tokens. Without `height` and
+    Step that VAE-encodes the reference images of an edit into normalized reference latents. Without `height` and
     `width`, the output gets the size of the first reference image: it is generated at that size snapped to the
     reference token grid and resized back by the decode step.
 
@@ -298,10 +298,8 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
               The width in pixels of the generated image.
 
       Outputs:
-          reference_latents (`Tensor`):
-              Packed reference latents of all reference images (num_reference_tokens, ref_dim).
-          reference_grids (`list`):
-              The token grid (grid_h, grid_w) of each reference image.
+          reference_latents (`list`):
+              The normalized latents of each reference image, one (1, C, H, W) tensor per image.
           height (`int`):
               Output height (from the references if not given).
           width (`int`):
@@ -312,13 +310,12 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
 
     model_name = "ideogram4_6"
 
-    reference_patch_size = 4
     max_reference_tokens = 20480
 
     @property
     def description(self) -> str:
         return (
-            "Step that VAE-encodes the reference images of an edit into packed reference-latent tokens. Without "
+            "Step that VAE-encodes the reference images of an edit into normalized reference latents. Without "
             "`height` and `width`, the output gets the size of the first reference image: it is generated at that "
             "size snapped to the reference token grid and resized back by the decode step."
         )
@@ -353,13 +350,8 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
         return [
             OutputParam(
                 name="reference_latents",
-                type_hint=torch.Tensor,
-                description="Packed reference latents of all reference images (num_reference_tokens, ref_dim).",
-            ),
-            OutputParam(
-                name="reference_grids",
-                type_hint=list,
-                description="The token grid (grid_h, grid_w) of each reference image.",
+                type_hint=list[torch.Tensor],
+                description="The normalized latents of each reference image, one (1, C, H, W) tensor per image.",
             ),
             OutputParam(name="height", type_hint=int, description="Output height (from the references if not given)."),
             OutputParam(name="width", type_hint=int, description="Output width (from the references if not given)."),
@@ -412,11 +404,10 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
         vae: AutoencoderKLFlux2,
         image_processor: VaeImageProcessor,
         patch_size: int,
-        reference_patch_size: int,
         device: torch.device,
-    ) -> tuple[torch.Tensor, tuple[int, int]]:
-        """Encode one reference image, already snapped to the reference token grid, into packed reference-latent
-        tokens plus its token grid."""
+    ) -> torch.Tensor:
+        """Encode one reference image, already snapped to the reference token grid, into normalized latents
+        (1, C, H, W)."""
         pixel_values = image_processor.preprocess(image).to(device=device, dtype=vae.dtype)
         z = vae.encode(pixel_values).latent_dist.mode().to(torch.float32)
 
@@ -430,13 +421,7 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
         _, _, latent_h, latent_w = z.shape
         tiles = (1, latent_h // patch_size, latent_w // patch_size)
         z = (z - shift.repeat(tiles)) / scale.repeat(tiles)
-
-        grid_h = latent_h // reference_patch_size
-        grid_w = latent_w // reference_patch_size
-        z = z.view(1, ae_channels, grid_h, reference_patch_size, grid_w, reference_patch_size)
-        # (patch row, patch col, channel) fastest-last, matching the packed output-image latent layout.
-        z = z.permute(0, 2, 4, 3, 5, 1).reshape(grid_h * grid_w, ae_channels * reference_patch_size**2)
-        return z, (grid_h, grid_w)
+        return z
 
     @torch.no_grad()
     def __call__(
@@ -450,7 +435,7 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
         if (block_state.height is None) != (block_state.width is None):
             raise ValueError("Pass both `height` and `width`, or neither.")
 
-        pixels_per_side = components.vae_scale_factor * self.reference_patch_size
+        pixels_per_side = components.vae_scale_factor * components.reference_patch_size
         block_state.output_size = None
         if block_state.height is None:
             block_state.output_size = images[0].size
@@ -468,7 +453,7 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
             )
 
         device = components._execution_device
-        latents, grids = [], []
+        reference_latents = []
         for image, size in zip(images, sizes):
             image = image.convert("RGB")
             if size != image.size:
@@ -477,18 +462,11 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
                     "and cover at most 4096 * 4096 pixels."
                 )
                 image = image.resize(size, PIL.Image.Resampling.BICUBIC)
-            z, grid = self._encode_reference_image(
-                image,
-                components.vae,
-                components.image_processor,
-                components.patch_size,
-                self.reference_patch_size,
-                device,
+            z = self._encode_reference_image(
+                image, components.vae, components.image_processor, components.patch_size, device
             )
-            latents.append(z)
-            grids.append(grid)
-        block_state.reference_latents = torch.cat(latents)
-        block_state.reference_grids = grids
+            reference_latents.append(z)
+        block_state.reference_latents = reference_latents
 
         self.set_block_state(state, block_state)
         return components, state

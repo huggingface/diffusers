@@ -61,10 +61,8 @@ class Ideogram46AutoReferenceImageEncoderStep(AutoPipelineBlocks):
               The width in pixels of the generated image.
 
       Outputs:
-          reference_latents (`Tensor`):
-              Packed reference latents of all reference images (num_reference_tokens, ref_dim).
-          reference_grids (`list`):
-              The token grid (grid_h, grid_w) of each reference image.
+          reference_latents (`list`):
+              The normalized latents of each reference image, one (1, C, H, W) tensor per image.
           height (`int`):
               Output height (from the references if not given).
           width (`int`):
@@ -306,10 +304,9 @@ class Ideogram46ImageConditionedCoreDenoiseStep(SequentialPipelineBlocks):
               Std of the logit-normal schedule.
           alpha (`float`, *optional*, defaults to 0.25):
               Strength of the resolution shift of the schedule mean.
-          reference_latents (`Tensor`):
-              Packed reference latents (num_reference_tokens, ref_dim) from the reference image encoder.
-          reference_grids (`list`):
-              The token grid (grid_h, grid_w) of each reference image, from the reference image encoder.
+          reference_latents (`list`):
+              The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference
+              image encoder.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 
@@ -367,10 +364,9 @@ class Ideogram46AutoCoreDenoiseStep(AutoPipelineBlocks):
               Std of the logit-normal schedule.
           alpha (`float`, *optional*, defaults to 0.25):
               Strength of the resolution shift of the schedule mean.
-          reference_latents (`Tensor`, *optional*):
-              Packed reference latents (num_reference_tokens, ref_dim) from the reference image encoder.
-          reference_grids (`list`, *optional*):
-              The token grid (grid_h, grid_w) of each reference image, from the reference image encoder.
+          reference_latents (`list`, *optional*):
+              The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference
+              image encoder.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 
@@ -531,10 +527,9 @@ class Ideogram46AutoBlocks(SequentialPipelineBlocks):
               Std of the logit-normal schedule.
           alpha (`float`, *optional*, defaults to 0.25):
               Strength of the resolution shift of the schedule mean.
-          reference_latents (`Tensor`, *optional*):
-              Packed reference latents (num_reference_tokens, ref_dim) from the reference image encoder.
-          reference_grids (`list`, *optional*):
-              The token grid (grid_h, grid_w) of each reference image, from the reference image encoder.
+          reference_latents (`list`, *optional*):
+              The normalized latents of each reference image, one (1, C, H, W) tensor per image, from the reference
+              image encoder.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
           output_type (`str`, *optional*, defaults to pil):

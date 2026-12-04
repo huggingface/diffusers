@@ -30,6 +30,11 @@ class Ideogram46ModularPipeline(ModularPipeline, Ideogram46LoraLoaderMixin):
     def patch_size(self):
         return 2
 
+    # Reference images are patchified by a coarser factor of 4 into fewer, wider latent tokens.
+    @property
+    def reference_patch_size(self):
+        return 4
+
     @property
     def default_height(self):
         return 2048
