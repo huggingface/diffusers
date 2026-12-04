@@ -1277,6 +1277,11 @@ class StableDiffusionXLImg2ImgPipeline(
             device,
             denoising_start=self.denoising_start if denoising_value_valid(self.denoising_start) else None,
         )
+        if len(timesteps) == 0:
+            raise ValueError(
+                "The timestep schedule is empty after applying `strength`/`denoising_start`. "
+                "Adjust `strength`, `denoising_start`, `num_inference_steps`, or the provided `timesteps`/`sigmas` schedule."
+            )
         latent_timestep = timesteps[:1].repeat(batch_size * num_images_per_prompt)
 
         add_noise = True if self.denoising_start is None else False
