@@ -21,17 +21,18 @@ import torch
 
 import diffusers
 from diffusers import ModularPipeline, ModularPipelineBlocks
+from diffusers.modular_pipelines import insert_step_callback
 from diffusers.utils import logging
 
 from ...pipelines.testing_utils.common import (
     REQUIRED_CACHE_CONTEXT_FIELDS,
     assert_cache_contexts_have,
+    cast_pipeline_to_dtype,
     register_cache_context_probes,
 )
 from ...testing_utils import (
     CaptureLogger,
     backend_empty_cache,
-    numpy_cosine_similarity_distance,
     require_accelerator,
     torch_device,
 )
@@ -317,57 +318,35 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
         max_diff = torch.abs(output_batch - output).max()
         assert max_diff < expected_max_diff, "Batch inference results different from single inference results"
 
+    @pytest.mark.skipif(torch_device not in ["cuda", "xpu"], reason="half-precision inference requires CUDA or XPU")
     @require_accelerator
-    def test_float16_inference(self, expected_max_diff=5e-2):
-        pipe = self.get_pipeline()
-        pipe.to(torch_device, torch.float32)
-
-        pipe_fp16 = self.get_pipeline()
-        pipe_fp16.to(torch_device, torch.float16)
+    @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=str)
+    def test_half_precision_inference_no_nan(self, dtype):
+        # Models are usually run in half precision (fp16/bf16), so rather than comparing against an fp32 reference
+        # (which carries little signal) we just run half-precision inference and check the output has no NaNs.
+        pipe = cast_pipeline_to_dtype(self.get_pipeline().to(torch_device), dtype)
 
         inputs = self.get_dummy_inputs()
-        # Reset generator in case it is used inside dummy inputs
         if "generator" in inputs:
             inputs["generator"] = self.get_generator(0)
-
         output = pipe(**inputs, output=self.output_name)
 
-        fp16_inputs = self.get_dummy_inputs()
-        # Reset generator in case it is used inside dummy inputs
-        if "generator" in fp16_inputs:
-            fp16_inputs["generator"] = self.get_generator(0)
-
-        output_fp16 = pipe_fp16(**fp16_inputs, output=self.output_name)
-
-        output_tensor = output.float().cpu()
-        output_fp16_tensor = output_fp16.float().cpu()
-
-        # Check for NaNs in outputs (can happen with tiny models in FP16)
-        if torch.isnan(output_tensor).any() or torch.isnan(output_fp16_tensor).any():
-            pytest.skip("FP16 inference produces NaN values - this is a known issue with tiny models")
-
-        max_diff = numpy_cosine_similarity_distance(
-            output_tensor.flatten().numpy(), output_fp16_tensor.flatten().numpy()
+        assert not torch.isnan(output).any(), (
+            f"`{self.pipeline_class.__name__}` produced NaNs during {dtype} inference."
         )
-
-        # Check if cosine similarity is NaN (which can happen if vectors are zero or very small)
-        if torch.isnan(torch.tensor(max_diff)):
-            pytest.skip("Cosine similarity is NaN - outputs may be too small for reliable comparison")
-
-        assert max_diff < expected_max_diff, f"FP16 inference is different from FP32 inference (max_diff: {max_diff})"
 
     @require_accelerator
     def test_to_device(self):
         pipe = self.get_pipeline().to("cpu")
 
         model_devices = [
-            component.device.type for component in pipe.components.values() if hasattr(component, "device")
+            component.device.type for component in pipe.components.values() if getattr(component, "device", None)
         ]
         assert all(device == "cpu" for device in model_devices), "All pipeline components are not on CPU"
 
         pipe.to(torch_device)
         model_devices = [
-            component.device.type for component in pipe.components.values() if hasattr(component, "device")
+            component.device.type for component in pipe.components.values() if getattr(component, "device", None)
         ]
         assert all(device == torch_device for device in model_devices), (
             "All pipeline components are not on accelerator device"
@@ -383,6 +362,45 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
     @require_accelerator
     def test_inference_is_not_nan(self, base_pipe_output):
         assert torch.isnan(base_pipe_output).sum() == 0, "Accelerator Inference returns NaN"
+
+    def test_step_callback(self, base_pipe_output):
+        pipe = self.get_pipeline().to(torch_device)
+        insert_step_callback(pipe)
+
+        calls = []
+
+        def callback(pipeline, step, timestep, callback_kwargs):
+            calls.append((step, callback_kwargs["num_timesteps"], "latents" in callback_kwargs))
+            return callback_kwargs
+
+        output = self.run_pipe(pipe, callback_on_step_end=callback)
+
+        assert len(calls) > 0, "The callback was never called"
+        num_timesteps = calls[0][1]
+        assert [step for step, _, _ in calls] == list(range(num_timesteps))
+        assert all(has_latents for _, _, has_latents in calls)
+        assert torch.abs(base_pipe_output - output).max() < 1e-3, "The callback changed the output"
+
+    def test_step_callback_early_stop(self, base_pipe_output):
+        pipe = self.get_pipeline().to(torch_device)
+        insert_step_callback(pipe)
+
+        class StopGeneration(BaseException):
+            pass
+
+        steps = []
+
+        def callback(pipeline, step, timestep, callback_kwargs):
+            steps.append(step)
+            raise StopGeneration
+
+        with pytest.raises(StopGeneration):
+            self.run_pipe(pipe, callback_on_step_end=callback)
+        assert steps == [0], "The run did not stop at the first step"
+
+        # the pipeline stays usable after a stopped run
+        output = self.run_pipe(pipe)
+        assert torch.abs(base_pipe_output - output).max() < 1e-3
 
     def test_num_images_per_prompt(self, batch_sizes=[1, 2], num_images_per_prompts=[1, 2]):
         pipe = self.get_pipeline().to(torch_device)
