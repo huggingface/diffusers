@@ -60,7 +60,6 @@ from .import_utils import (
     _onnxruntime_version,
     _torch_version,
     is_onnx_available,
-    is_torch_available,
 )
 from .logging import get_logger
 
@@ -78,8 +77,7 @@ def http_user_agent(user_agent: dict | str | None = None) -> str:
     ua = f"diffusers/{__version__}; python/{sys.version.split()[0]}; session_id/{SESSION_ID}"
     if HF_HUB_DISABLE_TELEMETRY or HF_HUB_OFFLINE:
         return ua + "; telemetry/off"
-    if is_torch_available():
-        ua += f"; torch/{_torch_version}"
+    ua += f"; torch/{_torch_version}"
     if is_onnx_available():
         ua += f"; onnxruntime/{_onnxruntime_version}"
     # CI will set this value to True

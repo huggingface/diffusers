@@ -25,16 +25,14 @@ from ..base import DiffusersQuantizer
 if TYPE_CHECKING:
     from ...models.modeling_utils import ModelMixin
 
+import torch
+
 from ...utils import (
     is_accelerate_available,
     is_bitsandbytes_available,
-    is_torch_available,
     logging,
 )
 
-
-if is_torch_available():
-    import torch
 
 logger = logging.get_logger(__name__)
 

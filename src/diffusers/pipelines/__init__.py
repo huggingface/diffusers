@@ -9,7 +9,6 @@ from ..utils import (
     is_note_seq_available,
     is_opencv_available,
     is_sentencepiece_available,
-    is_torch_available,
     is_torch_npu_available,
     is_transformers_available,
     is_transformers_version,
@@ -31,59 +30,51 @@ _import_structure = {
     "stable_diffusion_xl": [],
 }
 
+_import_structure["auto_pipeline"] = [
+    "AutoPipelineForImage2Image",
+    "AutoPipelineForInpainting",
+    "AutoPipelineForText2Image",
+    "AutoPipelineForText2Audio",
+]
+_import_structure["consistency_models"] = ["ConsistencyModelPipeline"]
+_import_structure["ddim"] = ["DDIMPipeline"]
+_import_structure["ddpm"] = ["DDPMPipeline"]
+_import_structure["rfd4_proteina"] = ["RFD4ProteinaPipeline"]
+_import_structure["dit"] = ["DiTPipeline"]
+_import_structure["latent_diffusion"].extend(["LDMSuperResolutionPipeline"])
+_import_structure["pipeline_utils"] = [
+    "AudioPipelineOutput",
+    "DiffusionPipeline",
+    "StableDiffusionMixin",
+    "ImagePipelineOutput",
+]
+_import_structure["deprecated"].extend(
+    [
+        "DanceDiffusionPipeline",
+        "PNDMPipeline",
+        "LDMPipeline",
+        "RePaintPipeline",
+        "ScoreSdeVePipeline",
+        "KarrasVePipeline",
+    ]
+)
 try:
-    if not is_torch_available():
+    if not is_librosa_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from ..utils import dummy_pt_objects  # noqa F403
+    from ..utils import dummy_librosa_objects  # noqa F403
 
-    _dummy_objects.update(get_objects_from_module(dummy_pt_objects))
-else:
-    _import_structure["auto_pipeline"] = [
-        "AutoPipelineForImage2Image",
-        "AutoPipelineForInpainting",
-        "AutoPipelineForText2Image",
-        "AutoPipelineForText2Audio",
-    ]
-    _import_structure["consistency_models"] = ["ConsistencyModelPipeline"]
-    _import_structure["ddim"] = ["DDIMPipeline"]
-    _import_structure["ddpm"] = ["DDPMPipeline"]
-    _import_structure["rfd4_proteina"] = ["RFD4ProteinaPipeline"]
-    _import_structure["dit"] = ["DiTPipeline"]
-    _import_structure["latent_diffusion"].extend(["LDMSuperResolutionPipeline"])
-    _import_structure["pipeline_utils"] = [
-        "AudioPipelineOutput",
-        "DiffusionPipeline",
-        "StableDiffusionMixin",
-        "ImagePipelineOutput",
-    ]
-    _import_structure["deprecated"].extend(
-        [
-            "DanceDiffusionPipeline",
-            "PNDMPipeline",
-            "LDMPipeline",
-            "RePaintPipeline",
-            "ScoreSdeVePipeline",
-            "KarrasVePipeline",
-        ]
-    )
-try:
-    if not (is_torch_available() and is_librosa_available()):
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from ..utils import dummy_torch_and_librosa_objects  # noqa F403
-
-    _dummy_objects.update(get_objects_from_module(dummy_torch_and_librosa_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_librosa_objects))
 else:
     _import_structure["deprecated"].extend(["AudioDiffusionPipeline", "Mel"])
 
 try:
-    if not (is_transformers_available() and is_torch_available() and is_note_seq_available()):
+    if not (is_transformers_available() and is_note_seq_available()):
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from ..utils import dummy_transformers_and_torch_and_note_seq_objects  # noqa F403
+    from ..utils import dummy_transformers_and_note_seq_objects  # noqa F403
 
-    _dummy_objects.update(get_objects_from_module(dummy_transformers_and_torch_and_note_seq_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_transformers_and_note_seq_objects))
 else:
     _import_structure["deprecated"].extend(
         [
@@ -93,12 +84,12 @@ else:
     )
 
 try:
-    if not (is_torch_available() and is_transformers_available()):
+    if not is_transformers_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from ..utils import dummy_torch_and_transformers_objects  # noqa F403
+    from ..utils import dummy_transformers_objects  # noqa F403
 
-    _dummy_objects.update(get_objects_from_module(dummy_torch_and_transformers_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_transformers_objects))
 else:
     _import_structure["deprecated"].extend(
         [
@@ -498,14 +489,14 @@ else:
 
 
 try:
-    if not (is_torch_available() and is_transformers_available() and is_sentencepiece_available()):
+    if not (is_transformers_available() and is_sentencepiece_available()):
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
     from ..utils import (
-        dummy_torch_and_transformers_and_sentencepiece_objects,
+        dummy_transformers_and_sentencepiece_objects,
     )
 
-    _dummy_objects.update(get_objects_from_module(dummy_torch_and_transformers_and_sentencepiece_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_transformers_and_sentencepiece_objects))
 else:
     _import_structure["kolors"] = [
         "KolorsPipeline",
@@ -513,65 +504,58 @@ else:
     ]
 
 try:
-    if not (is_torch_available() and is_transformers_available() and is_opencv_available()):
+    if not (is_transformers_available() and is_opencv_available()):
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
     from ..utils import (
-        dummy_torch_and_transformers_and_opencv_objects,
+        dummy_transformers_and_opencv_objects,
     )
 
-    _dummy_objects.update(get_objects_from_module(dummy_torch_and_transformers_and_opencv_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_transformers_and_opencv_objects))
 else:
     _import_structure["consisid"] = ["ConsisIDPipeline"]
 
 if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
-    try:
-        if not is_torch_available():
-            raise OptionalDependencyNotAvailable()
-    except OptionalDependencyNotAvailable:
-        from ..utils.dummy_pt_objects import *  # noqa F403
-
-    else:
-        from .auto_pipeline import (
-            AutoPipelineForImage2Image,
-            AutoPipelineForInpainting,
-            AutoPipelineForText2Audio,
-            AutoPipelineForText2Image,
-        )
-        from .consistency_models import ConsistencyModelPipeline
-        from .ddim import DDIMPipeline
-        from .ddpm import DDPMPipeline
-        from .deprecated import (
-            DanceDiffusionPipeline,
-            KarrasVePipeline,
-            LDMPipeline,
-            PNDMPipeline,
-            RePaintPipeline,
-            ScoreSdeVePipeline,
-        )
-        from .dit import DiTPipeline
-        from .latent_diffusion import LDMSuperResolutionPipeline
-        from .pipeline_utils import (
-            AudioPipelineOutput,
-            DiffusionPipeline,
-            ImagePipelineOutput,
-            StableDiffusionMixin,
-        )
-        from .rfd4_proteina import RFD4ProteinaPipeline
+    from .auto_pipeline import (
+        AutoPipelineForImage2Image,
+        AutoPipelineForInpainting,
+        AutoPipelineForText2Audio,
+        AutoPipelineForText2Image,
+    )
+    from .consistency_models import ConsistencyModelPipeline
+    from .ddim import DDIMPipeline
+    from .ddpm import DDPMPipeline
+    from .deprecated import (
+        DanceDiffusionPipeline,
+        KarrasVePipeline,
+        LDMPipeline,
+        PNDMPipeline,
+        RePaintPipeline,
+        ScoreSdeVePipeline,
+    )
+    from .dit import DiTPipeline
+    from .latent_diffusion import LDMSuperResolutionPipeline
+    from .pipeline_utils import (
+        AudioPipelineOutput,
+        DiffusionPipeline,
+        ImagePipelineOutput,
+        StableDiffusionMixin,
+    )
+    from .rfd4_proteina import RFD4ProteinaPipeline
 
     try:
-        if not (is_torch_available() and is_librosa_available()):
+        if not is_librosa_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from ..utils.dummy_torch_and_librosa_objects import *
+        from ..utils.dummy_librosa_objects import *
     else:
         from .deprecated import AudioDiffusionPipeline, Mel
 
     try:
-        if not (is_torch_available() and is_transformers_available()):
+        if not is_transformers_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from ..utils.dummy_torch_and_transformers_objects import *
+        from ..utils.dummy_transformers_objects import *
     else:
         from .ace_step import (
             AceStepAudioTokenDetokenizer,
@@ -936,10 +920,10 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         )
 
         try:
-            if not (is_torch_available() and is_transformers_available() and is_sentencepiece_available()):
+            if not (is_transformers_available() and is_sentencepiece_available()):
                 raise OptionalDependencyNotAvailable()
         except OptionalDependencyNotAvailable:
-            from ..utils.dummy_torch_and_transformers_and_sentencepiece_objects import *
+            from ..utils.dummy_transformers_and_sentencepiece_objects import *
         else:
             from .kolors import (
                 KolorsImg2ImgPipeline,
@@ -947,18 +931,18 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             )
 
         try:
-            if not (is_torch_available() and is_transformers_available() and is_opencv_available()):
+            if not (is_transformers_available() and is_opencv_available()):
                 raise OptionalDependencyNotAvailable()
         except OptionalDependencyNotAvailable:
-            from ..utils.dummy_torch_and_transformers_and_opencv_objects import *
+            from ..utils.dummy_transformers_and_opencv_objects import *
         else:
             from .consisid import ConsisIDPipeline
 
         try:
-            if not (is_transformers_available() and is_torch_available() and is_note_seq_available()):
+            if not (is_transformers_available() and is_note_seq_available()):
                 raise OptionalDependencyNotAvailable()
         except OptionalDependencyNotAvailable:
-            from ..utils.dummy_transformers_and_torch_and_note_seq_objects import *  # noqa F403
+            from ..utils.dummy_transformers_and_note_seq_objects import *  # noqa F403
 
         else:
             from .deprecated import (

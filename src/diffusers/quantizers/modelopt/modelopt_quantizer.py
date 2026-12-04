@@ -5,7 +5,6 @@ from ...utils import (
     get_module_from_name,
     is_accelerate_available,
     is_nvidia_modelopt_available,
-    is_torch_available,
     logging,
 )
 from ..base import DiffusersQuantizer
@@ -15,9 +14,9 @@ if TYPE_CHECKING:
     from ...models.modeling_utils import ModelMixin
 
 
-if is_torch_available():
-    import torch
-    import torch.nn as nn
+import torch
+import torch.nn as nn
+
 
 if is_accelerate_available():
     from accelerate.utils import set_module_tensor_to_device

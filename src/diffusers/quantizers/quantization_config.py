@@ -30,12 +30,11 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable
 
+import torch
+
 from ..dependency_versions_table import deps
-from ..utils import deprecate, is_torch_available, is_torchao_available, logging
+from ..utils import deprecate, is_torchao_available, logging
 
-
-if is_torch_available():
-    import torch
 
 logger = logging.get_logger(__name__)
 

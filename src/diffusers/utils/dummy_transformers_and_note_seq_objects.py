@@ -2,16 +2,16 @@
 from ..utils import DummyObject, requires_backends
 
 
-class NunchakuLiteQuantizationConfig(metaclass=DummyObject):
-    _backends = ["torch"]
+class SpectrogramDiffusionPipeline(metaclass=DummyObject):
+    _backends = ["transformers", "note_seq"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch"])
+        requires_backends(self, ["transformers", "note_seq"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch"])
+        requires_backends(cls, ["transformers", "note_seq"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch"])
+        requires_backends(cls, ["transformers", "note_seq"])

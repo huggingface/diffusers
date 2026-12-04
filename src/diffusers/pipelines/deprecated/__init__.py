@@ -7,7 +7,6 @@ from ...utils import (
     get_objects_from_module,
     is_librosa_available,
     is_note_seq_available,
-    is_torch_available,
     is_transformers_available,
 )
 
@@ -15,28 +14,20 @@ from ...utils import (
 _dummy_objects = {}
 _import_structure = {}
 
-try:
-    if not is_torch_available():
-        raise OptionalDependencyNotAvailable()
-except OptionalDependencyNotAvailable:
-    from ...utils import dummy_pt_objects
-
-    _dummy_objects.update(get_objects_from_module(dummy_pt_objects))
-else:
-    _import_structure["dance_diffusion"] = ["DanceDiffusionPipeline"]
-    _import_structure["latent_diffusion_uncond"] = ["LDMPipeline"]
-    _import_structure["pndm"] = ["PNDMPipeline"]
-    _import_structure["repaint"] = ["RePaintPipeline"]
-    _import_structure["score_sde_ve"] = ["ScoreSdeVePipeline"]
-    _import_structure["stochastic_karras_ve"] = ["KarrasVePipeline"]
+_import_structure["dance_diffusion"] = ["DanceDiffusionPipeline"]
+_import_structure["latent_diffusion_uncond"] = ["LDMPipeline"]
+_import_structure["pndm"] = ["PNDMPipeline"]
+_import_structure["repaint"] = ["RePaintPipeline"]
+_import_structure["score_sde_ve"] = ["ScoreSdeVePipeline"]
+_import_structure["stochastic_karras_ve"] = ["KarrasVePipeline"]
 
 try:
-    if not (is_transformers_available() and is_torch_available()):
+    if not is_transformers_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from ...utils import dummy_torch_and_transformers_objects
+    from ...utils import dummy_transformers_objects
 
-    _dummy_objects.update(get_objects_from_module(dummy_torch_and_transformers_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_transformers_objects))
 else:
     _import_structure["alt_diffusion"] = [
         "AltDiffusionImg2ImgPipeline",
@@ -100,48 +91,41 @@ else:
     ]
 
 try:
-    if not (is_torch_available() and is_librosa_available()):
+    if not is_librosa_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from ...utils import dummy_torch_and_librosa_objects  # noqa F403
+    from ...utils import dummy_librosa_objects  # noqa F403
 
-    _dummy_objects.update(get_objects_from_module(dummy_torch_and_librosa_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_librosa_objects))
 
 else:
     _import_structure["audio_diffusion"] = ["AudioDiffusionPipeline", "Mel"]
 
 try:
-    if not (is_transformers_available() and is_torch_available() and is_note_seq_available()):
+    if not (is_transformers_available() and is_note_seq_available()):
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from ...utils import dummy_transformers_and_torch_and_note_seq_objects  # noqa F403
+    from ...utils import dummy_transformers_and_note_seq_objects  # noqa F403
 
-    _dummy_objects.update(get_objects_from_module(dummy_transformers_and_torch_and_note_seq_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_transformers_and_note_seq_objects))
 
 else:
     _import_structure["spectrogram_diffusion"] = ["MidiProcessor", "SpectrogramDiffusionPipeline"]
 
 
 if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
-    try:
-        if not is_torch_available():
-            raise OptionalDependencyNotAvailable()
-    except OptionalDependencyNotAvailable:
-        from ...utils.dummy_pt_objects import *
-
-    else:
-        from .dance_diffusion import DanceDiffusionPipeline
-        from .latent_diffusion_uncond import LDMPipeline
-        from .pndm import PNDMPipeline
-        from .repaint import RePaintPipeline
-        from .score_sde_ve import ScoreSdeVePipeline
-        from .stochastic_karras_ve import KarrasVePipeline
+    from .dance_diffusion import DanceDiffusionPipeline
+    from .latent_diffusion_uncond import LDMPipeline
+    from .pndm import PNDMPipeline
+    from .repaint import RePaintPipeline
+    from .score_sde_ve import ScoreSdeVePipeline
+    from .stochastic_karras_ve import KarrasVePipeline
 
     try:
-        if not (is_transformers_available() and is_torch_available()):
+        if not is_transformers_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from ...utils.dummy_torch_and_transformers_objects import *
+        from ...utils.dummy_transformers_objects import *
 
     else:
         from .alt_diffusion import AltDiffusionImg2ImgPipeline, AltDiffusionPipeline, AltDiffusionPipelineOutput
@@ -190,18 +174,18 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .wuerstchen import WuerstchenCombinedPipeline, WuerstchenDecoderPipeline, WuerstchenPriorPipeline
 
     try:
-        if not (is_torch_available() and is_librosa_available()):
+        if not is_librosa_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from ...utils.dummy_torch_and_librosa_objects import *
+        from ...utils.dummy_librosa_objects import *
     else:
         from .audio_diffusion import AudioDiffusionPipeline, Mel
 
     try:
-        if not (is_transformers_available() and is_torch_available() and is_note_seq_available()):
+        if not (is_transformers_available() and is_note_seq_available()):
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from ...utils.dummy_transformers_and_torch_and_note_seq_objects import *  # noqa F403
+        from ...utils.dummy_transformers_and_note_seq_objects import *  # noqa F403
     else:
         from .spectrogram_diffusion import (
             MidiProcessor,

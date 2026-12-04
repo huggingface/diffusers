@@ -42,7 +42,6 @@ from ..utils import (
     is_accelerate_available,
     is_accelerate_version,
     is_gguf_available,
-    is_torch_available,
     logging,
 )
 from ..utils.distributed_utils import is_torch_dist_rank_zero
@@ -708,7 +707,7 @@ def load_gguf_checkpoint(gguf_checkpoint_path, return_tensors=True):
             metadata in memory.
     """
 
-    if is_gguf_available() and is_torch_available():
+    if is_gguf_available():
         import gguf
         from gguf import GGUFReader
 

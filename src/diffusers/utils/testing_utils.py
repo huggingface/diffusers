@@ -25,8 +25,18 @@ import numpy as np
 import PIL.Image
 import PIL.ImageOps
 import requests
+import torch
 from numpy.linalg import norm
 from packaging import version
+
+from diffusers.hooks._common import _GO_LC_SUPPORTED_PYTORCH_LAYERS
+from diffusers.hooks.group_offloading import (
+    _GROUP_ID_LAZY_LEAF,
+    _compute_group_hash,
+    _find_parent_module_in_module_dict,
+    _gather_buffers_with_no_group_offloading_parent,
+    _gather_parameters_with_no_group_offloading_parent,
+)
 
 from .constants import DIFFUSERS_REQUEST_TIMEOUT, USE_PEFT_BACKEND
 from .deprecation_utils import deprecate
@@ -45,7 +55,6 @@ from .import_utils import (
     is_peft_available,
     is_sdnq_available,
     is_timm_available,
-    is_torch_available,
     is_torch_neuronx_available,
     is_torch_version,
     is_torchao_available,
@@ -53,18 +62,12 @@ from .import_utils import (
     is_transformers_available,
 )
 from .logging import get_logger
+from .torch_utils import get_torch_cuda_device_capability
 
 
-if is_torch_available():
-    import torch
-
-    IS_ROCM_SYSTEM = torch.version.hip is not None
-    IS_CUDA_SYSTEM = torch.version.cuda is not None
-    IS_XPU_SYSTEM = getattr(torch.version, "xpu", None) is not None
-else:
-    IS_ROCM_SYSTEM = False
-    IS_CUDA_SYSTEM = False
-    IS_XPU_SYSTEM = False
+IS_ROCM_SYSTEM = torch.version.hip is not None
+IS_CUDA_SYSTEM = torch.version.cuda is not None
+IS_XPU_SYSTEM = getattr(torch.version, "xpu", None) is not None
 
 global_rng = random.Random()
 
@@ -77,54 +80,48 @@ deprecate(
 )
 BIG_GPU_MEMORY = int(os.getenv("BIG_GPU_MEMORY", 40))
 
-if is_torch_available():
-    import torch
 
-    # Set a backend environment variable for any extra module import required for a custom accelerator
-    if "DIFFUSERS_TEST_BACKEND" in os.environ:
-        backend = os.environ["DIFFUSERS_TEST_BACKEND"]
-        try:
-            _ = importlib.import_module(backend)
-        except ModuleNotFoundError as e:
-            raise ModuleNotFoundError(
-                f"Failed to import `DIFFUSERS_TEST_BACKEND` '{backend}'! This should be the name of an installed module \
-                    to enable a specified backend.):\n{e}"
-            ) from e
+# Set a backend environment variable for any extra module import required for a custom accelerator
+if "DIFFUSERS_TEST_BACKEND" in os.environ:
+    backend = os.environ["DIFFUSERS_TEST_BACKEND"]
+    try:
+        _ = importlib.import_module(backend)
+    except ModuleNotFoundError as e:
+        raise ModuleNotFoundError(
+            f"Failed to import `DIFFUSERS_TEST_BACKEND` '{backend}'! This should be the name of an installed module \
+                to enable a specified backend.):\n{e}"
+        ) from e
 
-    if "DIFFUSERS_TEST_DEVICE" in os.environ:
-        torch_device = os.environ["DIFFUSERS_TEST_DEVICE"]
-        try:
-            # try creating device to see if provided device is valid
-            _ = torch.device(torch_device)
-        except RuntimeError as e:
-            raise RuntimeError(
-                f"Unknown testing device specified by environment variable `DIFFUSERS_TEST_DEVICE`: {torch_device}"
-            ) from e
-        logger.info(f"torch_device overrode to {torch_device}")
+if "DIFFUSERS_TEST_DEVICE" in os.environ:
+    torch_device = os.environ["DIFFUSERS_TEST_DEVICE"]
+    try:
+        # try creating device to see if provided device is valid
+        _ = torch.device(torch_device)
+    except RuntimeError as e:
+        raise RuntimeError(
+            f"Unknown testing device specified by environment variable `DIFFUSERS_TEST_DEVICE`: {torch_device}"
+        ) from e
+    logger.info(f"torch_device overrode to {torch_device}")
+else:
+    if torch.cuda.is_available():
+        torch_device = "cuda"
+    elif torch.xpu.is_available():
+        torch_device = "xpu"
+    elif is_torch_neuronx_available() and hasattr(torch, "neuron") and torch.neuron.is_available():
+        torch_device = torch.neuron.current_device()
     else:
-        if torch.cuda.is_available():
-            torch_device = "cuda"
-        elif torch.xpu.is_available():
-            torch_device = "xpu"
-        elif is_torch_neuronx_available() and hasattr(torch, "neuron") and torch.neuron.is_available():
-            torch_device = torch.neuron.current_device()
-        else:
-            torch_device = "cpu"
-        is_torch_higher_equal_than_1_12 = version.parse(
-            version.parse(torch.__version__).base_version
-        ) >= version.parse("1.12")
+        torch_device = "cpu"
+    is_torch_higher_equal_than_1_12 = version.parse(version.parse(torch.__version__).base_version) >= version.parse(
+        "1.12"
+    )
 
-        if is_torch_higher_equal_than_1_12:
-            # Some builds of torch 1.12 don't have the mps backend registered. See #892 for more details
-            mps_backend_registered = hasattr(torch.backends, "mps")
-            torch_device = "mps" if (mps_backend_registered and torch.backends.mps.is_available()) else torch_device
-
-    from .torch_utils import get_torch_cuda_device_capability
+    if is_torch_higher_equal_than_1_12:
+        # Some builds of torch 1.12 don't have the mps backend registered. See #892 for more details
+        mps_backend_registered = hasattr(torch.backends, "mps")
+        torch_device = "mps" if (mps_backend_registered and torch.backends.mps.is_available()) else torch_device
 
 
 def torch_all_close(a, b, *args, **kwargs):
-    if not is_torch_available():
-        raise ValueError("PyTorch needs to be installed to use this function.")
     if not torch.allclose(a, b, *args, **kwargs):
         assert False, f"Max diff is absolute {(a - b).abs().max()}. Diff tensor is {(a - b).abs()}."
     return True
@@ -294,23 +291,21 @@ def require_torch(test_case):
     """
     Decorator marking a test that requires PyTorch. These tests are skipped when PyTorch isn't installed.
     """
-    return unittest.skipUnless(is_torch_available(), "test requires PyTorch")(test_case)
+    return test_case
 
 
 def require_torch_2(test_case):
     """
     Decorator marking a test that requires PyTorch 2. These tests are skipped when it isn't installed.
     """
-    return unittest.skipUnless(is_torch_available() and is_torch_version(">=", "2.0.0"), "test requires PyTorch 2")(
-        test_case
-    )
+    return unittest.skipUnless(is_torch_version(">=", "2.0.0"), "test requires PyTorch 2")(test_case)
 
 
 def require_torch_version_greater_equal(torch_version):
     """Decorator marking a test that requires torch with a specific version or greater."""
 
     def decorator(test_case):
-        correct_torch_version = is_torch_available() and is_torch_version(">=", torch_version)
+        correct_torch_version = is_torch_version(">=", torch_version)
         return unittest.skipUnless(
             correct_torch_version, f"test requires torch with the version greater than or equal to {torch_version}"
         )(test_case)
@@ -322,7 +317,7 @@ def require_torch_version_greater(torch_version):
     """Decorator marking a test that requires torch with a specific version greater."""
 
     def decorator(test_case):
-        correct_torch_version = is_torch_available() and is_torch_version(">", torch_version)
+        correct_torch_version = is_torch_version(">", torch_version)
         return unittest.skipUnless(
             correct_torch_version, f"test requires torch with the version greater than {torch_version}"
         )(test_case)
@@ -332,9 +327,7 @@ def require_torch_version_greater(torch_version):
 
 def require_torch_gpu(test_case):
     """Decorator marking a test that requires CUDA and PyTorch."""
-    return unittest.skipUnless(is_torch_available() and torch_device == "cuda", "test requires PyTorch+CUDA")(
-        test_case
-    )
+    return unittest.skipUnless(torch_device == "cuda", "test requires PyTorch+CUDA")(test_case)
 
 
 def require_torch_cuda_compatibility(expected_compute_capability):
@@ -352,9 +345,7 @@ def require_torch_cuda_compatibility(expected_compute_capability):
 # These decorators are for accelerator-specific behaviours that are not GPU-specific
 def require_torch_accelerator(test_case):
     """Decorator marking a test that requires an accelerator backend and PyTorch."""
-    return unittest.skipUnless(is_torch_available() and torch_device != "cpu", "test requires accelerator+PyTorch")(
-        test_case
-    )
+    return unittest.skipUnless(torch_device != "cpu", "test requires accelerator+PyTorch")(test_case)
 
 
 def require_torch_multi_gpu(test_case):
@@ -363,8 +354,6 @@ def require_torch_multi_gpu(test_case):
     multiple GPUs. To run *only* the multi_gpu tests, assuming all test names contain multi_gpu: $ pytest -sv ./tests
     -k "multi_gpu"
     """
-    if not is_torch_available():
-        return unittest.skip("test requires PyTorch")(test_case)
 
     import torch
 
@@ -376,8 +365,6 @@ def require_torch_multi_accelerator(test_case):
     Decorator marking a test that requires a multi-accelerator setup (in PyTorch). These tests are skipped on a machine
     without multiple hardware accelerators.
     """
-    if not is_torch_available():
-        return unittest.skip("test requires PyTorch")(test_case)
 
     import torch
 
@@ -405,8 +392,6 @@ def require_big_gpu_with_torch_cuda(test_case):
     Decorator marking a test that requires a bigger GPU (24GB) for execution. Some example pipelines: Flux, SD3, Cog,
     etc.
     """
-    if not is_torch_available():
-        return unittest.skip("test requires PyTorch")(test_case)
 
     import torch
 
@@ -429,9 +414,6 @@ def require_big_accelerator(test_case):
 
     test_case = pytest.mark.big_accelerator(test_case)
 
-    if not is_torch_available():
-        return unittest.skip("test requires PyTorch")(test_case)
-
     import torch
 
     if not (torch.cuda.is_available() or torch.xpu.is_available()):
@@ -452,7 +434,7 @@ def require_big_accelerator(test_case):
 def require_torch_accelerator_with_training(test_case):
     """Decorator marking a test that requires an accelerator with support for training."""
     return unittest.skipUnless(
-        is_torch_available() and backend_supports_training(torch_device),
+        backend_supports_training(torch_device),
         "test requires accelerator with training support",
     )(test_case)
 
@@ -1178,9 +1160,6 @@ def disable_full_determinism():
 
 # Utils for custom and alternative accelerator devices
 def _is_torch_fp16_available(device):
-    if not is_torch_available():
-        return False
-
     import torch
 
     device = torch.device(device)
@@ -1200,9 +1179,6 @@ def _is_torch_fp16_available(device):
 
 
 def _is_torch_fp64_available(device):
-    if not is_torch_available():
-        return False
-
     import torch
 
     device = torch.device(device)
@@ -1221,61 +1197,59 @@ def _is_torch_fp64_available(device):
         return False
 
 
-# Guard these lookups for when Torch is not used - alternative accelerator support is for PyTorch
-if is_torch_available():
-    # Behaviour flags
-    BACKEND_SUPPORTS_TRAINING = {"cuda": True, "xpu": True, "cpu": True, "mps": False, "default": True}
+# Behaviour flags
+BACKEND_SUPPORTS_TRAINING = {"cuda": True, "xpu": True, "cpu": True, "mps": False, "default": True}
 
-    # Function definitions
-    BACKEND_EMPTY_CACHE = {
-        "cuda": torch.cuda.empty_cache,
-        "xpu": torch.xpu.empty_cache,
-        "cpu": None,
-        "mps": torch.mps.empty_cache,
-        "default": None,
-    }
-    BACKEND_DEVICE_COUNT = {
-        "cuda": torch.cuda.device_count,
-        "xpu": torch.xpu.device_count,
-        "cpu": lambda: 0,
-        "mps": lambda: 0,
-        "default": 0,
-    }
-    BACKEND_MANUAL_SEED = {
-        "cuda": torch.cuda.manual_seed,
-        "xpu": torch.xpu.manual_seed,
-        "cpu": torch.manual_seed,
-        "mps": torch.mps.manual_seed,
-        "default": torch.manual_seed,
-    }
-    BACKEND_RESET_PEAK_MEMORY_STATS = {
-        "cuda": torch.cuda.reset_peak_memory_stats,
-        "xpu": getattr(torch.xpu, "reset_peak_memory_stats", None),
-        "cpu": None,
-        "mps": None,
-        "default": None,
-    }
-    BACKEND_RESET_MAX_MEMORY_ALLOCATED = {
-        "cuda": torch.cuda.reset_max_memory_allocated,
-        "xpu": getattr(torch.xpu, "reset_peak_memory_stats", None),
-        "cpu": None,
-        "mps": None,
-        "default": None,
-    }
-    BACKEND_MAX_MEMORY_ALLOCATED = {
-        "cuda": torch.cuda.max_memory_allocated,
-        "xpu": getattr(torch.xpu, "max_memory_allocated", None),
-        "cpu": 0,
-        "mps": 0,
-        "default": 0,
-    }
-    BACKEND_SYNCHRONIZE = {
-        "cuda": torch.cuda.synchronize,
-        "xpu": getattr(torch.xpu, "synchronize", None),
-        "cpu": None,
-        "mps": None,
-        "default": None,
-    }
+# Function definitions
+BACKEND_EMPTY_CACHE = {
+    "cuda": torch.cuda.empty_cache,
+    "xpu": torch.xpu.empty_cache,
+    "cpu": None,
+    "mps": torch.mps.empty_cache,
+    "default": None,
+}
+BACKEND_DEVICE_COUNT = {
+    "cuda": torch.cuda.device_count,
+    "xpu": torch.xpu.device_count,
+    "cpu": lambda: 0,
+    "mps": lambda: 0,
+    "default": 0,
+}
+BACKEND_MANUAL_SEED = {
+    "cuda": torch.cuda.manual_seed,
+    "xpu": torch.xpu.manual_seed,
+    "cpu": torch.manual_seed,
+    "mps": torch.mps.manual_seed,
+    "default": torch.manual_seed,
+}
+BACKEND_RESET_PEAK_MEMORY_STATS = {
+    "cuda": torch.cuda.reset_peak_memory_stats,
+    "xpu": getattr(torch.xpu, "reset_peak_memory_stats", None),
+    "cpu": None,
+    "mps": None,
+    "default": None,
+}
+BACKEND_RESET_MAX_MEMORY_ALLOCATED = {
+    "cuda": torch.cuda.reset_max_memory_allocated,
+    "xpu": getattr(torch.xpu, "reset_peak_memory_stats", None),
+    "cpu": None,
+    "mps": None,
+    "default": None,
+}
+BACKEND_MAX_MEMORY_ALLOCATED = {
+    "cuda": torch.cuda.max_memory_allocated,
+    "xpu": getattr(torch.xpu, "max_memory_allocated", None),
+    "cpu": 0,
+    "mps": 0,
+    "default": 0,
+}
+BACKEND_SYNCHRONIZE = {
+    "cuda": torch.cuda.synchronize,
+    "xpu": getattr(torch.xpu, "synchronize", None),
+    "cpu": None,
+    "mps": None,
+    "default": None,
+}
 
 
 # This dispatches a defined function according to the accelerator from the function definitions.
@@ -1376,53 +1350,52 @@ def backend_supports_training(device: str):
     return _backend_supports_training(device)
 
 
-# Guard for when Torch is not available
-if is_torch_available():
-    # Update device function dict mapping
-    def update_mapping_from_spec(device_fn_dict: dict[str, Callable], attribute_name: str):
-        try:
-            # Try to import the function directly
-            spec_fn = getattr(device_spec_module, attribute_name)
-            device_fn_dict[torch_device] = spec_fn
-        except AttributeError as e:
-            # If the function doesn't exist, and there is no default, throw an error
-            if "default" not in device_fn_dict:
-                raise AttributeError(
-                    f"`{attribute_name}` not found in '{device_spec_path}' and no default fallback function found."
-                ) from e
+# Update device function dict mapping
+def update_mapping_from_spec(device_fn_dict: dict[str, Callable], attribute_name: str):
+    try:
+        # Try to import the function directly
+        spec_fn = getattr(device_spec_module, attribute_name)
+        device_fn_dict[torch_device] = spec_fn
+    except AttributeError as e:
+        # If the function doesn't exist, and there is no default, throw an error
+        if "default" not in device_fn_dict:
+            raise AttributeError(
+                f"`{attribute_name}` not found in '{device_spec_path}' and no default fallback function found."
+            ) from e
 
-    if "DIFFUSERS_TEST_DEVICE_SPEC" in os.environ:
-        device_spec_path = os.environ["DIFFUSERS_TEST_DEVICE_SPEC"]
-        if not Path(device_spec_path).is_file():
-            raise ValueError(f"Specified path to device specification file is not found. Received {device_spec_path}")
 
-        try:
-            import_name = device_spec_path[: device_spec_path.index(".py")]
-        except ValueError as e:
-            raise ValueError(f"Provided device spec file is not a Python file! Received {device_spec_path}") from e
+if "DIFFUSERS_TEST_DEVICE_SPEC" in os.environ:
+    device_spec_path = os.environ["DIFFUSERS_TEST_DEVICE_SPEC"]
+    if not Path(device_spec_path).is_file():
+        raise ValueError(f"Specified path to device specification file is not found. Received {device_spec_path}")
 
-        device_spec_module = importlib.import_module(import_name)
+    try:
+        import_name = device_spec_path[: device_spec_path.index(".py")]
+    except ValueError as e:
+        raise ValueError(f"Provided device spec file is not a Python file! Received {device_spec_path}") from e
 
-        try:
-            device_name = device_spec_module.DEVICE_NAME
-        except AttributeError:
-            raise AttributeError("Device spec file did not contain `DEVICE_NAME`")
+    device_spec_module = importlib.import_module(import_name)
 
-        if "DIFFUSERS_TEST_DEVICE" in os.environ and torch_device != device_name:
-            msg = f"Mismatch between environment variable `DIFFUSERS_TEST_DEVICE` '{torch_device}' and device found in spec '{device_name}'\n"
-            msg += "Either unset `DIFFUSERS_TEST_DEVICE` or ensure it matches device spec name."
-            raise ValueError(msg)
+    try:
+        device_name = device_spec_module.DEVICE_NAME
+    except AttributeError:
+        raise AttributeError("Device spec file did not contain `DEVICE_NAME`")
 
-        torch_device = device_name
+    if "DIFFUSERS_TEST_DEVICE" in os.environ and torch_device != device_name:
+        msg = f"Mismatch between environment variable `DIFFUSERS_TEST_DEVICE` '{torch_device}' and device found in spec '{device_name}'\n"
+        msg += "Either unset `DIFFUSERS_TEST_DEVICE` or ensure it matches device spec name."
+        raise ValueError(msg)
 
-        # Add one entry here for each `BACKEND_*` dictionary.
-        update_mapping_from_spec(BACKEND_MANUAL_SEED, "MANUAL_SEED_FN")
-        update_mapping_from_spec(BACKEND_EMPTY_CACHE, "EMPTY_CACHE_FN")
-        update_mapping_from_spec(BACKEND_DEVICE_COUNT, "DEVICE_COUNT_FN")
-        update_mapping_from_spec(BACKEND_SUPPORTS_TRAINING, "SUPPORTS_TRAINING")
-        update_mapping_from_spec(BACKEND_RESET_PEAK_MEMORY_STATS, "RESET_PEAK_MEMORY_STATS_FN")
-        update_mapping_from_spec(BACKEND_RESET_MAX_MEMORY_ALLOCATED, "RESET_MAX_MEMORY_ALLOCATED_FN")
-        update_mapping_from_spec(BACKEND_MAX_MEMORY_ALLOCATED, "MAX_MEMORY_ALLOCATED_FN")
+    torch_device = device_name
+
+    # Add one entry here for each `BACKEND_*` dictionary.
+    update_mapping_from_spec(BACKEND_MANUAL_SEED, "MANUAL_SEED_FN")
+    update_mapping_from_spec(BACKEND_EMPTY_CACHE, "EMPTY_CACHE_FN")
+    update_mapping_from_spec(BACKEND_DEVICE_COUNT, "DEVICE_COUNT_FN")
+    update_mapping_from_spec(BACKEND_SUPPORTS_TRAINING, "SUPPORTS_TRAINING")
+    update_mapping_from_spec(BACKEND_RESET_PEAK_MEMORY_STATS, "RESET_PEAK_MEMORY_STATS_FN")
+    update_mapping_from_spec(BACKEND_RESET_MAX_MEMORY_ALLOCATED, "RESET_MAX_MEMORY_ALLOCATED_FN")
+    update_mapping_from_spec(BACKEND_MAX_MEMORY_ALLOCATED, "MAX_MEMORY_ALLOCATED_FN")
 
 
 # Modified from https://github.com/huggingface/transformers/blob/cdfb018d0300fef3b07d9220f3efe9c2a9974662/src/transformers/testing_utils.py#L3090
@@ -1461,102 +1434,92 @@ if TYPE_CHECKING:
 else:
     DevicePropertiesUserDict = UserDict
 
-if is_torch_available():
-    from diffusers.hooks._common import _GO_LC_SUPPORTED_PYTORCH_LAYERS
-    from diffusers.hooks.group_offloading import (
-        _GROUP_ID_LAZY_LEAF,
-        _compute_group_hash,
-        _find_parent_module_in_module_dict,
-        _gather_buffers_with_no_group_offloading_parent,
-        _gather_parameters_with_no_group_offloading_parent,
-    )
 
-    def _get_expected_safetensors_files(
-        module: torch.nn.Module,
-        offload_to_disk_path: str,
-        offload_type: str,
-        num_blocks_per_group: int | None = None,
-    ) -> Set[str]:
-        expected_files = set()
+def _get_expected_safetensors_files(
+    module: torch.nn.Module,
+    offload_to_disk_path: str,
+    offload_type: str,
+    num_blocks_per_group: int | None = None,
+) -> Set[str]:
+    expected_files = set()
 
-        def get_hashed_filename(group_id: str) -> str:
-            short_hash = _compute_group_hash(group_id)
-            return os.path.join(offload_to_disk_path, f"group_{short_hash}.safetensors")
+    def get_hashed_filename(group_id: str) -> str:
+        short_hash = _compute_group_hash(group_id)
+        return os.path.join(offload_to_disk_path, f"group_{short_hash}.safetensors")
 
-        if offload_type == "block_level":
-            if num_blocks_per_group is None:
-                raise ValueError("num_blocks_per_group must be provided for 'block_level' offloading.")
+    if offload_type == "block_level":
+        if num_blocks_per_group is None:
+            raise ValueError("num_blocks_per_group must be provided for 'block_level' offloading.")
 
-            # Handle groups of ModuleList and Sequential blocks
-            unmatched_modules = []
-            for name, submodule in module.named_children():
-                if not isinstance(submodule, (torch.nn.ModuleList, torch.nn.Sequential)):
-                    unmatched_modules.append(module)
+        # Handle groups of ModuleList and Sequential blocks
+        unmatched_modules = []
+        for name, submodule in module.named_children():
+            if not isinstance(submodule, (torch.nn.ModuleList, torch.nn.Sequential)):
+                unmatched_modules.append(module)
+                continue
+
+            for i in range(0, len(submodule), num_blocks_per_group):
+                current_modules = submodule[i : i + num_blocks_per_group]
+                if not current_modules:
                     continue
+                group_id = f"{name}_{i}_{i + len(current_modules) - 1}"
+                expected_files.add(get_hashed_filename(group_id))
 
-                for i in range(0, len(submodule), num_blocks_per_group):
-                    current_modules = submodule[i : i + num_blocks_per_group]
-                    if not current_modules:
-                        continue
-                    group_id = f"{name}_{i}_{i + len(current_modules) - 1}"
-                    expected_files.add(get_hashed_filename(group_id))
+        # Handle the group for unmatched top-level modules and parameters
+        for module in unmatched_modules:
+            expected_files.add(get_hashed_filename(f"{module.__class__.__name__}_unmatched_group"))
 
-            # Handle the group for unmatched top-level modules and parameters
-            for module in unmatched_modules:
-                expected_files.add(get_hashed_filename(f"{module.__class__.__name__}_unmatched_group"))
+    elif offload_type == "leaf_level":
+        # Handle leaf-level module groups
+        for name, submodule in module.named_modules():
+            if isinstance(submodule, _GO_LC_SUPPORTED_PYTORCH_LAYERS):
+                # These groups will always have parameters, so a file is expected
+                expected_files.add(get_hashed_filename(name))
 
-        elif offload_type == "leaf_level":
-            # Handle leaf-level module groups
-            for name, submodule in module.named_modules():
-                if isinstance(submodule, _GO_LC_SUPPORTED_PYTORCH_LAYERS):
-                    # These groups will always have parameters, so a file is expected
-                    expected_files.add(get_hashed_filename(name))
+        # Handle groups for non-leaf parameters/buffers
+        modules_with_group_offloading = {
+            name for name, sm in module.named_modules() if isinstance(sm, _GO_LC_SUPPORTED_PYTORCH_LAYERS)
+        }
+        parameters = _gather_parameters_with_no_group_offloading_parent(module, modules_with_group_offloading)
+        buffers = _gather_buffers_with_no_group_offloading_parent(module, modules_with_group_offloading)
 
-            # Handle groups for non-leaf parameters/buffers
-            modules_with_group_offloading = {
-                name for name, sm in module.named_modules() if isinstance(sm, _GO_LC_SUPPORTED_PYTORCH_LAYERS)
-            }
-            parameters = _gather_parameters_with_no_group_offloading_parent(module, modules_with_group_offloading)
-            buffers = _gather_buffers_with_no_group_offloading_parent(module, modules_with_group_offloading)
+        all_orphans = parameters + buffers
+        if all_orphans:
+            parent_to_tensors = {}
+            module_dict = dict(module.named_modules())
+            for tensor_name, _ in all_orphans:
+                parent_name = _find_parent_module_in_module_dict(tensor_name, module_dict)
+                if parent_name not in parent_to_tensors:
+                    parent_to_tensors[parent_name] = []
+                parent_to_tensors[parent_name].append(tensor_name)
 
-            all_orphans = parameters + buffers
-            if all_orphans:
-                parent_to_tensors = {}
-                module_dict = dict(module.named_modules())
-                for tensor_name, _ in all_orphans:
-                    parent_name = _find_parent_module_in_module_dict(tensor_name, module_dict)
-                    if parent_name not in parent_to_tensors:
-                        parent_to_tensors[parent_name] = []
-                    parent_to_tensors[parent_name].append(tensor_name)
+            for parent_name in parent_to_tensors:
+                # A file is expected for each parent that gathers orphaned tensors
+                expected_files.add(get_hashed_filename(parent_name))
+        expected_files.add(get_hashed_filename(_GROUP_ID_LAZY_LEAF))
 
-                for parent_name in parent_to_tensors:
-                    # A file is expected for each parent that gathers orphaned tensors
-                    expected_files.add(get_hashed_filename(parent_name))
-            expected_files.add(get_hashed_filename(_GROUP_ID_LAZY_LEAF))
+    else:
+        raise ValueError(f"Unsupported offload_type: {offload_type}")
 
-        else:
-            raise ValueError(f"Unsupported offload_type: {offload_type}")
+    return expected_files
 
-        return expected_files
 
-    def _check_safetensors_serialization(
-        module: torch.nn.Module,
-        offload_to_disk_path: str,
-        offload_type: str,
-        num_blocks_per_group: int | None = None,
-    ) -> bool:
-        if not os.path.isdir(offload_to_disk_path):
-            return False, None, None
+def _check_safetensors_serialization(
+    module: torch.nn.Module,
+    offload_to_disk_path: str,
+    offload_type: str,
+    num_blocks_per_group: int | None = None,
+) -> bool:
+    if not os.path.isdir(offload_to_disk_path):
+        return False, None, None
 
-        expected_files = _get_expected_safetensors_files(
-            module, offload_to_disk_path, offload_type, num_blocks_per_group
-        )
-        actual_files = set(glob.glob(os.path.join(offload_to_disk_path, "*.safetensors")))
-        missing_files = expected_files - actual_files
-        extra_files = actual_files - expected_files
+    expected_files = _get_expected_safetensors_files(module, offload_to_disk_path, offload_type, num_blocks_per_group)
+    actual_files = set(glob.glob(os.path.join(offload_to_disk_path, "*.safetensors")))
+    missing_files = expected_files - actual_files
+    extra_files = actual_files - expected_files
 
-        is_correct = not missing_files and not extra_files
-        return is_correct, extra_files, missing_files
+    is_correct = not missing_files and not extra_files
+    return is_correct, extra_files, missing_files
 
 
 class Expectations(DevicePropertiesUserDict):

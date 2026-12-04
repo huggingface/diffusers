@@ -23,7 +23,7 @@ from difflib import get_close_matches
 from pathlib import Path
 
 from diffusers.models.auto import get_values
-from diffusers.utils import ENV_VARS_TRUE_VALUES, is_torch_available
+from diffusers.utils import ENV_VARS_TRUE_VALUES
 
 
 # All paths are set with the intent you should run this script from the root of the repo with the command
@@ -417,10 +417,9 @@ def check_all_models_are_tested():
 def get_all_auto_configured_models():
     """Return the list of all models in at least one auto class."""
     result = set()  # To avoid duplicates we concatenate all model classes in a set.
-    if is_torch_available():
-        for attr_name in dir(diffusers.models.auto.modeling_auto):
-            if attr_name.startswith("MODEL_") and attr_name.endswith("MAPPING_NAMES"):
-                result = result | set(get_values(getattr(diffusers.models.auto.modeling_auto, attr_name)))
+    for attr_name in dir(diffusers.models.auto.modeling_auto):
+        if attr_name.startswith("MODEL_") and attr_name.endswith("MAPPING_NAMES"):
+            result = result | set(get_values(getattr(diffusers.models.auto.modeling_auto, attr_name)))
     return list(result)
 
 
@@ -452,8 +451,6 @@ def check_models_are_auto_configured(module, all_auto_models):
 def check_all_models_are_auto_configured():
     """Check all models are each in an auto class."""
     missing_backends = []
-    if not is_torch_available():
-        missing_backends.append("PyTorch")
     if len(missing_backends) > 0:
         missing = ", ".join(missing_backends)
         if os.getenv("TRANSFORMERS_IS_CI", "").upper() in ENV_VARS_TRUE_VALUES:
