@@ -135,7 +135,7 @@ class LoraTesterMixin(BaseModelOutputMixin):
         model.unload_lora()
         assert not check_if_lora_correctly_set(model), "LoRA should be unloaded"
 
-        model.load_lora_adapter(tmp_path, prefix=None, use_safetensors=True)
+        model.load_lora_adapter(tmp_path, prefix=None)
         state_dict_retrieved = get_peft_model_state_dict(model, adapter_name="default_0")
 
         for k in state_dict_loaded:
