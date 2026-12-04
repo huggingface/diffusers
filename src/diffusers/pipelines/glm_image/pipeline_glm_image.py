@@ -404,8 +404,6 @@ class GlmImagePipeline(DiffusionPipeline):
                 base = sample_idx * num_grids_per_sample
                 source_indices.extend(range(base, base + num_condition_images))
             source_grids = image_grid_thw[source_indices]
-            # transformers>=5.18 takes all grids with `images_per_sample` and drops the target grids itself, and its
-            # `get_image_tokens` takes the features per image; older versions take the source grids and packed features
             takes_images_per_sample = "images_per_sample" in set(
                 inspect.signature(self.vision_language_encoder.get_image_features).parameters.keys()
             )
