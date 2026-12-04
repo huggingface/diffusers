@@ -306,7 +306,9 @@ class KandinskyCombinedPipeline(DiffusionPipeline):
         prompt = [prompt] if not isinstance(prompt, (list, tuple)) else prompt
 
         if len(prompt) < image_embeds.shape[0] and image_embeds.shape[0] % len(prompt) == 0:
-            prompt = (image_embeds.shape[0] // len(prompt)) * prompt
+            # The prior expands `image_embeds` per prompt with `repeat_interleave` (order [A, A, B, B]),
+            # so expand `prompt` the same way to keep each image paired with its own prompt.
+            prompt = [p for p in prompt for _ in range(image_embeds.shape[0] // len(prompt))]
 
         outputs = self.decoder_pipe(
             prompt=prompt,
@@ -538,14 +540,16 @@ class KandinskyImg2ImgCombinedPipeline(DiffusionPipeline):
         image = [image] if isinstance(prompt, PIL.Image.Image) else image
 
         if len(prompt) < image_embeds.shape[0] and image_embeds.shape[0] % len(prompt) == 0:
-            prompt = (image_embeds.shape[0] // len(prompt)) * prompt
+            # The prior expands `image_embeds` per prompt with `repeat_interleave` (order [A, A, B, B]),
+            # so expand `prompt` the same way to keep each image paired with its own prompt.
+            prompt = [p for p in prompt for _ in range(image_embeds.shape[0] // len(prompt))]
 
         if (
             isinstance(image, (list, tuple))
             and len(image) < image_embeds.shape[0]
             and image_embeds.shape[0] % len(image) == 0
         ):
-            image = (image_embeds.shape[0] // len(image)) * image
+            image = [img for img in image for _ in range(image_embeds.shape[0] // len(image))]
 
         outputs = self.decoder_pipe(
             prompt=prompt,
@@ -779,21 +783,23 @@ class KandinskyInpaintCombinedPipeline(DiffusionPipeline):
         mask_image = [mask_image] if isinstance(mask_image, PIL.Image.Image) else mask_image
 
         if len(prompt) < image_embeds.shape[0] and image_embeds.shape[0] % len(prompt) == 0:
-            prompt = (image_embeds.shape[0] // len(prompt)) * prompt
+            # The prior expands `image_embeds` per prompt with `repeat_interleave` (order [A, A, B, B]),
+            # so expand `prompt` the same way to keep each image paired with its own prompt.
+            prompt = [p for p in prompt for _ in range(image_embeds.shape[0] // len(prompt))]
 
         if (
             isinstance(image, (list, tuple))
             and len(image) < image_embeds.shape[0]
             and image_embeds.shape[0] % len(image) == 0
         ):
-            image = (image_embeds.shape[0] // len(image)) * image
+            image = [img for img in image for _ in range(image_embeds.shape[0] // len(image))]
 
         if (
             isinstance(mask_image, (list, tuple))
             and len(mask_image) < image_embeds.shape[0]
             and image_embeds.shape[0] % len(mask_image) == 0
         ):
-            mask_image = (image_embeds.shape[0] // len(mask_image)) * mask_image
+            mask_image = [m for m in mask_image for _ in range(image_embeds.shape[0] // len(mask_image))]
 
         outputs = self.decoder_pipe(
             prompt=prompt,
