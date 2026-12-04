@@ -24,6 +24,7 @@ from diffusers.models.attention import AttentionMixin, AttentionModuleMixin
 from diffusers.models.attention_dispatch import AttentionBackendName, _AttentionBackendRegistry, attention_backend
 from diffusers.models.attention_processor import Attention, AttnProcessor
 from diffusers.utils import is_kernels_available, is_torch_version
+from diffusers.utils.constants import DIFFUSERS_TRUST_REMOTE_KERNELS
 
 from ...testing_utils import assert_tensors_close, backend_empty_cache, is_attention, is_torch_compile, torch_device
 from .utils import _maybe_cast_to_bf16
@@ -37,6 +38,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _CUDA_AVAILABLE = torch.cuda.is_available()
+_IS_SM80_OR_NEWER = _CUDA_AVAILABLE and torch.cuda.get_device_capability() >= (8, 0)
 # Every build variant of `kernels-community/sage-blackwell` declares `archs: ["12.0a"]`, so the
 # kernel only loads on SM120 (consumer/workstation Blackwell). `a` targets are architecture
 # specific, so neither SM100 nor SM121 is covered.
@@ -63,6 +65,9 @@ _PARAM_FLASH_HUB = pytest.param(
     marks=[
         pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for flash_hub backend."),
         pytest.mark.skipif(
+            not _IS_SM80_OR_NEWER, reason="An SM80 or newer GPU is required for the flash_hub backend."
+        ),
+        pytest.mark.skipif(
             not is_kernels_available(),
             reason="`kernels` package is required for flash_hub backend. Install with `pip install kernels`.",
         ),
@@ -74,6 +79,9 @@ _PARAM_FLASH_3_HUB = pytest.param(
     id="flash_3_hub",
     marks=[
         pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for _flash_3_hub backend."),
+        pytest.mark.skipif(
+            not _IS_SM80_OR_NEWER, reason="An SM80 or newer GPU is required for the _flash_3_hub backend."
+        ),
         pytest.mark.skipif(
             not is_kernels_available(),
             reason="`kernels` package is required for _flash_3_hub backend. Install with `pip install kernels`.",
@@ -87,6 +95,9 @@ _PARAM_FLASH_VARLEN_HUB = pytest.param(
     marks=[
         pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for flash_varlen_hub backend."),
         pytest.mark.skipif(
+            not _IS_SM80_OR_NEWER, reason="An SM80 or newer GPU is required for the flash_varlen_hub backend."
+        ),
+        pytest.mark.skipif(
             not is_kernels_available(),
             reason="`kernels` package is required for flash_varlen_hub backend. Install with `pip install kernels`.",
         ),
@@ -98,6 +109,9 @@ _PARAM_FLASH_3_VARLEN_HUB = pytest.param(
     id="flash_3_varlen_hub",
     marks=[
         pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for _flash_3_varlen_hub backend."),
+        pytest.mark.skipif(
+            not _IS_SM80_OR_NEWER, reason="An SM80 or newer GPU is required for the _flash_3_varlen_hub backend."
+        ),
         pytest.mark.skipif(
             not is_kernels_available(),
             reason="`kernels` package is required for _flash_3_varlen_hub backend. Install with `pip install kernels`.",
@@ -114,6 +128,10 @@ _PARAM_SAGE_HUB = pytest.param(
             not is_kernels_available(),
             reason="`kernels` package is required for sage_hub backend. Install with `pip install kernels`.",
         ),
+        pytest.mark.skipif(
+            not DIFFUSERS_TRUST_REMOTE_KERNELS,
+            reason="`DIFFUSERS_TRUST_REMOTE_KERNELS=true` is required for the sage_hub backend.",
+        ),
     ],
 )
 
@@ -127,6 +145,10 @@ _PARAM_SAGE_BLACKWELL_HUB = pytest.param(
         pytest.mark.skipif(
             not is_kernels_available(),
             reason="`kernels` package is required for sage_blackwell_hub backend. Install with `pip install kernels`.",
+        ),
+        pytest.mark.skipif(
+            not DIFFUSERS_TRUST_REMOTE_KERNELS,
+            reason="`DIFFUSERS_TRUST_REMOTE_KERNELS=true` is required for the sage_blackwell_hub backend.",
         ),
     ],
 )
