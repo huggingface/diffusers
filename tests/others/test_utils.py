@@ -271,6 +271,23 @@ class TestTorchStateDict:
         assert list(state_dict.keys()) == ["weight"], f"Unexpected keys: {list(state_dict.keys())}"
         assert state_dict.metadata == {"format": "pt", "alpha": "8"}, f"Unexpected metadata: {state_dict.metadata}"
 
+    @pytest.mark.parametrize("disable_mmap", [False, True])
+    @pytest.mark.parametrize("map_location", ["cpu", torch.device("cpu")], ids=["str", "torch.device"])
+    def test_load_state_dict_safetensors_map_location(self, tmp_path, disable_mmap, map_location):
+        import safetensors.torch
+
+        from diffusers.models.model_loading_utils import load_state_dict
+
+        checkpoint_file = os.path.join(tmp_path, "model.safetensors")
+        weight = torch.ones(2, 2, device="cpu")
+        metadata = {"format": "pt", "alpha": "8"}
+        safetensors.torch.save_file({"weight": weight}, checkpoint_file, metadata=metadata)
+
+        state_dict = load_state_dict(checkpoint_file, disable_mmap=disable_mmap, map_location=map_location)
+
+        torch.testing.assert_close(state_dict["weight"], weight)
+        assert state_dict.metadata == metadata
+
     def test_load_state_dict_without_metadata(self, tmp_path):
         import safetensors.torch
         import torch
