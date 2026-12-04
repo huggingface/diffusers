@@ -31,7 +31,6 @@ from .encoders import (
     Ideogram46ReferenceImageEncoderStep,
     Ideogram46TextEncoderStep,
 )
-from .prompt_upsampler import Ideogram46ImageConditionedPromptUpsampleStep, Ideogram46PromptUpsampleStep
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -52,6 +51,9 @@ class Ideogram46AutoReferenceImageEncoderStep(AutoPipelineBlocks):
       Components:
           vae (`AutoencoderKLFlux2`) image_processor (`VaeImageProcessor`)
 
+      Configs:
+          min_image_side (default: 256): The shortest image side the model supports.
+
       Inputs:
           reference_images (`list`, *optional*):
               The reference images of the edit: a list of PIL images shared by every prompt, or one list of PIL images
@@ -66,11 +68,12 @@ class Ideogram46AutoReferenceImageEncoderStep(AutoPipelineBlocks):
               The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list when the
               prompts share the references, one list per prompt otherwise.
           height (`int`):
-              Output height (from the references if not given).
+              The height the image is generated at (derived from the first reference image if not given).
           width (`int`):
-              Output width (from the references if not given).
+              The width the image is generated at (derived from the first reference image if not given).
           output_size (`tuple`):
-              (width, height) to resize the decoded image to, or None.
+              (width, height) of the first reference image, to resize the decoded image to. None when `height` and
+              `width` are given.
     """
 
     model_name = "ideogram4_6"
@@ -89,63 +92,6 @@ class Ideogram46AutoReferenceImageEncoderStep(AutoPipelineBlocks):
 
 
 # auto_docstring
-class Ideogram46AutoPromptUpsampleStep(AutoPipelineBlocks):
-    """
-    Prompt upsampling with Ideogram's magic-prompt LoRA, run as its own pipeline before the main one. Load the LoRA
-    onto the text encoder and switch it on while upsampling, off while generating.
-       - `Ideogram46ImageConditionedPromptUpsampleStep` is used when `reference_images` is provided (an edit).
-       - `Ideogram46PromptUpsampleStep` is used otherwise (text-to-image).
-
-      Components:
-          text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder, with the LoRA loaded. prompt_enhancer_head
-          (`Ideogram46PromptEnhancerHead`): The Qwen3-VL LM head, grafted onto the text encoder for prompt upsampling.
-          [pretrained_model_name_or_path=diffusers/qwen3-vl-8b-instruct-lm-head] processor (`Qwen3VLProcessor`): The
-          Qwen3-VL processor that builds the LoRA's chat prompts.
-          [pretrained_model_name_or_path=Qwen/Qwen3-VL-8B-Instruct]
-
-      Inputs:
-          prompt (`str`):
-              The edit prompt (a single one).
-          reference_images (`list`, *optional*):
-              The reference images of the edit, a list of PIL images.
-          temperature (`float`, *optional*, defaults to 0.7):
-              Sampling temperature of the LoRA; 0 for greedy decoding.
-          top_p (`float`, *optional*, defaults to 0.8):
-              Top-p sampling.
-          top_k (`int`, *optional*, defaults to 20):
-              Top-k sampling.
-          max_new_tokens (`int`, *optional*, defaults to 2048):
-              The most tokens each LoRA response may have; a longer one raises.
-          generator (`Generator`, *optional*):
-              Torch generator for deterministic generation.
-          height (`int`, *optional*):
-              The height in pixels of the generated image.
-          width (`int`, *optional*):
-              The width in pixels of the generated image.
-
-      Outputs:
-          prompt (`list`):
-              The edit's JSON instruction caption.
-    """
-
-    model_name = "ideogram4_6"
-
-    block_classes = [Ideogram46ImageConditionedPromptUpsampleStep, Ideogram46PromptUpsampleStep]
-    block_names = ["image_conditioned", "text2image"]
-    block_trigger_inputs = ["reference_images", None]
-
-    @property
-    def description(self) -> str:
-        return (
-            "Prompt upsampling with Ideogram's magic-prompt LoRA, run as its own pipeline before the main one. Load "
-            "the LoRA onto the text encoder and switch it on while upsampling, off while generating.\n"
-            " - `Ideogram46ImageConditionedPromptUpsampleStep` is used when `reference_images` is provided (an "
-            "edit).\n"
-            " - `Ideogram46PromptUpsampleStep` is used otherwise (text-to-image)."
-        )
-
-
-# auto_docstring
 class Ideogram46AutoTextEncoderStep(AutoPipelineBlocks):
     """
     Text encoder step that selects the prompt format by the workflow.
@@ -156,15 +102,16 @@ class Ideogram46AutoTextEncoderStep(AutoPipelineBlocks):
           text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired
           with the text encoder.
 
+      Configs:
+          max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
+
       Inputs:
           prompt (`str`):
               The prompt or prompts to guide image generation.
-          max_sequence_length (`int`, *optional*, defaults to 2048):
-              Maximum sequence length for prompt encoding.
 
       Outputs:
           text_features (`Tensor`):
-              Per-prompt text features (B, max_sequence_length, llm_features_dim), padding zeroed.
+              Per-prompt text features (B, longest prompt's token count, llm_features_dim), padding zeroed.
           text_lengths (`list`):
               Per-prompt real text-token counts, used to lay out the packed sequence.
     """
@@ -212,6 +159,11 @@ class Ideogram46CoreDenoiseStep(SequentialPipelineBlocks):
       Components:
           transformer (`Ideogram46Transformer2DModel`) scheduler (`FlowMatchEulerDiscreteScheduler`)
 
+      Configs:
+          min_image_side (default: 256): The shortest image side the model supports. mu (default: 1.25): Base mean of
+          the logit-normal schedule. std (default: 2.25): Std of the logit-normal schedule. alpha (default: 0.25):
+          Strength of the resolution shift of the schedule mean.
+
       Inputs:
           num_images_per_prompt (`int`, *optional*, defaults to 1):
               The number of images to generate per prompt.
@@ -229,12 +181,8 @@ class Ideogram46CoreDenoiseStep(SequentialPipelineBlocks):
               Torch generator for deterministic generation.
           num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
-          mu (`float`, *optional*, defaults to 1.25):
-              Base mean of the logit-normal schedule.
-          std (`float`, *optional*, defaults to 2.25):
-              Std of the logit-normal schedule.
-          alpha (`float`, *optional*, defaults to 0.25):
-              Strength of the resolution shift of the schedule mean.
+          attention_kwargs (`dict`, *optional*):
+              Additional kwargs for attention processors.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 
@@ -283,6 +231,11 @@ class Ideogram46ImageConditionedCoreDenoiseStep(SequentialPipelineBlocks):
       Components:
           transformer (`Ideogram46Transformer2DModel`) scheduler (`FlowMatchEulerDiscreteScheduler`)
 
+      Configs:
+          min_image_side (default: 256): The shortest image side the model supports. mu (default: 1.25): Base mean of
+          the logit-normal schedule. std (default: 2.25): Std of the logit-normal schedule. alpha (default: 0.25):
+          Strength of the resolution shift of the schedule mean.
+
       Inputs:
           num_images_per_prompt (`int`, *optional*, defaults to 1):
               The number of images to generate per prompt.
@@ -300,15 +253,11 @@ class Ideogram46ImageConditionedCoreDenoiseStep(SequentialPipelineBlocks):
               Torch generator for deterministic generation.
           num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
-          mu (`float`, *optional*, defaults to 1.25):
-              Base mean of the logit-normal schedule.
-          std (`float`, *optional*, defaults to 2.25):
-              Std of the logit-normal schedule.
-          alpha (`float`, *optional*, defaults to 0.25):
-              Strength of the resolution shift of the schedule mean.
           reference_latents (`list`):
               The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
               per image: a flat list when the prompts share the references, one list per prompt otherwise.
+          attention_kwargs (`dict`, *optional*):
+              Additional kwargs for attention processors.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 
@@ -343,6 +292,11 @@ class Ideogram46AutoCoreDenoiseStep(AutoPipelineBlocks):
       Components:
           transformer (`Ideogram46Transformer2DModel`) scheduler (`FlowMatchEulerDiscreteScheduler`)
 
+      Configs:
+          min_image_side (default: 256): The shortest image side the model supports. mu (default: 1.25): Base mean of
+          the logit-normal schedule. std (default: 2.25): Std of the logit-normal schedule. alpha (default: 0.25):
+          Strength of the resolution shift of the schedule mean.
+
       Inputs:
           num_images_per_prompt (`int`, *optional*, defaults to 1):
               The number of images to generate per prompt.
@@ -360,15 +314,11 @@ class Ideogram46AutoCoreDenoiseStep(AutoPipelineBlocks):
               Torch generator for deterministic generation.
           num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
-          mu (`float`, *optional*, defaults to 1.25):
-              Base mean of the logit-normal schedule.
-          std (`float`, *optional*, defaults to 2.25):
-              Std of the logit-normal schedule.
-          alpha (`float`, *optional*, defaults to 0.25):
-              Strength of the resolution shift of the schedule mean.
           reference_latents (`list`, *optional*):
               The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
               per image: a flat list when the prompts share the references, one list per prompt otherwise.
+          attention_kwargs (`dict`, *optional*):
+              Additional kwargs for attention processors.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 
@@ -504,6 +454,12 @@ class Ideogram46AutoBlocks(SequentialPipelineBlocks):
           text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired with the text encoder. transformer
           (`Ideogram46Transformer2DModel`) scheduler (`FlowMatchEulerDiscreteScheduler`)
 
+      Configs:
+          min_image_side (default: 256): The shortest image side the model supports. max_sequence_length (default:
+          2048): Maximum number of tokens per prompt; longer prompts raise an error. mu (default: 1.25): Base mean of
+          the logit-normal schedule. std (default: 2.25): Std of the logit-normal schedule. alpha (default: 0.25):
+          Strength of the resolution shift of the schedule mean.
+
       Inputs:
           reference_images (`list`, *optional*):
               The reference images of the edit: a list of PIL images shared by every prompt, or one list of PIL images
@@ -514,8 +470,6 @@ class Ideogram46AutoBlocks(SequentialPipelineBlocks):
               The width in pixels of the generated image.
           prompt (`str`):
               The prompt or prompts to guide image generation.
-          max_sequence_length (`int`, *optional*, defaults to 2048):
-              Maximum sequence length for prompt encoding.
           num_images_per_prompt (`int`, *optional*, defaults to 1):
               The number of images to generate per prompt.
           latents (`Tensor`):
@@ -524,15 +478,11 @@ class Ideogram46AutoBlocks(SequentialPipelineBlocks):
               Torch generator for deterministic generation.
           num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
-          mu (`float`, *optional*, defaults to 1.25):
-              Base mean of the logit-normal schedule.
-          std (`float`, *optional*, defaults to 2.25):
-              Std of the logit-normal schedule.
-          alpha (`float`, *optional*, defaults to 0.25):
-              Strength of the resolution shift of the schedule mean.
           reference_latents (`list`, *optional*):
               The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
               per image: a flat list when the prompts share the references, one list per prompt otherwise.
+          attention_kwargs (`dict`, *optional*):
+              Additional kwargs for attention processors.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
           output_type (`str`, *optional*, defaults to pil):

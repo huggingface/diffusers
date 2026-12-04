@@ -16,7 +16,6 @@ from ...loaders import Ideogram46LoraLoaderMixin
 from ..modular_pipeline import ModularPipeline
 
 
-# Copied from diffusers.modular_pipelines.ideogram4.modular_pipeline.Ideogram4ModularPipeline with Ideogram4->Ideogram46, ideogram4->ideogram4_6
 class Ideogram46ModularPipeline(ModularPipeline, Ideogram46LoraLoaderMixin):
     """
     A ModularPipeline for Ideogram46.

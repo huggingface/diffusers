@@ -29,7 +29,7 @@ from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import logging
 from ...utils.torch_utils import randn_tensor
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam
 from .modular_pipeline import Ideogram46ModularPipeline
 
 
@@ -226,6 +226,9 @@ class Ideogram46PrepareLatentsStep(ModularPipelineBlocks):
       Components:
           transformer (`Ideogram46Transformer2DModel`)
 
+      Configs:
+          min_image_side (default: 256): The shortest image side the model supports.
+
       Inputs:
           latents (`Tensor`, *optional*):
               Pre-generated noisy latents for image generation.
@@ -263,6 +266,12 @@ class Ideogram46PrepareLatentsStep(ModularPipelineBlocks):
         return [ComponentSpec("transformer", Ideogram46Transformer2DModel)]
 
     @property
+    def expected_configs(self) -> list[ConfigSpec]:
+        return [
+            ConfigSpec(name="min_image_side", default=256, description="The shortest image side the model supports.")
+        ]
+
+    @property
     def inputs(self) -> list[InputParam]:
         return [
             InputParam.template("latents"),
@@ -293,7 +302,7 @@ class Ideogram46PrepareLatentsStep(ModularPipelineBlocks):
         name: str,
         width: int,
         height: int,
-        min_image_side: int = 256,
+        min_image_side: int,
         max_image_side: int = 8192,
         max_image_pixels: int = 4096 * 4096,
         max_aspect_ratio: float = 6.0,
@@ -330,7 +339,12 @@ class Ideogram46PrepareLatentsStep(ModularPipelineBlocks):
                 f"`height` ({block_state.height}) and `width` ({block_state.width}) must both be divisible by "
                 f"{pixels_per_token} (vae_scale_factor * patch_size)."
             )
-        self._check_image_size("The output image", block_state.width, block_state.height)
+        self._check_image_size(
+            "The output image",
+            block_state.width,
+            block_state.height,
+            min_image_side=components.config.min_image_side,
+        )
 
         grid_h = block_state.height // pixels_per_token
         grid_w = block_state.width // pixels_per_token
@@ -361,6 +375,9 @@ class Ideogram46ImageConditionedPrepareLatentsStep(Ideogram46PrepareLatentsStep)
 
       Components:
           transformer (`Ideogram46Transformer2DModel`)
+
+      Configs:
+          min_image_side (default: 256): The shortest image side the model supports.
 
       Inputs:
           latents (`Tensor`, *optional*):
@@ -413,6 +430,10 @@ class Ideogram46SetTimestepsStep(ModularPipelineBlocks):
       Components:
           scheduler (`FlowMatchEulerDiscreteScheduler`)
 
+      Configs:
+          mu (default: 1.25): Base mean of the logit-normal schedule. std (default: 2.25): Std of the logit-normal
+          schedule. alpha (default: 0.25): Strength of the resolution shift of the schedule mean.
+
       Inputs:
           num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
@@ -420,12 +441,6 @@ class Ideogram46SetTimestepsStep(ModularPipelineBlocks):
               The height in pixels of the generated image.
           width (`int`):
               The width in pixels of the generated image.
-          mu (`float`, *optional*, defaults to 1.25):
-              Base mean of the logit-normal schedule.
-          std (`float`, *optional*, defaults to 2.25):
-              Std of the logit-normal schedule.
-          alpha (`float`, *optional*, defaults to 0.25):
-              Strength of the resolution shift of the schedule mean.
 
       Outputs:
           timesteps (`Tensor`):
@@ -448,15 +463,15 @@ class Ideogram46SetTimestepsStep(ModularPipelineBlocks):
             InputParam.template("num_inference_steps", default=12),
             InputParam.template("height", required=True),
             InputParam.template("width", required=True),
-            InputParam(
-                name="mu", default=1.25, type_hint=float, description="Base mean of the logit-normal schedule."
-            ),
-            InputParam(name="std", default=2.25, type_hint=float, description="Std of the logit-normal schedule."),
-            InputParam(
-                name="alpha",
-                default=0.25,
-                type_hint=float,
-                description="Strength of the resolution shift of the schedule mean.",
+        ]
+
+    @property
+    def expected_configs(self) -> list[ConfigSpec]:
+        return [
+            ConfigSpec(name="mu", default=1.25, description="Base mean of the logit-normal schedule."),
+            ConfigSpec(name="std", default=2.25, description="Std of the logit-normal schedule."),
+            ConfigSpec(
+                name="alpha", default=0.25, description="Strength of the resolution shift of the schedule mean."
             ),
         ]
 
@@ -472,9 +487,14 @@ class Ideogram46SetTimestepsStep(ModularPipelineBlocks):
 
         device = components._execution_device
         schedule_mu = _resolution_aware_mu(
-            height=block_state.height, width=block_state.width, base_mu=block_state.mu, alpha=block_state.alpha
+            height=block_state.height,
+            width=block_state.width,
+            base_mu=components.config.mu,
+            alpha=components.config.alpha,
         )
-        sigmas = _logit_normal_sigmas(block_state.num_inference_steps, schedule_mu, std=block_state.std, device=device)
+        sigmas = _logit_normal_sigmas(
+            block_state.num_inference_steps, schedule_mu, std=components.config.std, device=device
+        )
         components.scheduler.set_timesteps(sigmas=sigmas.tolist(), device=device)
 
         block_state.timesteps = components.scheduler.timesteps

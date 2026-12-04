@@ -70,9 +70,9 @@ from diffusers import (
     AutoencoderKLFlux2,
     BitsAndBytesConfig,
     Ideogram46AutoBlocks,
-    Ideogram46AutoPromptUpsampleStep,
     Ideogram46ModularPipeline,
     Ideogram46Transformer2DModel,
+    ModularPipeline,
 )
 from diffusers.models.transformers.transformer_ideogram4_6 import SEQUENCE_PADDING_INDICATOR
 from diffusers.modular_pipelines import SequentialPipelineBlocks
@@ -170,7 +170,7 @@ The weights were trained using [DreamBooth](https://dreambooth.github.io/) with 
 
 You should use `{instance_prompt}` to trigger the image generation.
 
-Ideogram 4.6 dev is trained on structured JSON captions, so for best results pass a caption in the JSON schema (see the [prompt format](https://github.com/huggingface/diffusers/blob/main/examples/dreambooth/README_ideogram4_6.md#prompt-format)) or a short prompt upsampled into one with Ideogram's magic-prompt LoRA (`Ideogram46AutoPromptUpsampleStep`, see the [Ideogram 4.6 docs](https://huggingface.co/docs/diffusers/main/en/api/pipelines/ideogram4_6)).
+Ideogram 4.6 dev is trained on structured JSON captions, so for best results pass a caption in the JSON schema (see the [prompt format](https://github.com/huggingface/diffusers/blob/main/examples/dreambooth/README_ideogram4_6.md#prompt-format)) or a short prompt upsampled into one with Ideogram's magic-prompt LoRA ([modular prompt enhancer](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-prompt-enhancer), see the [Ideogram 4.6 docs](https://huggingface.co/docs/diffusers/main/en/api/pipelines/ideogram4_6)).
 
 ## Download model
 
@@ -425,8 +425,14 @@ def parse_args(input_args=None):
         help=(
             "Rewrite each caption into Ideogram 4.6 dev's structured JSON caption with Ideogram's magic-prompt LoRA "
             "before encoding/caching. The LoRA is loaded from the `magic_prompt_lora/` folder of "
-            "--pretrained_model_name_or_path."
+            "--pretrained_model_name_or_path; the blocks that run it from --prompt_enhancer_name_or_path."
         ),
+    )
+    parser.add_argument(
+        "--prompt_enhancer_name_or_path",
+        type=str,
+        default="ideogram-ai/Ideogram-4.6-dev-prompt-enhancer",
+        help="The modular prompt enhancer (blocks and LM head) that runs the magic-prompt LoRA for --upsample_prompt.",
     )
 
     parser.add_argument("--repeats", type=int, default=1, help="How many times to repeat the training data.")
@@ -1427,6 +1433,8 @@ def main(args):
     )
     text_encoding_pipeline = text_encoding_blocks.init_pipeline(args.pretrained_model_name_or_path)
     text_encoding_pipeline.load_components(revision=args.revision)
+    # The blocks raise on a prompt longer than this; the training loop pads the conditioning region to it.
+    text_encoding_pipeline.update_components(max_sequence_length=args.max_sequence_length)
     tokenizer = text_encoding_pipeline.tokenizer
     text_encoder = text_encoding_pipeline.text_encoder
 
@@ -1435,9 +1443,9 @@ def main(args):
     # on only while upsampling.
     prompt_upsampler = None
     if args.upsample_prompt:
-        prompt_upsampler = Ideogram46AutoPromptUpsampleStep().init_pipeline()
+        prompt_upsampler = ModularPipeline.from_pretrained(args.prompt_enhancer_name_or_path, trust_remote_code=True)
         prompt_upsampler.update_components(text_encoder=text_encoder)
-        prompt_upsampler.load_components(names=["prompt_enhancer_head", "processor"])
+        prompt_upsampler.load_components(names=["prompt_enhancer_head", "processor"], trust_remote_code=True)
         magic_prompt_lora = {
             "adapter_name": "magic_prompt",
             "adapter_kwargs": {"subfolder": "magic_prompt_lora", "revision": args.revision},
@@ -1848,7 +1856,6 @@ def main(args):
                 prompt=prompts,
                 height=height // patch_pixels * pixels_per_token,
                 width=width // patch_pixels * pixels_per_token,
-                max_sequence_length=args.max_sequence_length,
                 output=["prompt_embeds", "position_ids", "segment_ids", "indicator"],
             ).values()
             # left-pad the conditioning region (everything before the image tokens) to `--max_sequence_length`
@@ -1870,7 +1877,6 @@ def main(args):
                 reference_images=reference_images,
                 height=height,
                 width=width,
-                max_sequence_length=args.max_sequence_length,
                 output=["prompt_embeds", "position_ids", "segment_ids", "indicator", "reference_hidden_states"],
             ).values()
         # The blocks size the conditioning region for the batch; bring it to `--max_sequence_length`. A negative
@@ -1977,6 +1983,7 @@ def main(args):
                 vae=vae,
                 text_encoder=text_encoding_pipeline.text_encoder,
                 tokenizer=text_encoding_pipeline.tokenizer,
+                max_sequence_length=args.max_sequence_length,
             )
         for batch in tqdm(train_dataloader, desc="Caching latents"):
             cache_keys.append(tuple(batch["indices"]))

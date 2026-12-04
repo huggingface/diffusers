@@ -121,6 +121,7 @@ class Ideogram46LoopDenoiser(ModularPipelineBlocks):
                 description="Per-token text/image/pad role.",
             ),
             InputParam(name="latents", required=True, type_hint=torch.Tensor, description="Packed image latents."),
+            InputParam.template("attention_kwargs"),
             InputParam.template("denoiser_input_fields"),
         ]
 
@@ -147,6 +148,7 @@ class Ideogram46LoopDenoiser(ModularPipelineBlocks):
             position_ids=block_state.position_ids,
             segment_ids=block_state.segment_ids,
             indicator=block_state.indicator,
+            attention_kwargs=block_state.attention_kwargs,
             return_dict=False,
             **transformer_kwargs,
         )[0]
@@ -210,6 +212,8 @@ class Ideogram46DenoiseStep(LoopSequentialPipelineBlocks):
               Block-diagonal segment ids.
           indicator (`Tensor`):
               Per-token text/image/pad role.
+          attention_kwargs (`dict`, *optional*):
+              Additional kwargs for attention processors.
           **denoiser_input_fields (`None`, *optional*):
               conditional model inputs for the denoiser: e.g. prompt_embeds, negative_prompt_embeds, etc.
 

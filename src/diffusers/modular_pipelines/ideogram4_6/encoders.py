@@ -15,16 +15,19 @@
 
 import PIL.Image
 import torch
-from transformers import Qwen2Tokenizer, Qwen3VLModel
+from transformers import PreTrainedModel, Qwen2Tokenizer, Qwen3VLModel
 
 from ...configuration_utils import FrozenDict
 from ...image_processor import VaeImageProcessor
 from ...models import AutoencoderKLFlux2
-from ...utils import is_peft_available, logging
+from ...utils import is_peft_available, is_transformers_version, logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam
 from .modular_pipeline import Ideogram46ModularPipeline
 
+
+if is_transformers_version("<", "5.18.0"):
+    raise ImportError("Ideogram 4.6 needs `transformers>=5.18.0` for the `tie_last_hidden_states` config flag.")
 
 if is_peft_available():
     from peft.tuners.tuners_utils import BaseTunerLayer
@@ -38,8 +41,9 @@ logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 QWEN3_VL_ACTIVATION_LAYERS = (0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 35)
 
 
+# Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6._get_text_encoder_hidden_states
 def _get_text_encoder_hidden_states(
-    text_encoder: Qwen3VLModel,
+    text_encoder: PreTrainedModel,
     token_ids: torch.Tensor,
     attention_mask: torch.Tensor,
     pos_2d: torch.Tensor,
@@ -56,11 +60,6 @@ def _get_text_encoder_hidden_states(
         )
     finally:
         config.tie_last_hidden_states = tie_last_hidden_states
-    if outputs.hidden_states[-1] is outputs.last_hidden_state:
-        raise RuntimeError(
-            "The text encoder returned its normalized output as the last hidden state; this transformers version "
-            "does not support `tie_last_hidden_states=False`."
-        )
     # hidden_states[0] is the embedding output, so layer i is at index i + 1.
     return [outputs.hidden_states[i + 1] for i in QWEN3_VL_ACTIVATION_LAYERS]
 
@@ -73,8 +72,8 @@ def _encode_prompts(
     add_generation_prompt: bool,
     device: torch.device,
 ) -> tuple[torch.Tensor, list[int]]:
-    """Encode chat-formatted prompts into per-token text features (left-padded to `max_sequence_length`, padding
-    zeroed) and their real token counts."""
+    """Encode chat-formatted prompts into per-token text features (left-padded to the longest prompt, padding zeroed)
+    and their real token counts. Raises if a prompt has more than `max_sequence_length` tokens."""
     if is_peft_available() and any(
         isinstance(module, BaseTunerLayer) and not module.disable_adapters for module in text_encoder.modules()
     ):
@@ -82,30 +81,33 @@ def _encode_prompts(
             "The text encoder has a LoRA switched on (e.g. the magic-prompt LoRA used for prompt upsampling); call "
             "`text_encoder.disable_adapters()` before encoding prompts for image generation."
         )
-    batch_size = len(prompts)
-    token_ids = torch.zeros(batch_size, max_sequence_length, dtype=torch.long)
-    attention_mask = torch.zeros(batch_size, max_sequence_length, dtype=torch.long)
-    text_position_ids = torch.zeros(batch_size, max_sequence_length, dtype=torch.long)
-    text_lengths = []
-    for b, text_prompt in enumerate(prompts):
+    tokenized = []
+    for text_prompt in prompts:
         text = f"<|im_start|>user\n{text_prompt}<|im_end|>\n"
         if add_generation_prompt:
             text += "<|im_start|>assistant\n"
         toks = tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"][0]
-        n = int(toks.shape[0])
-        if n > max_sequence_length:
-            raise ValueError(f"prompt has {n} tokens, exceeds max_sequence_length={max_sequence_length}")
-        text_lengths.append(n)
-        offset = max_sequence_length - n
+        if toks.shape[0] > max_sequence_length:
+            raise ValueError(f"prompt has {toks.shape[0]} tokens, exceeds max_sequence_length={max_sequence_length}")
+        tokenized.append(toks)
+    text_lengths = [int(toks.shape[0]) for toks in tokenized]
+
+    batch_size = len(prompts)
+    max_text_tokens = max(text_lengths)
+    token_ids = torch.zeros(batch_size, max_text_tokens, dtype=torch.long)
+    attention_mask = torch.zeros(batch_size, max_text_tokens, dtype=torch.long)
+    text_position_ids = torch.zeros(batch_size, max_text_tokens, dtype=torch.long)
+    for b, toks in enumerate(tokenized):
+        offset = max_text_tokens - text_lengths[b]
         token_ids[b, offset:] = toks
         attention_mask[b, offset:] = 1
-        text_position_ids[b, offset:] = torch.arange(n)
+        text_position_ids[b, offset:] = torch.arange(text_lengths[b])
 
     attention_mask = attention_mask.to(device)
     selected = _get_text_encoder_hidden_states(
         text_encoder, token_ids.to(device), attention_mask, text_position_ids.to(device)
     )
-    text_features = torch.stack(selected, dim=0).permute(1, 2, 3, 0).reshape(batch_size, max_sequence_length, -1)
+    text_features = torch.stack(selected, dim=0).permute(1, 2, 3, 0).reshape(batch_size, max_text_tokens, -1)
     text_features = (text_features * attention_mask.to(text_features.dtype).unsqueeze(-1)).to(torch.float32)
     return text_features, text_lengths
 
@@ -121,15 +123,16 @@ class Ideogram46TextEncoderStep(ModularPipelineBlocks):
           text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired
           with the text encoder.
 
+      Configs:
+          max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
+
       Inputs:
           prompt (`str`):
               The prompt or prompts to guide image generation.
-          max_sequence_length (`int`, *optional*, defaults to 2048):
-              Maximum sequence length for prompt encoding.
 
       Outputs:
           text_features (`Tensor`):
-              Per-prompt text features (B, max_sequence_length, llm_features_dim), padding zeroed.
+              Per-prompt text features (B, longest prompt's token count, llm_features_dim), padding zeroed.
           text_lengths (`list`):
               Per-prompt real text-token counts, used to lay out the packed sequence.
     """
@@ -153,10 +156,19 @@ class Ideogram46TextEncoderStep(ModularPipelineBlocks):
         ]
 
     @property
+    def expected_configs(self) -> list[ConfigSpec]:
+        return [
+            ConfigSpec(
+                name="max_sequence_length",
+                default=2048,
+                description="Maximum number of tokens per prompt; longer prompts raise an error.",
+            )
+        ]
+
+    @property
     def inputs(self) -> list[InputParam]:
         return [
             InputParam.template("prompt", required=True),
-            InputParam.template("max_sequence_length", default=2048),
         ]
 
     @property
@@ -165,7 +177,7 @@ class Ideogram46TextEncoderStep(ModularPipelineBlocks):
             OutputParam(
                 name="text_features",
                 type_hint=torch.Tensor,
-                description="Per-prompt text features (B, max_sequence_length, llm_features_dim), padding zeroed.",
+                description="Per-prompt text features (B, longest prompt's token count, llm_features_dim), padding zeroed.",
             ),
             OutputParam(
                 name="text_lengths",
@@ -185,7 +197,7 @@ class Ideogram46TextEncoderStep(ModularPipelineBlocks):
             components.text_encoder,
             components.tokenizer,
             prompts,
-            block_state.max_sequence_length,
+            components.config.max_sequence_length,
             add_generation_prompt=True,
             device=components._execution_device,
         )
@@ -204,15 +216,16 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
           text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired
           with the text encoder.
 
+      Configs:
+          max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
+
       Inputs:
           prompt (`str`):
               The prompt or prompts to guide image generation.
-          max_sequence_length (`int`, *optional*, defaults to 2048):
-              Maximum sequence length for prompt encoding.
 
       Outputs:
           text_features (`Tensor`):
-              Per-prompt text features (B, max_sequence_length, llm_features_dim), padding zeroed.
+              Per-prompt text features (B, longest prompt's token count, llm_features_dim), padding zeroed.
           text_lengths (`list`):
               Per-prompt real text-token counts, used to lay out the packed sequence.
     """
@@ -234,10 +247,19 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
         ]
 
     @property
+    def expected_configs(self) -> list[ConfigSpec]:
+        return [
+            ConfigSpec(
+                name="max_sequence_length",
+                default=2048,
+                description="Maximum number of tokens per prompt; longer prompts raise an error.",
+            )
+        ]
+
+    @property
     def inputs(self) -> list[InputParam]:
         return [
             InputParam.template("prompt"),
-            InputParam.template("max_sequence_length", default=2048),
         ]
 
     @property
@@ -246,7 +268,7 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
             OutputParam(
                 name="text_features",
                 type_hint=torch.Tensor,
-                description="Per-prompt text features (B, max_sequence_length, llm_features_dim), padding zeroed.",
+                description="Per-prompt text features (B, longest prompt's token count, llm_features_dim), padding zeroed.",
             ),
             OutputParam(
                 name="text_lengths",
@@ -266,7 +288,7 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
             components.text_encoder,
             components.tokenizer,
             prompts,
-            block_state.max_sequence_length,
+            components.config.max_sequence_length,
             add_generation_prompt=False,
             device=components._execution_device,
         )
@@ -286,6 +308,9 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
       Components:
           vae (`AutoencoderKLFlux2`) image_processor (`VaeImageProcessor`)
 
+      Configs:
+          min_image_side (default: 256): The shortest image side the model supports.
+
       Inputs:
           reference_images (`list`):
               The reference images of the edit: a list of PIL images shared by every prompt, or one list of PIL images
@@ -300,11 +325,12 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
               The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list when the
               prompts share the references, one list per prompt otherwise.
           height (`int`):
-              Output height (from the references if not given).
+              The height the image is generated at (derived from the first reference image if not given).
           width (`int`):
-              Output width (from the references if not given).
+              The width the image is generated at (derived from the first reference image if not given).
           output_size (`tuple`):
-              (width, height) to resize the decoded image to, or None.
+              (width, height) of the first reference image, to resize the decoded image to. None when `height` and
+              `width` are given.
     """
 
     model_name = "ideogram4_6"
@@ -330,6 +356,12 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
                 config=FrozenDict({"vae_scale_factor": 16}),
                 default_creation_method="from_config",
             ),
+        ]
+
+    @property
+    def expected_configs(self) -> list[ConfigSpec]:
+        return [
+            ConfigSpec(name="min_image_side", default=256, description="The shortest image side the model supports.")
         ]
 
     @property
@@ -359,12 +391,23 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
                     "when the prompts share the references, one list per prompt otherwise."
                 ),
             ),
-            OutputParam(name="height", type_hint=int, description="Output height (from the references if not given)."),
-            OutputParam(name="width", type_hint=int, description="Output width (from the references if not given)."),
+            OutputParam(
+                name="height",
+                type_hint=int,
+                description="The height the image is generated at (derived from the first reference image if not given).",
+            ),
+            OutputParam(
+                name="width",
+                type_hint=int,
+                description="The width the image is generated at (derived from the first reference image if not given).",
+            ),
             OutputParam(
                 name="output_size",
                 type_hint=tuple,
-                description="(width, height) to resize the decoded image to, or None.",
+                description=(
+                    "(width, height) of the first reference image, to resize the decoded image to. None when `height` "
+                    "and `width` are given."
+                ),
             ),
         ]
 
@@ -373,7 +416,7 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
         name: str,
         width: int,
         height: int,
-        min_image_side: int = 256,
+        min_image_side: int,
         max_image_side: int = 8192,
         max_image_pixels: int = 4096 * 4096,
         max_aspect_ratio: float = 6.0,
@@ -467,7 +510,12 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
             # Checked from the snapped sizes, before paying for the VAE.
             sizes = [self._snap_reference_size(image.size, pixels_per_side) for image in images]
             for i, (image, (w, h)) in enumerate(zip(images, sizes)):
-                self._check_image_size(f"Reference image {i} ({image.size[0]}x{image.size[1]} before resizing)", w, h)
+                self._check_image_size(
+                    f"Reference image {i} ({image.size[0]}x{image.size[1]} before resizing)",
+                    w,
+                    h,
+                    min_image_side=components.config.min_image_side,
+                )
             num_tokens = sum((w // pixels_per_side) * (h // pixels_per_side) for w, h in sizes)
             if num_tokens > self.max_reference_tokens:
                 raise ValueError(

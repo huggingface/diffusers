@@ -23,7 +23,6 @@ except OptionalDependencyNotAvailable:
 else:
     _import_structure["pipeline_ideogram4_6"] = ["Ideogram46Pipeline"]
     _import_structure["pipeline_output"] = ["Ideogram46PipelineOutput"]
-    _import_structure["prompt_enhancer"] = ["Ideogram46PromptEnhancerHead"]
 
 if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     try:
@@ -34,7 +33,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     else:
         from .pipeline_ideogram4_6 import Ideogram46Pipeline
         from .pipeline_output import Ideogram46PipelineOutput
-        from .prompt_enhancer import Ideogram46PromptEnhancerHead
 else:
     import sys
 

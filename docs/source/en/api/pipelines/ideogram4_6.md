@@ -14,10 +14,12 @@ specific language governing permissions and limitations under the License.
 
 Ideogram 4.6 dev is a flow-matching text-to-image and image-to-image model that uses a multimodal text encoder. The
 pipeline runs without classifier-free guidance, with a single `transformer` pass per step over the full packed text +
-image sequence, in 12 steps. There is no unconditional branch and no guidance scale.
+image sequence, in 12 steps. `guidance_scale` defaults to 1.0 (no guidance); values above 1.0 add a `negative_prompt`
+pass, for LoRAs trained with caption dropout to run with classifier-free guidance.
 
-The pipeline defaults are the recommended sampler settings: 12 flow-matching steps on a resolution-aware logit-normal
-schedule (`mu=1.25`, `std=2.25`, `alpha=0.25`).
+The defaults are the recommended sampler settings: 12 flow-matching steps on a resolution-aware logit-normal schedule
+(`mu=1.25`, `std=2.25`, `alpha=0.25`). `mu`, `std` and `alpha` are pipeline configs, as is `max_sequence_length` (2048,
+the most text tokens a prompt may have); change them with `pipe.register_to_config(...)`.
 
 On top of Ideogram 4, the 4.6 transformer conditions on VAE-encoded reference images: pass `reference_images` (one
 list of PIL images per prompt) and the references are packed into the conditioning sequence between the text and
@@ -25,7 +27,7 @@ output-image tokens.
 
 Key inference-time knobs are exposed via the pipeline call:
 
-- `num_inference_steps`, `mu`, `std`, and `alpha` control the resolution-aware logit-normal flow-matching schedule.
+- `num_inference_steps` sets the number of steps of the resolution-aware logit-normal flow-matching schedule.
 - `reference_images` enables image-conditioned generation.
 
 A short prompt is best rewritten into the model's structured caption first (see [Prompt upsampling](#prompt-upsampling)).
@@ -96,7 +98,8 @@ Regions the prompt does not mention can still differ slightly from the input. Th
 pipeline.
 
 By default (`snapback=True`), when an output has the size of its prompt's first reference image, the pixels the edit
-did not change are restored from that reference, so they don't drift over repeated edits. This needs `opencv-python`.
+did not change are restored from that reference, so they don't drift over repeated edits. This needs `opencv-python`;
+without it, an edit raises before generating unless you pass `snapback=False`.
 An edit that changes the whole image only slightly, such as a subtle restyle, can be partly reverted; pass
 `snapback=False` to get the raw model output.
 
@@ -108,20 +111,22 @@ expanded into that native schema before generation.
 ### Local with Ideogram's magic-prompt LoRA
 
 Ideogram's magic-prompt LoRA is trained on the same Qwen3-VL text encoder to write the native caption, for
-text-to-image and for edits with reference images. It ships in the model repo's `magic_prompt_lora/` folder and needs
-`peft`. `Ideogram46AutoPromptUpsampleStep` runs it as its own modular pipeline: load the LoRA onto the text encoder
-once, share that text encoder with the main pipeline, and switch the LoRA on only while upsampling.
+text-to-image and for edits with reference images. The LoRA ships in the model repo's `magic_prompt_lora/` folder and
+needs `peft`. The blocks that run it are hosted as a [modular prompt
+enhancer](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-prompt-enhancer), with the Qwen3-VL LM head they need.
+They load code from the Hub and run it locally, so loading needs `trust_remote_code=True`. Load the LoRA onto the text
+encoder once, share that text encoder with the main pipeline, and switch the LoRA on only while upsampling.
 
 ```python
 import torch
 from peft.tuners.tuners_utils import cast_adapter_dtype
-from diffusers import Ideogram46AutoPromptUpsampleStep, ModularPipeline
+from diffusers import ModularPipeline
 
 repo_id = "ideogram-ai/Ideogram-4.6-dev"
 
-# The upsampler: the text encoder, the Qwen3-VL LM head and processor, and the LoRA.
-upsampler = Ideogram46AutoPromptUpsampleStep().init_pipeline(repo_id)
-upsampler.load_components(dtype=torch.bfloat16)
+# The upsampler: the model's text encoder, the Qwen3-VL LM head and processor.
+upsampler = ModularPipeline.from_pretrained("ideogram-ai/Ideogram-4.6-dev-prompt-enhancer", trust_remote_code=True)
+upsampler.load_components(dtype=torch.bfloat16, trust_remote_code=True)
 text_encoder = upsampler.text_encoder
 # The LoRA was trained in float32; `load_adapter` alone would cast it to bfloat16.
 lora = {"adapter_name": "magic_prompt", "adapter_kwargs": {"subfolder": "magic_prompt_lora"}}
@@ -193,10 +198,6 @@ image.save("ideogram4_6_upsampled.png")
 [[autodoc]] Ideogram46Pipeline
 	- all
 	- __call__
-
-## Ideogram46PromptEnhancerHead
-
-[[autodoc]] Ideogram46PromptEnhancerHead
 
 ## Ideogram46PipelineOutput
 

@@ -94,8 +94,8 @@ For best results, make each training caption describe its image as exhaustively 
 
 For `--caption_column` / `--instance_prompt` (and at inference):
 - **Recommended:** provide captions already in Ideogram 4.6 dev's JSON caption schema.
-- Or pass `--upsample_prompt` to rewrite free-form captions into the JSON schema during caching with Ideogram's magic-prompt LoRA, loaded from the `magic_prompt_lora/` folder of `--pretrained_model_name_or_path` (needs `peft`).
-- At inference, rewrite a short prompt into the schema with `Ideogram46AutoPromptUpsampleStep` (see the [Ideogram 4.6 docs](https://huggingface.co/docs/diffusers/main/en/api/pipelines/ideogram4_6#prompt-upsampling)), or pass a caption that is already in it.
+- Or pass `--upsample_prompt` to rewrite free-form captions into the JSON schema during caching with Ideogram's magic-prompt LoRA, loaded from the `magic_prompt_lora/` folder of `--pretrained_model_name_or_path` (needs `peft`). The blocks that run it load from the [modular prompt enhancer](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-prompt-enhancer) with `trust_remote_code=True` (`--prompt_enhancer_name_or_path`).
+- At inference, rewrite a short prompt into the schema with the [modular prompt enhancer](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-prompt-enhancer) (see the [Ideogram 4.6 docs](https://huggingface.co/docs/diffusers/main/en/api/pipelines/ideogram4_6#prompt-upsampling)), or pass a caption that is already in it.
 
 ## Training example
 

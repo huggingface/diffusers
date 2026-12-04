@@ -18,7 +18,6 @@ from typing import Any, Callable
 import PIL.Image
 import torch
 from transformers import AutoTokenizer, PreTrainedModel
-from transformers.masking_utils import create_causal_mask
 
 from ...image_processor import VaeImageProcessor
 from ...loaders import Ideogram46LoraLoaderMixin
@@ -32,12 +31,23 @@ from ...models.transformers.transformer_ideogram4_6 import (
     Ideogram46Transformer2DModel,
 )
 from ...schedulers import FlowMatchEulerDiscreteScheduler
-from ...utils import is_peft_available, logging, replace_example_docstring
+from ...utils import (
+    is_opencv_available,
+    is_peft_available,
+    is_transformers_version,
+    logging,
+    replace_example_docstring,
+)
 from ...utils.torch_utils import randn_tensor
 from ..pipeline_utils import DiffusionPipeline
 from .pipeline_output import Ideogram46PipelineOutput
 from .snapback import postprocess_with_snapback
 
+
+if is_transformers_version("<", "5.18.0"):
+    raise ImportError(
+        "`Ideogram46Pipeline` requires `transformers>=5.18.0` for the `tie_last_hidden_states` config flag."
+    )
 
 if is_peft_available():
     from peft.tuners.tuners_utils import BaseTunerLayer
@@ -157,6 +167,28 @@ def _resize_to_output_size(
     return image_processor.normalize(resized).to(device=decoded.device, dtype=decoded.dtype)
 
 
+def _get_text_encoder_hidden_states(
+    text_encoder: PreTrainedModel,
+    token_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+    pos_2d: torch.Tensor,
+) -> list[torch.Tensor]:
+    """Run the text encoder, returning the hidden states tapped at each activation layer."""
+    # The model was trained on the last decoder layer's output before the final norm, which `hidden_states` holds
+    # only with `tie_last_hidden_states=False`; set it for this call only.
+    config = text_encoder.language_model.config
+    tie_last_hidden_states = getattr(config, "tie_last_hidden_states", None)
+    config.tie_last_hidden_states = False
+    try:
+        outputs = text_encoder(
+            input_ids=token_ids, attention_mask=attention_mask, position_ids=pos_2d, output_hidden_states=True
+        )
+    finally:
+        config.tie_last_hidden_states = tie_last_hidden_states
+    # hidden_states[0] is the embedding output, so layer i is at index i + 1.
+    return [outputs.hidden_states[i + 1] for i in QWEN3_VL_ACTIVATION_LAYERS]
+
+
 def _reference_position_ids(grids: list[tuple[int, int]], start_position: int) -> torch.Tensor:
     """(t, h, w) positions for reference tokens, anchored just past the text tokens.
 
@@ -199,11 +231,21 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
             Tokenizer paired with `text_encoder`.
         transformer ([`Ideogram46Transformer2DModel`]):
             Flow-matching transformer.
+        min_image_side (`int`, *optional*, defaults to 256):
+            The shortest image side the model supports, for the output image and for each reference image.
+        mu (`float`, *optional*, defaults to 1.25):
+            Base mean of the logit-normal flow-matching schedule. The schedule mean is shifted by `alpha` times the log
+            of the resolution ratio relative to 512x512.
+        std (`float`, *optional*, defaults to 2.25):
+            Standard deviation of the logit-normal flow-matching schedule.
+        alpha (`float`, *optional*, defaults to 0.25):
+            Strength of the resolution shift of the schedule mean (see `mu`).
+        max_sequence_length (`int`, *optional*, defaults to 2048):
+            Maximum number of text tokens per prompt; longer prompts raise an error.
     """
 
     model_cpu_offload_seq = "text_encoder->transformer->vae"
-    # Sizes the model supports, for the output image and for each reference image.
-    min_image_side = 256
+    # Sizes the model supports, for the output image and for each reference image (the minimum side is a config).
     max_image_side = 8192
     max_image_pixels = 4096 * 4096
     max_aspect_ratio = 6.0
@@ -216,6 +258,11 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
         text_encoder: PreTrainedModel,
         tokenizer: AutoTokenizer,
         transformer: Ideogram46Transformer2DModel,
+        min_image_side: int = 256,
+        mu: float = 1.25,
+        std: float = 2.25,
+        alpha: float = 0.25,
+        max_sequence_length: int = 2048,
     ) -> None:
         super().__init__()
 
@@ -225,6 +272,9 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
             text_encoder=text_encoder,
             tokenizer=tokenizer,
             transformer=transformer,
+        )
+        self.register_to_config(
+            min_image_side=min_image_side, mu=mu, std=std, alpha=alpha, max_sequence_length=max_sequence_length
         )
 
         self.vae_scale_factor = (
@@ -253,49 +303,17 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
         """Pixels along one side covered by a single reference token."""
         return self.vae_scale_factor * self.reference_patch_size
 
-    def _check_reference_images(
-        self,
-        reference_images: list[list[PIL.Image.Image]] | None,
-        batch_size: int,
-    ) -> list[list[PIL.Image.Image]]:
-        """Validate `reference_images`: one list of reference images per prompt."""
-        if reference_images is None:
-            return [[] for _ in range(batch_size)]
-        if len(reference_images) != batch_size:
-            raise ValueError(
-                f"`reference_images` has {len(reference_images)} entries, expected one list per prompt ({batch_size})."
-            )
-        for i, images in enumerate(reference_images):
-            if not isinstance(images, list) or not all(isinstance(image, PIL.Image.Image) for image in images):
-                raise TypeError(f"`reference_images[{i}]` must be a list of PIL images (possibly empty).")
-        return [list(images) for images in reference_images]
-
-    def _size_from_references(self, reference_images: list[list[PIL.Image.Image]]) -> tuple[int, int]:
-        """The (width, height) every prompt's first reference image has.
-
-        Used as the output size when the caller gives none, so an edit comes back at the size of the image it edits.
-        """
-        if not all(reference_images):
-            raise ValueError("`height` and `width` are required when some prompts have no reference images.")
-        sizes = {images[0].size for images in reference_images}
-        if len(sizes) > 1:
-            raise ValueError(
-                "`height` and `width` are required when the prompts' first reference images differ in size: "
-                f"{sorted(sizes)}."
-            )
-        return sizes.pop()
-
     def _check_image_size(self, name: str, width: int, height: int) -> None:
         """Raise if a (width, height) is outside the sizes the model supports."""
         if (
-            min(width, height) < self.min_image_side
+            min(width, height) < self.config.min_image_side
             or max(width, height) > self.max_image_side
             or width * height > self.max_image_pixels
             or max(width, height) > self.max_aspect_ratio * min(width, height)
         ):
             raise ValueError(
                 f"{name} is {width}x{height} (width x height), outside the sizes the model supports: each side from "
-                f"{self.min_image_side} to {self.max_image_side} pixels, at most {self.max_image_pixels} pixels in "
+                f"{self.config.min_image_side} to {self.max_image_side} pixels, at most {self.max_image_pixels} pixels in "
                 f"total and an aspect ratio of at most {self.max_aspect_ratio:g}:1."
             )
 
@@ -432,48 +450,6 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
 
         return position_ids.to(device), segment_ids.to(device), indicator.to(device)
 
-    @staticmethod
-    def _get_text_encoder_hidden_states(
-        text_encoder,
-        token_ids: torch.Tensor,
-        attention_mask: torch.Tensor,
-        pos_2d: torch.Tensor,
-    ) -> list[torch.Tensor]:
-        """Run the text encoder's decoder layers, returning the hidden states tapped at each activation layer."""
-
-        language_model = text_encoder.language_model
-
-        inputs_embeds = language_model.embed_tokens(token_ids)
-
-        position_ids_4d = pos_2d[None, ...].expand(4, pos_2d.shape[0], -1)
-        text_position_ids = position_ids_4d[0]
-        mrope_position_ids = position_ids_4d[1:]
-
-        causal_mask = create_causal_mask(
-            config=language_model.config,
-            inputs_embeds=inputs_embeds,
-            attention_mask=attention_mask,
-            past_key_values=None,
-            position_ids=text_position_ids,
-        )
-        position_embeddings = language_model.rotary_emb(inputs_embeds, mrope_position_ids)
-
-        tap_set = set(QWEN3_VL_ACTIVATION_LAYERS)
-        captured: dict[int, torch.Tensor] = {}
-        hidden_states = inputs_embeds
-        for layer_idx, decoder_layer in enumerate(language_model.layers):
-            hidden_states = decoder_layer(
-                hidden_states,
-                attention_mask=causal_mask,
-                position_ids=text_position_ids,
-                past_key_values=None,
-                position_embeddings=position_embeddings,
-            )
-            if layer_idx in tap_set:
-                captured[layer_idx] = hidden_states
-
-        return [captured[i] for i in QWEN3_VL_ACTIVATION_LAYERS]
-
     def encode_prompt(
         self,
         prompt: str | list[str],
@@ -528,16 +504,9 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
             attention_mask[b, offset:] = 1
             text_position_ids[b, offset:] = torch.arange(text_lengths[b])
 
-        # To support enable_model_cpu_offload, we need to move the text_encoder inputs to the text encoder's actual
-        # device te_device. This is necessary because the `CpuOffload` model offload hook attaches to a component's
-        # `forward` method, but we call text_encoder's submodules directly below, so the hook never fires to onload the
-        # model to the execution device. Other offloading techniques (group, sequential) would work without te_device
-        # because they hook submodules, not just the top-level component module. Note that in the
-        # enable_model_cpu_offload case te_device will actually be the offload device (e.g. CPU).
-        te_device = self.text_encoder.device
-        token_ids = token_ids.to(te_device)
-        attention_mask = attention_mask.to(te_device)
-        text_position_ids = text_position_ids.to(te_device)
+        token_ids = token_ids.to(device)
+        attention_mask = attention_mask.to(device)
+        text_position_ids = text_position_ids.to(device)
 
         if is_peft_available() and any(
             isinstance(module, BaseTunerLayer) and not module.disable_adapters
@@ -548,12 +517,9 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
                 "call `text_encoder.disable_adapters()` before encoding prompts for image generation."
             )
         # Concatenate the tapped activation-layer hidden states into per-token text features, zeroing padding.
-        selected = self._get_text_encoder_hidden_states(
-            self.text_encoder, token_ids, attention_mask, text_position_ids
-        )
+        selected = _get_text_encoder_hidden_states(self.text_encoder, token_ids, attention_mask, text_position_ids)
         text_features = torch.stack(selected, dim=0).permute(1, 2, 3, 0).reshape(batch_size, max_text_tokens, -1)
         text_features = (text_features * attention_mask.to(text_features.dtype).unsqueeze(-1)).to(torch.float32)
-        text_features = text_features.to(device)
 
         position_ids, segment_ids, indicator = self._prepare_ids(
             text_lengths, reference_grids, grid_h, grid_w, cond_len, device
@@ -616,24 +582,54 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
     def check_inputs(
         self,
         prompt,
+        reference_images,
         height,
         width,
+        snapback=False,
         callback_on_step_end_tensor_inputs=None,
     ):
         if prompt is None:
             raise ValueError("`prompt` must be provided.")
         if not isinstance(prompt, (str, list)):
             raise ValueError(f"`prompt` has to be of type `str` or `list` but is {type(prompt)}")
+        batch_size = 1 if isinstance(prompt, str) else len(prompt)
 
-        if (
-            height % (self.vae_scale_factor * self.patch_size) != 0
-            or width % (self.vae_scale_factor * self.patch_size) != 0
-        ):
-            raise ValueError(
-                f"`height` ({height}) and `width` ({width}) must both be divisible by {self.vae_scale_factor * self.patch_size} "
-                f"(vae_scale_factor * patch_size)."
-            )
-        self._check_image_size("The output image", width, height)
+        has_references = reference_images is not None and any(reference_images)
+        if reference_images is not None:
+            if len(reference_images) != batch_size:
+                raise ValueError(
+                    f"`reference_images` has {len(reference_images)} entries, expected one list per prompt "
+                    f"({batch_size})."
+                )
+            for i, images in enumerate(reference_images):
+                if not isinstance(images, list) or not all(isinstance(image, PIL.Image.Image) for image in images):
+                    raise TypeError(f"`reference_images[{i}]` must be a list of PIL images (possibly empty).")
+
+        if (height is None) != (width is None):
+            raise ValueError("Pass both `height` and `width`, or neither.")
+        if height is not None:
+            if (
+                height % (self.vae_scale_factor * self.patch_size) != 0
+                or width % (self.vae_scale_factor * self.patch_size) != 0
+            ):
+                raise ValueError(
+                    f"`height` ({height}) and `width` ({width}) must both be divisible by "
+                    f"{self.vae_scale_factor * self.patch_size} (vae_scale_factor * patch_size)."
+                )
+            self._check_image_size("The output image", width, height)
+        elif has_references:
+            # The output takes the size of the first reference image, which every prompt must then share.
+            if not all(reference_images):
+                raise ValueError("`height` and `width` are required when some prompts have no reference images.")
+            sizes = {images[0].size for images in reference_images}
+            if len(sizes) > 1:
+                raise ValueError(
+                    "`height` and `width` are required when the prompts' first reference images differ in size: "
+                    f"{sorted(sizes)}."
+                )
+
+        if snapback and has_references and not is_opencv_available():
+            raise ImportError("Snapback needs `opencv-python`: install it, or pass `snapback=False`.")
 
         if callback_on_step_end_tensor_inputs is not None and not all(
             k in self._callback_tensor_inputs for k in callback_on_step_end_tensor_inputs
@@ -652,10 +648,6 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
         height: int | None = None,
         width: int | None = None,
         num_inference_steps: int = 12,
-        mu: float = 1.25,
-        std: float = 2.25,
-        alpha: float = 0.25,
-        max_sequence_length: int = 2048,
         num_images_per_prompt: int = 1,
         generator: torch.Generator | list[torch.Generator] | None = None,
         latents: torch.Tensor | None = None,
@@ -694,16 +686,8 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
                 Output image width in pixels; must be a multiple of `vae_scale_factor * patch_size`.
             num_inference_steps (`int`, *optional*, defaults to 12):
                 Number of flow-matching steps. The model is meant to be sampled in 12 steps and runs without
-                classifier-free guidance, so each step is a single transformer pass.
-            mu (`float`, *optional*, defaults to 1.25):
-                Base mean of the logit-normal flow-matching schedule. The schedule mean is shifted by `alpha` times the
-                log of the resolution ratio relative to 512x512.
-            std (`float`, *optional*, defaults to 2.25):
-                Standard deviation of the logit-normal flow-matching schedule.
-            alpha (`float`, *optional*, defaults to 0.25):
-                Strength of the resolution shift of the schedule mean (see `mu`).
-            max_sequence_length (`int`, *optional*, defaults to 2048):
-                Maximum number of text tokens per prompt.
+                classifier-free guidance, so each step is a single transformer pass. The schedule's `mu`, `std` and
+                `alpha` are pipeline configs.
             num_images_per_prompt (`int`, *optional*, defaults to 1):
                 Number of images to generate per prompt.
             generator (`torch.Generator` or `list[torch.Generator]`, *optional*):
@@ -722,8 +706,8 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
                 One of `"pil"`, `"np"`, `"pt"`, or `"latent"`.
             snapback (`bool`, *optional*, defaults to `True`):
                 When an output image has the size of its prompt's first reference image, restore the pixels the edit
-                did not change from that reference. Needs `opencv-python`. Has no effect on text-to-image or on
-                `output_type="latent"`.
+                did not change from that reference. Needs `opencv-python`; without it, an edit with `snapback=True`
+                raises before generating. Has no effect on text-to-image or on `output_type="latent"`.
             return_dict (`bool`, *optional*, defaults to `True`):
                 Whether to return an [`~pipelines.ideogram4_6.Ideogram46PipelineOutput`].
             attention_kwargs (`dict`, *optional*):
@@ -739,30 +723,28 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
         Returns:
             [`~pipelines.ideogram4_6.Ideogram46PipelineOutput`] or `tuple`.
         """
-        if (height is None) != (width is None):
-            raise ValueError("Pass both `height` and `width`, or neither.")
+        self.check_inputs(
+            prompt=prompt,
+            reference_images=reference_images,
+            height=height,
+            width=width,
+            snapback=snapback,
+            callback_on_step_end_tensor_inputs=callback_on_step_end_tensor_inputs,
+        )
+        batch_size = 1 if isinstance(prompt, str) else len(prompt)
+        if reference_images is None:
+            reference_images = [[] for _ in range(batch_size)]
+        else:
+            reference_images = [list(images) for images in reference_images]
+
         output_size = None
-        if height is None or width is None:
-            references = self._check_reference_images(reference_images, len(reference_images or []))
-            if any(references):
-                output_size = self._size_from_references(references)
+        if height is None:
+            if any(reference_images):
+                output_size = reference_images[0][0].size
                 width, height = self._snap_reference_size(output_size)
             else:
                 height = width = 2048
 
-        self.check_inputs(
-            prompt=prompt,
-            height=height,
-            width=width,
-            callback_on_step_end_tensor_inputs=callback_on_step_end_tensor_inputs,
-        )
-
-        if isinstance(prompt, str):
-            batch_size = 1
-        elif isinstance(prompt, list):
-            batch_size = len(prompt)
-
-        reference_images = self._check_reference_images(reference_images, batch_size)
         do_guidance = guidance_scale != 1.0
 
         device = self._execution_device
@@ -783,7 +765,7 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
             reference_images=reference_images,
             grid_h=grid_h,
             grid_w=grid_w,
-            max_sequence_length=max_sequence_length,
+            max_sequence_length=self.config.max_sequence_length,
             device=device,
         )
 
@@ -801,7 +783,7 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
                     reference_images=[[] for _ in range(batch_size)],
                     grid_h=grid_h,
                     grid_w=grid_w,
-                    max_sequence_length=max_sequence_length,
+                    max_sequence_length=self.config.max_sequence_length,
                     device=device,
                 )
             )
@@ -817,8 +799,8 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
             )
 
         # 4. Set up the resolution-aware logit-normal schedule on the scheduler.
-        schedule_mu = _resolution_aware_mu(height=height, width=width, base_mu=mu, alpha=alpha)
-        sigmas = _logit_normal_sigmas(num_inference_steps, schedule_mu, std=std, device=device)
+        schedule_mu = _resolution_aware_mu(height=height, width=width, base_mu=self.config.mu, alpha=self.config.alpha)
+        sigmas = _logit_normal_sigmas(num_inference_steps, schedule_mu, std=self.config.std, device=device)
         self.scheduler.set_timesteps(sigmas=sigmas.tolist(), device=device)
         timesteps = self.scheduler.timesteps
         self._num_timesteps = len(timesteps)
