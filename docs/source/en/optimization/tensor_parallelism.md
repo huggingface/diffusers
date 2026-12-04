@@ -145,10 +145,15 @@ Use `"packed_gated_experts"` on an expert module with two bias-free projections 
 
 All ranks process the same routed tokens. Each rank takes a different slice of the intermediate channels, pairing the corresponding gate and up channels with the same input channels of the down projection. The expert computes its own elementwise gate activation on those local shards. After the down projection, PyTorch sums the partial outputs across ranks.
 
-NucleusMoE-Image uses this plan entry because only some blocks contain routed experts.
+The ranks must also pick the same tokens for each expert, or the summed outputs belong to different tokens. Use `"rank0_output"` on the router, the layer whose output decides which tokens each expert gets. Its weights stay replicated, and every rank continues with rank 0's output.
+
+NucleusMoE-Image wraps both entries in `Conditional` because only some blocks contain routed experts.
 
 ```py
-_tp_plan = {"transformer_blocks.*.img_mlp.experts": Conditional("packed_gated_experts")}
+_tp_plan = {
+    "transformer_blocks.*.img_mlp.gate": Conditional("rank0_output"),
+    "transformer_blocks.*.img_mlp.experts": Conditional("packed_gated_experts"),
+}
 ```
 
 The released NucleusMoE-Image transformer supports TP2 and TP4 with attention, routing, and its shared expert replicated.

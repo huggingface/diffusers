@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import functools
 from typing import NamedTuple
 
 import torch
@@ -98,6 +99,65 @@ def _packed_gated_expert_specs(module) -> dict[str, TPShardSpec]:
     return {"gate_up_proj": TPShardSpec(2, [width, width]), "down_proj": TPShardSpec(1, [width])}
 
 
+def _forward_on_local_shards(module: torch.nn.Module, names: "list[str]") -> None:
+    """Run `module.forward` on this rank's local shard of each parameter in `names`.
+
+    For a module whose forward cannot run on `DTensor` parameters. They stay `DTensor`s outside the call.
+    """
+    forward = module.forward
+
+    @functools.wraps(forward)
+    def forward_on_local_shards(*args, **kwargs):
+        sharded = {name: module._parameters[name] for name in names}
+        module._parameters.update({name: param.to_local() for name, param in sharded.items()})
+        try:
+            return forward(*args, **kwargs)
+        finally:
+            module._parameters.update(sharded)
+
+    module.forward = forward_on_local_shards
+
+
+def _packed_gated_experts_style(partition: bool):
+    """The `parallelize_module` style of `"packed_gated_experts"`.
+
+    The expert module runs on its local shards and its partial output is summed across ranks. `partition=False` skips
+    the sharding, for parameters that are already placed as `DTensor` shards.
+    """
+    from torch.distributed.tensor import Partial, Replicate
+    from torch.distributed.tensor.parallel import PrepareModuleOutput
+
+    class _PackedGatedExperts(PrepareModuleOutput):
+        def _apply(self, module, device_mesh):
+            specs = _packed_gated_expert_specs(module)
+            if partition:
+                for name, spec in specs.items():
+                    param = getattr(module, name)
+                    local = _shard_packed_param(param, spec.dim, spec.block_sizes, device_mesh, self.src_data_rank)
+                    module.register_parameter(name, local)
+            _forward_on_local_shards(module, list(specs))
+            return super()._apply(module, device_mesh)
+
+    return _PackedGatedExperts(output_layouts=Partial(), desired_output_layouts=Replicate())
+
+
+def _rank0_output_style():
+    """The `parallelize_module` style of `"rank0_output"`: every rank continues with rank 0's output.
+
+    The other ranks contribute zeros to the all-reduce, so the result is bitwise the same on every rank.
+    """
+    from torch.distributed.tensor import Partial, Replicate
+    from torch.distributed.tensor.parallel import PrepareModuleOutput
+
+    class _Rank0Output(PrepareModuleOutput):
+        def _prepare_out_fn(self, outputs, device_mesh):
+            if device_mesh.get_local_rank() != 0:
+                outputs = torch.zeros_like(outputs)
+            return super()._prepare_out_fn(outputs, device_mesh)
+
+    return _Rank0Output(output_layouts=Partial(), desired_output_layouts=Replicate())
+
+
 def _local_shard(tensor, dim: int, block_sizes: "list[int]", tp_mesh) -> torch.Tensor:
     """Extract this rank's slice of `tensor` along `dim`.
 
@@ -150,6 +210,8 @@ def resolve_tp_shard_specs(model: torch.nn.Module, tp_plan: dict, tp_degree: int
                 submodule = getattr(submodule, atom)
             path = f"{prefix}.{relative_path}" if prefix else relative_path
 
+            if style == "rank0_output":
+                continue
             if style == "packed_gated_experts":
                 for name, spec in _packed_gated_expert_specs(submodule).items():
                     specs[f"{path}.{name}"] = spec
@@ -175,7 +237,7 @@ def resolve_tp_shard_specs(model: torch.nn.Module, tp_plan: dict, tp_degree: int
             else:
                 raise ValueError(
                     f"Unsupported tensor-parallel style '{style}' for '{path}'. "
-                    f"Expected 'colwise', 'rowwise', 'rowwise_split_input', 'packed_gated_experts', "
+                    f"Expected 'colwise', 'rowwise', 'rowwise_split_input', 'packed_gated_experts', 'rank0_output', "
                     f"PackedColwiseParallel, or PackedRowwiseParallel."
                 )
 
@@ -296,8 +358,8 @@ def _styles(relative_plan: dict) -> dict:
     `PackedRowwiseParallel` marker instances. Returns `{relative_path: ColwiseParallel() | RowwiseParallel() | <packed
     impl>}`. Divisibility by the TP degree is checked earlier, by `resolve_tp_shard_specs`.
     """
-    from torch.distributed.tensor import Partial, Replicate, distribute_tensor
-    from torch.distributed.tensor.parallel import ColwiseParallel, PrepareModuleOutput, RowwiseParallel
+    from torch.distributed.tensor import Replicate, distribute_tensor
+    from torch.distributed.tensor.parallel import ColwiseParallel, RowwiseParallel
 
     def _make_packed_col(marker: PackedColwiseParallel) -> ColwiseParallel:
         class _PackedColwiseImpl(ColwiseParallel):
@@ -329,14 +391,6 @@ def _styles(relative_plan: dict) -> dict:
 
         return _PackedRowwiseImpl()
 
-    class _PackedGatedExperts(PrepareModuleOutput):
-        def _apply(self, module, device_mesh):
-            for name, spec in _packed_gated_expert_specs(module).items():
-                param = getattr(module, name)
-                local = _shard_packed_param(param, spec.dim, spec.block_sizes, device_mesh, self.src_data_rank)
-                module.register_parameter(name, local)
-            return super()._apply(module, device_mesh)
-
     resolved = {}
     for path, style in relative_plan.items():
         if style == "colwise":
@@ -350,7 +404,9 @@ def _styles(relative_plan: dict) -> dict:
             # QK-norm. Same as the transformers style of the same name.
             resolved[path] = RowwiseParallel(input_layouts=Replicate())
         elif style == "packed_gated_experts":
-            resolved[path] = _PackedGatedExperts(output_layouts=Partial(), desired_output_layouts=Replicate())
+            resolved[path] = _packed_gated_experts_style(partition=True)
+        elif style == "rank0_output":
+            resolved[path] = _rank0_output_style()
         elif isinstance(style, PackedColwiseParallel):
             resolved[path] = _make_packed_col(style)
         elif isinstance(style, PackedRowwiseParallel):
@@ -358,7 +414,7 @@ def _styles(relative_plan: dict) -> dict:
         else:
             raise ValueError(
                 f"Unsupported tensor-parallel style '{style}' for '{path}'. "
-                f"Expected 'colwise', 'rowwise', 'rowwise_split_input', 'packed_gated_experts', "
+                f"Expected 'colwise', 'rowwise', 'rowwise_split_input', 'packed_gated_experts', 'rank0_output', "
                 f"PackedColwiseParallel, or PackedRowwiseParallel."
             )
     return resolved
@@ -375,8 +431,8 @@ def _hooks_only_styles(relative_plan: dict) -> dict:
     targeted module into a `Replicate()` DTensor via a broadcast. Callers should therefore place every planned
     parameter themselves, and must ensure none is left on `meta` — the broadcast would be issued on a meta tensor.
     """
-    from torch.distributed.tensor import Partial, Replicate
-    from torch.distributed.tensor.parallel import ColwiseParallel, PrepareModuleOutput, RowwiseParallel
+    from torch.distributed.tensor import Replicate
+    from torch.distributed.tensor.parallel import ColwiseParallel, RowwiseParallel
 
     class _NoPartitionColwise(ColwiseParallel):
         def _partition_linear_fn(self, name, module, device_mesh):
@@ -393,13 +449,15 @@ def _hooks_only_styles(relative_plan: dict) -> dict:
         elif style == "rowwise" or isinstance(style, PackedRowwiseParallel):
             resolved[path] = _NoPartitionRowwise()
         elif style == "packed_gated_experts":
-            resolved[path] = PrepareModuleOutput(output_layouts=Partial(), desired_output_layouts=Replicate())
+            resolved[path] = _packed_gated_experts_style(partition=False)
+        elif style == "rank0_output":
+            resolved[path] = _rank0_output_style()
         elif style == "rowwise_split_input":
             resolved[path] = _NoPartitionRowwise(input_layouts=Replicate())
         else:
             raise ValueError(
                 f"Unsupported tensor-parallel style '{style}' for '{path}'. "
-                f"Expected 'colwise', 'rowwise', 'rowwise_split_input', 'packed_gated_experts', "
+                f"Expected 'colwise', 'rowwise', 'rowwise_split_input', 'packed_gated_experts', 'rank0_output', "
                 f"PackedColwiseParallel, or PackedRowwiseParallel."
             )
     return resolved
