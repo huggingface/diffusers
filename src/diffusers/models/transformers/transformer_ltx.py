@@ -21,6 +21,7 @@ import torch
 import torch.nn as nn
 
 from ...configuration_utils import ConfigMixin, register_to_config
+from ...hooks.tensor_parallel import ShardOutput
 from ...loaders import FromOriginalModelMixin, PeftAdapterMixin
 from ...utils import apply_lora_scale, deprecate, logging
 from ...utils.torch_utils import maybe_allow_in_graph
@@ -68,7 +69,7 @@ class LTXVideoAttnProcessor:
 
         if attention_mask is not None:
             attention_mask = attn.prepare_attention_mask(attention_mask, sequence_length, batch_size)
-            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])
+            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])[:, :1]
 
         if encoder_hidden_states is None:
             encoder_hidden_states = hidden_states
@@ -84,9 +85,9 @@ class LTXVideoAttnProcessor:
             query = apply_rotary_emb(query, image_rotary_emb)
             key = apply_rotary_emb(key, image_rotary_emb)
 
-        query = query.unflatten(2, (attn.heads, -1))
-        key = key.unflatten(2, (attn.heads, -1))
-        value = value.unflatten(2, (attn.heads, -1))
+        query = query.unflatten(2, (-1, attn.head_dim))
+        key = key.unflatten(2, (-1, attn.head_dim))
+        value = value.unflatten(2, (-1, attn.head_dim))
 
         hidden_states = dispatch_attention_fn(
             query,
@@ -190,6 +191,8 @@ class LTXVideoRotaryPosEmbed(nn.Module):
         self.patch_size = patch_size
         self.patch_size_t = patch_size_t
         self.theta = theta
+        # The dim of the cos/sin outputs that spans the attention heads, which tensor parallelism shards.
+        self._tp_output_shard_dim = -1
 
     def _prepare_video_coords(
         self,
@@ -408,6 +411,27 @@ class LTXVideoTransformer3DModel(
     _supports_gradient_checkpointing = True
     _skip_layerwise_casting_patterns = ["norm"]
     _repeated_blocks = ["LTXVideoTransformerBlock"]
+    # Tensor parallelism shards every attention by heads and every feed-forward by its hidden dim. The QK-norms
+    # normalize across all heads, so they are sharded with the heads and all-reduce their statistics, and the rotary
+    # embedding, which also spans all heads, is cut to this rank's heads. The AdaLN modulation, scale-shift tables,
+    # input/output projections and caption projection stay replicated.
+    _tp_plan = {
+        **{
+            f"transformer_blocks.*.{attention}.{name}": style
+            for attention in ("attn1", "attn2")
+            for name, style in (
+                ("to_q", "colwise"),
+                ("to_k", "colwise"),
+                ("to_v", "colwise"),
+                ("to_out.0", "rowwise"),
+                ("norm_q", "rmsnorm_across_heads"),
+                ("norm_k", "rmsnorm_across_heads"),
+            )
+        },
+        "transformer_blocks.*.ff.net.0.proj": "colwise",
+        "transformer_blocks.*.ff.net.2": "rowwise",
+        "rope": ShardOutput(),
+    }
     _cp_plan = {
         "": {
             "hidden_states": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
