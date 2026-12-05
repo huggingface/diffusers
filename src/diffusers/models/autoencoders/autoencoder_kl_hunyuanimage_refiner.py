@@ -804,12 +804,13 @@ class AutoencoderKLHunyuanImageRefiner(ModelMixin, AutoencoderMixin, ConfigMixin
 
         tile_latent_min_height = self.tile_sample_min_height // self.spatial_compression_ratio
         tile_latent_min_width = self.tile_sample_min_width // self.spatial_compression_ratio
-        overlap_height = int(tile_latent_min_height * (1 - self.tile_overlap_factor))  # 256 * (1 - 0.25) = 192
-        overlap_width = int(tile_latent_min_width * (1 - self.tile_overlap_factor))  # 256 * (1 - 0.25) = 192
-        blend_height = int(tile_latent_min_height * self.tile_overlap_factor)  # 8 * 0.25 = 2
-        blend_width = int(tile_latent_min_width * self.tile_overlap_factor)  # 8 * 0.25 = 2
-        row_limit_height = tile_latent_min_height - blend_height  # 8 - 2 = 6
-        row_limit_width = tile_latent_min_width - blend_width  # 8 - 2 = 6
+        # The tiles are cut in sample space, so the loop has to advance by the sample-space stride.
+        overlap_height = self.tile_sample_stride_height
+        overlap_width = self.tile_sample_stride_width
+        blend_height = tile_latent_min_height - self.tile_sample_stride_height // self.spatial_compression_ratio
+        blend_width = tile_latent_min_width - self.tile_sample_stride_width // self.spatial_compression_ratio
+        row_limit_height = tile_latent_min_height - blend_height
+        row_limit_width = tile_latent_min_width - blend_width
 
         rows = []
         for i in range(0, height, overlap_height):
@@ -854,12 +855,15 @@ class AutoencoderKLHunyuanImageRefiner(ModelMixin, AutoencoderMixin, ConfigMixin
         _, _, _, height, width = z.shape
         tile_latent_min_height = self.tile_sample_min_height // self.spatial_compression_ratio
         tile_latent_min_width = self.tile_sample_min_width // self.spatial_compression_ratio
-        overlap_height = int(tile_latent_min_height * (1 - self.tile_overlap_factor))  # 8 * (1 - 0.25) = 6
-        overlap_width = int(tile_latent_min_width * (1 - self.tile_overlap_factor))  # 8 * (1 - 0.25) = 6
-        blend_height = int(tile_latent_min_height * self.tile_overlap_factor)  # 256 * 0.25 = 64
-        blend_width = int(tile_latent_min_width * self.tile_overlap_factor)  # 256 * 0.25 = 64
-        row_limit_height = tile_latent_min_height - blend_height  # 256 - 64 = 192
-        row_limit_width = tile_latent_min_width - blend_width  # 256 - 64 = 192
+        tile_latent_stride_height = self.tile_sample_stride_height // self.spatial_compression_ratio
+        tile_latent_stride_width = self.tile_sample_stride_width // self.spatial_compression_ratio
+        # The tiles are cut in latent space, but blended and cropped after decoding, i.e. in sample space.
+        overlap_height = tile_latent_stride_height
+        overlap_width = tile_latent_stride_width
+        blend_height = self.tile_sample_min_height - self.tile_sample_stride_height
+        blend_width = self.tile_sample_min_width - self.tile_sample_stride_width
+        row_limit_height = self.tile_sample_stride_height
+        row_limit_width = self.tile_sample_stride_width
 
         rows = []
         for i in range(0, height, overlap_height):
