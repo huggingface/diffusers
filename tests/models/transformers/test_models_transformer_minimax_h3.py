@@ -13,10 +13,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
 import torch
+import torch.nn.functional as F
 
 from diffusers import MiniMaxH3Transformer3DModel
-from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3TransformerOutput
+from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3AttnProcessor, MiniMaxH3TransformerOutput
 from diffusers.utils.torch_utils import randn_tensor
 
 from ...testing_utils import enable_full_determinism, torch_device
@@ -171,6 +173,70 @@ class TestMiniMaxH3Transformer(MiniMaxH3TransformerTesterConfig, ModelTesterMixi
         assert output.audio_sample.shape == (2, NUM_AUDIO_TOKENS, self.get_init_dict()["audio_in_channels"])
         torch.testing.assert_close(output.sample, output_tuple[0])
         torch.testing.assert_close(output.audio_sample, output_tuple[1])
+
+    @pytest.mark.parametrize("gradient_checkpointing", [False, True])
+    @pytest.mark.parametrize("processor_mask_key", ["attention_mask", "packed_key_mask"])
+    def test_padded_attention_mask_preserves_outputs_and_gradients(self, gradient_checkpointing, processor_mask_key):
+        model = self.model_class(**self.get_init_dict()).to(torch_device)
+        if gradient_checkpointing:
+            model.enable_gradient_checkpointing()
+        if processor_mask_key == "packed_key_mask":
+
+            class PackedMaskProcessor(MiniMaxH3AttnProcessor):
+                def __call__(self, attn, hidden_states, rotary_emb=None, attention_mask=None, *, packed_key_mask=None):
+                    return super().__call__(attn, hidden_states, rotary_emb, packed_key_mask)
+
+            for block in model.transformer_blocks:
+                block.attn.set_processor(PackedMaskProcessor())
+
+        inputs = self.get_dummy_inputs(batch_size=1)
+        sequence_length = inputs["position_ids"].shape[0]
+        padded_inputs = dict(inputs)
+        padded_inputs["position_ids"] = F.pad(inputs["position_ids"], (0, 0, 0, 2))
+        padded_inputs["token_tags"] = F.pad(inputs["token_tags"], (0, 2), value=1)
+        padded_inputs["timestep_indices"] = F.pad(inputs["timestep_indices"], (0, 2))
+        attention_mask = torch.zeros((1, 1, 1, sequence_length + 2), device=torch_device, dtype=torch.bool)
+        attention_mask[..., :sequence_length] = True
+
+        expected = model(**inputs)
+        (expected.sample.square().mean() + expected.audio_sample.square().mean()).backward()
+        expected_grads = [p.grad.clone() if p.grad is not None else None for p in model.parameters()]
+        model.zero_grad(set_to_none=True)
+
+        attention_kwargs = {processor_mask_key: attention_mask, "scale": 1.0}
+        actual = model(**padded_inputs, attention_kwargs=attention_kwargs)
+        assert attention_kwargs[processor_mask_key] is attention_mask
+        assert attention_kwargs["scale"] == 1.0
+        (actual.sample.square().mean() + actual.audio_sample.square().mean()).backward()
+        torch.testing.assert_close(actual.sample, expected.sample)
+        torch.testing.assert_close(actual.audio_sample, expected.audio_sample)
+        for param, grad in zip(model.parameters(), expected_grads):
+            if grad is not None:
+                torch.testing.assert_close(param.grad, grad)
+
+        with torch.no_grad():
+            unmasked = model(**padded_inputs)
+        assert (unmasked.sample - expected.sample).abs().max() > 1e-4
+
+    def test_legacy_attention_mask_still_works(self):
+        model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
+        block = model.transformer_blocks[0]
+        hidden_states = torch.randn(1, 4, model.config.hidden_size, device=torch_device)
+        temb = torch.randn(1, model.config.time_embed_dim, device=torch_device)
+        adaln_indices = torch.zeros(4, dtype=torch.long, device=torch_device)
+        rotary_emb = model.rope(torch.zeros(4, 3, device=torch_device))
+        attention_mask = torch.tensor([True, True, True, False], device=torch_device)[None, None, None, :]
+
+        for module, args in (
+            (block, (hidden_states, temb, adaln_indices, rotary_emb)),
+            (block.attn, (hidden_states, rotary_emb)),
+        ):
+            with torch.no_grad():
+                expected = module(*args, attention_kwargs={"attention_mask": attention_mask})
+                with pytest.warns(FutureWarning, match=r"Pass `attention_mask` in `attention_kwargs`") as caught:
+                    actual = module(*args, attention_mask)
+            assert len(caught) == 1
+            torch.testing.assert_close(actual, expected)
 
 
 class TestMiniMaxH3TransformerMemory(MiniMaxH3TransformerTesterConfig, MemoryTesterMixin):
