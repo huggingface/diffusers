@@ -711,7 +711,7 @@ class ControlNetModel(ModelMixin, AttentionMixin, ConfigMixin, FromOriginalModel
                 aug_emb = self.add_embedding(encoder_hidden_states)
 
             elif self.config.addition_embed_type == "text_time":
-                if "text_embeds" not in added_cond_kwargs:
+                if added_cond_kwargs is None or "text_embeds" not in added_cond_kwargs:
                     raise ValueError(
                         f"{self.__class__} has the config param `addition_embed_type` set to 'text_time' which requires the keyword argument `text_embeds` to be passed in `added_cond_kwargs`"
                     )
