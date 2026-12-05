@@ -333,6 +333,23 @@ class TestGroupOffload:
             pipe.to(torch_device)
         assert f"The module '{self.model.__class__.__name__}' is group offloaded" in caplog.text
 
+    def test_warning_logged_and_block_modules_ignored_for_module_list(self, caplog):
+        if torch.device(torch_device).type not in ["cuda", "xpu"]:
+            return
+        with _propagate_diffusers_logs(), caplog.at_level(logging.WARNING, logger="diffusers.hooks.group_offloading"):
+            self.model.enable_group_offload(
+                torch_device, offload_type="block_level", num_blocks_per_group=1, block_modules=["blocks"]
+            )
+        assert "'blocks' in `block_modules` is a `ModuleList`" in caplog.text
+
+        assert HookRegistry.check_if_exists_or_initialize(self.model.blocks).get_hook("group_offloading") is None
+        for block in self.model.blocks:
+            assert HookRegistry.check_if_exists_or_initialize(block).get_hook("group_offloading") is not None
+
+        model_ref = self.get_model().to(torch_device)
+        with torch.no_grad():
+            assert torch.allclose(model_ref(self.input), self.model(self.input), atol=1e-5)
+
     def test_error_raised_if_streams_used_and_no_accelerator_device(self):
         with pytest.raises(ValueError, match="backend implements streams, got `cpu`"):
             self.model.enable_group_offload(
@@ -694,3 +711,81 @@ class TestConditionalModuleGroupOffload(TestGroupOffload):
             assert torch.allclose(out_ref_no_opt2, out_no_opt2, atol=1e-5), (
                 f"[{offload_type}] Outputs do not match on third pass (back to no optional_input)."
             )
+
+
+# Model whose batch norm running statistics are read directly, without calling the batch norm's forward, like
+# pipelines reading `vae.bn.running_mean` / `vae.bn.running_var` of `AutoencoderKLFlux2`.
+class DummyModelWithStandaloneBatchNorm(ModelMixin):
+    def __init__(self, in_features: int, hidden_features: int, out_features: int, num_layers: int) -> None:
+        super().__init__()
+
+        self.linear_1 = torch.nn.Linear(in_features, hidden_features)
+        self.blocks = torch.nn.ModuleList(
+            [DummyBlock(hidden_features, hidden_features, hidden_features) for _ in range(num_layers)]
+        )
+        self.linear_2 = torch.nn.Linear(hidden_features, out_features)
+        self.bn = torch.nn.BatchNorm1d(out_features, affine=False, track_running_stats=True)
+        self.bn.running_mean.copy_(torch.linspace(-1.0, 1.0, out_features))
+        self.bn.running_var.copy_(torch.linspace(0.5, 2.0, out_features))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.linear_1(x)
+        for block in self.blocks:
+            x = block(x)
+        x = self.linear_2(x)
+        # Read the running statistics directly instead of calling `self.bn`, like the FLUX.2 pipelines do.
+        mean = self.bn.running_mean.to(x.device, x.dtype)
+        var = self.bn.running_var.to(x.device, x.dtype)
+        return (x - mean) / torch.sqrt(var + self.bn.eps)
+
+
+@require_torch_accelerator
+class TestDirectBufferAccessGroupOffload:
+    in_features = 64
+    hidden_features = 256
+    out_features = 64
+    num_layers = 2
+
+    def teardown_method(self):
+        gc.collect()
+        backend_empty_cache(torch_device)
+
+    def get_model(self):
+        torch.manual_seed(0)
+        return DummyModelWithStandaloneBatchNorm(
+            self.in_features, self.hidden_features, self.out_features, self.num_layers
+        )
+
+    @pytest.mark.parametrize("offload_type", ["leaf_level", "block_level"])
+    @pytest.mark.parametrize("use_stream", [False, True], ids=["no_stream", "stream"])
+    @pytest.mark.parametrize("offload_to_disk", [False, True], ids=["memory", "disk"])
+    def test_buffers_read_without_forward_keep_their_values(
+        self, offload_type: str, use_stream: bool, offload_to_disk: bool, tmp_path
+    ):
+        """Buffers read directly, without calling the forward of the module that owns them, must hold their real
+        values while offloaded, and the outputs must match the model without offloading.
+        """
+        if use_stream and torch.device(torch_device).type not in ["cuda", "xpu"]:
+            pytest.skip("Test requires a CUDA or XPU device for streams.")
+
+        model_ref = self.get_model().to(torch_device)
+        model = self.get_model()
+        running_mean = model.bn.running_mean.clone()
+        running_var = model.bn.running_var.clone()
+
+        model.enable_group_offload(
+            torch_device,
+            offload_type=offload_type,
+            num_blocks_per_group=1,
+            use_stream=use_stream,
+            offload_to_disk_path=str(tmp_path) if offload_to_disk else None,
+        )
+
+        x = torch.randn(4, self.in_features).to(torch_device)
+        with torch.no_grad():
+            out_ref = model_ref(x)
+            for _ in range(2):
+                out = model(x)
+                assert torch.equal(model.bn.running_mean.cpu(), running_mean)
+                assert torch.equal(model.bn.running_var.cpu(), running_var)
+                assert torch.allclose(out_ref, out, atol=1e-5), "Outputs do not match with and without offloading."
