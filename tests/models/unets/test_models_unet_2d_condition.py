@@ -20,6 +20,7 @@ import tempfile
 import unittest
 from collections import OrderedDict
 
+import pytest
 import torch
 from huggingface_hub import snapshot_download
 from parameterized import parameterized
@@ -579,6 +580,16 @@ class TestUNet2DCondition(UNet2DConditionTesterConfig, ModelTesterMixin):
 
         # Check if input and output shapes are the same
         assert output.shape == expected_shape, "Input and output shapes do not match"
+
+    def test_text_time_without_added_cond_kwargs(self):
+        init_dict = self.get_init_dict()
+        init_dict.update(
+            addition_embed_type="text_time", addition_time_embed_dim=8, projection_class_embeddings_input_dim=56
+        )
+        model = self.model_class(**init_dict).to(torch_device)
+
+        with pytest.raises(ValueError, match="text_embeds"):
+            model(**self.get_dummy_inputs())
 
 
 class TestUNet2DConditionHubLoading(UNet2DConditionTesterConfig):

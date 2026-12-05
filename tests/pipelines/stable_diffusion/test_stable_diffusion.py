@@ -167,6 +167,26 @@ class StableDiffusionPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestStableDiffusionPipeline(StableDiffusionPipelineTesterConfig, PipelineTesterMixin):
+    def test_rejects_sdxl_unet(self):
+        components = self.get_dummy_components()
+        components["unet"] = UNet2DConditionModel(
+            block_out_channels=(4, 8),
+            layers_per_block=1,
+            sample_size=32,
+            in_channels=4,
+            out_channels=4,
+            down_block_types=("DownBlock2D", "CrossAttnDownBlock2D"),
+            up_block_types=("CrossAttnUpBlock2D", "UpBlock2D"),
+            cross_attention_dim=8,
+            norm_num_groups=2,
+            addition_embed_type="text_time",
+            addition_time_embed_dim=8,
+            projection_class_embeddings_input_dim=56,
+        )
+
+        with pytest.raises(ValueError, match="does not support SDXL UNets"):
+            self.pipeline_class(**components)
+
     def test_stable_diffusion_ddim(self):
         # Run on CPU: the expected slice below is CPU-specific.
         sd_pipe = self.get_pipeline()
