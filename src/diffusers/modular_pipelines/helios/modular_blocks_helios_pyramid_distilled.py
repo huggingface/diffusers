@@ -141,7 +141,7 @@ class HeliosPyramidDistilledCoreDenoiseStep(SequentialPipelineBlocks):
               List of per-chunk denoised latent tensors
     """
 
-    model_name = "helios-pyramid"
+    model_name = "helios-pyramid-distilled"
     block_classes = [
         HeliosTextInputStep,
         HeliosPrepareHistoryStep,
@@ -214,7 +214,7 @@ class HeliosPyramidDistilledI2VCoreDenoiseStep(SequentialPipelineBlocks):
               List of per-chunk denoised latent tensors
     """
 
-    model_name = "helios-pyramid"
+    model_name = "helios-pyramid-distilled"
     block_classes = [
         HeliosTextInputStep,
         HeliosAdditionalInputsStep(
@@ -306,7 +306,7 @@ class HeliosPyramidDistilledV2VCoreDenoiseStep(SequentialPipelineBlocks):
               List of per-chunk denoised latent tensors
     """
 
-    model_name = "helios-pyramid"
+    model_name = "helios-pyramid-distilled"
     block_classes = [
         HeliosTextInputStep,
         HeliosAdditionalInputsStep(
@@ -523,7 +523,7 @@ class HeliosPyramidDistilledAutoBlocks(SequentialPipelineBlocks):
               The generated videos.
     """
 
-    model_name = "helios-pyramid"
+    model_name = "helios-pyramid-distilled"
 
     block_classes = DISTILLED_PYRAMID_AUTO_BLOCKS.values()
     block_names = DISTILLED_PYRAMID_AUTO_BLOCKS.keys()

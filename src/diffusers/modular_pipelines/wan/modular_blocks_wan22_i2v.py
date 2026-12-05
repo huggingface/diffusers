@@ -72,7 +72,7 @@ class WanImage2VideoVaeEncoderStep(SequentialPipelineBlocks):
               TODO: Add description.
     """
 
-    model_name = "wan-i2v"
+    model_name = "wan22-i2v"
     block_classes = [WanImageResizeStep, WanVaeEncoderStep, WanPrepareFirstFrameLatentsStep]
     block_names = ["image_resize", "vae_encoder", "prepare_first_frame_latents"]
 
@@ -138,7 +138,7 @@ class Wan22Image2VideoCoreDenoiseStep(SequentialPipelineBlocks):
               Denoised latents.
     """
 
-    model_name = "wan-i2v"
+    model_name = "wan22-i2v"
     block_classes = [
         WanTextInputStep,
         WanAdditionalInputsStep(image_latent_inputs=["image_condition_latents"]),
@@ -227,7 +227,7 @@ class Wan22Image2VideoBlocks(SequentialPipelineBlocks):
               The generated videos.
     """
 
-    model_name = "wan-i2v"
+    model_name = "wan22-i2v"
     block_classes = [
         WanTextEncoderStep,
         WanImage2VideoVaeEncoderStep,
