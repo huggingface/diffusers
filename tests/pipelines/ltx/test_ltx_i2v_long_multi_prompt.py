@@ -50,3 +50,21 @@ def test_flow_match_explicit_sigmas_without_terminal_zero():
     timesteps = pipe._prepare_timesteps(3, [1.0, 0.5], torch.device("cpu"))
 
     torch.testing.assert_close(timesteps, scheduler.timesteps)
+
+
+def test_flow_match_shift_terminal_keeps_final_step():
+    scheduler = FlowMatchEulerDiscreteScheduler(shift_terminal=0.1)
+    pipe = LTXI2VLongMultiPromptPipeline(
+        scheduler=scheduler, vae=None, text_encoder=None, tokenizer=None, transformer=None
+    )
+    device = torch.device("cpu")
+
+    timesteps = pipe._prepare_timesteps(3, [1.0, 0.5, 0.0], device)
+
+    sample = torch.ones(1, device=device)
+    for timestep in timesteps:
+        sample = scheduler.step(torch.ones_like(sample), timestep, sample, return_dict=False)[0]
+
+    # shift_terminal moves the supplied 0.0 to 0.1, so the 0.1 -> 0.0 step must still run.
+    assert len(timesteps) == pipe.num_timesteps == 3
+    assert scheduler.sigmas[scheduler.step_index].item() == 0.0

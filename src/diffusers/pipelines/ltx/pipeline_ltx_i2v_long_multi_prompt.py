@@ -744,8 +744,9 @@ class LTXI2VLongMultiPromptPipeline(DiffusionPipeline, FromSingleFileMixin, LTXV
             self.scheduler.set_timesteps(num_inference_steps=num_inference_steps, device=device)
 
         timesteps = self.scheduler.timesteps
-        # Auto-generated schedules already keep the terminal sigma out of timesteps.
-        if sigmas is not None and len(sigmas) > 0 and sigmas[-1] == 0:
+        # Read the processed schedule: a scheduler may move the terminal sigma (e.g. `shift_terminal`).
+        # A last step that starts at sigma 0 has nothing left to denoise.
+        if len(timesteps) > 0 and self.scheduler.sigmas[len(timesteps) - 1] == 0:
             timesteps = timesteps[:-1]
         self._num_timesteps = len(timesteps)
         return timesteps
