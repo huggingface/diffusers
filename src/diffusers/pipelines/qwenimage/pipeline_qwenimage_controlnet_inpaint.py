@@ -482,6 +482,7 @@ class QwenImageControlNetInpaintPipeline(DiffusionPipeline, QwenImageLoraLoaderM
         dtype,
         do_classifier_free_guidance=False,
         guess_mode=False,
+        generator=None,
     ):
         if isinstance(image, torch.Tensor):
             pass
@@ -524,7 +525,7 @@ class QwenImageControlNetInpaintPipeline(DiffusionPipeline, QwenImageLoraLoaderM
         )
 
         # Encode to latents
-        image_latents = self.vae.encode(masked_image.to(self.vae.dtype)).latent_dist.sample()
+        image_latents = self.vae.encode(masked_image.to(self.vae.dtype)).latent_dist.sample(generator=generator)
         image_latents = (image_latents - latents_mean) * latents_std
         image_latents = image_latents.to(dtype)  # torch.Size([1, 16, 1, height_ori//8, width_ori//8])
 
@@ -769,6 +770,7 @@ class QwenImageControlNetInpaintPipeline(DiffusionPipeline, QwenImageLoraLoaderM
                 num_images_per_prompt=num_images_per_prompt,
                 device=device,
                 dtype=self.vae.dtype,
+                generator=generator,
             )
 
         # 4. Prepare latent variables
