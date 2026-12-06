@@ -3,6 +3,7 @@ from ...utils import is_torch_available
 
 if is_torch_available():
     from .ace_step_transformer import AceStepTransformer1DModel
+    from .anyflow2_curvature_head import AnyFlow2CurvatureHead
     from .auraflow_transformer_2d import AuraFlowTransformer2DModel
     from .cogvideox_transformer_3d import CogVideoXTransformer3DModel
     from .consisid_transformer_3d import ConsisIDTransformer3DModel
@@ -34,8 +35,10 @@ if is_torch_available():
     from .transformer_easyanimate import EasyAnimateTransformer3DModel
     from .transformer_ernie_image import ErnieImageTransformer2DModel
     from .transformer_flux import FluxTransformer2DModel
+    from .transformer_flux1_anyflow2 import Flux1AnyFlow2Transformer2DModel
     from .transformer_flux2 import Flux2Transformer2DModel
     from .transformer_flux3 import Flux3Transformer2DModel
+    from .transformer_flux3_anyflow2 import Flux3AnyFlow2Transformer2DModel
     from .transformer_glm_image import GlmImageTransformer2DModel
     from .transformer_helios import HeliosTransformer3DModel
     from .transformer_hidream_image import HiDreamImageTransformer2DModel
@@ -57,6 +60,7 @@ if is_torch_available():
     from .transformer_ltx2 import LTX2VideoTransformer3DModel
     from .transformer_lumina2 import Lumina2Transformer2DModel
     from .transformer_minimax_h3 import MiniMaxH3Transformer3DModel
+    from .transformer_minimax_h3_anyflow2 import MiniMaxH3AnyFlow2Transformer3DModel
     from .transformer_minimax_h3_image import MiniMaxH3ImageTransformer2DModel
     from .transformer_minimax_music3 import MiniMaxMusic3Transformer1DModel
     from .transformer_mochi import MochiTransformer3DModel
@@ -79,5 +83,6 @@ if is_torch_available():
     from .transformer_wan import WanTransformer3DModel
     from .transformer_wan_animate import WanAnimateTransformer3DModel
     from .transformer_wan_animate_2 import WanAnimate2Transformer3DModel
+    from .transformer_wan_anyflow2 import WanAnyFlow2Transformer3DModel
     from .transformer_wan_vace import WanVACETransformer3DModel
     from .transformer_z_image import ZImageTransformer2DModel

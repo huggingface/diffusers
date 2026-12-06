@@ -138,6 +138,8 @@
   sections:
   - local: using-diffusers/anyflow
     title: AnyFlow
+  - local: using-diffusers/anyflow2
+    title: AnyFlow 2.0
   - local: using-diffusers/consisid
     title: ConsisID
   - local: using-diffusers/helios

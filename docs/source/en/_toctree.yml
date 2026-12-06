@@ -325,6 +325,8 @@
         title: AceStepTransformer1DModel
       - local: api/models/allegro_transformer3d
         title: AllegroTransformer3DModel
+      - local: api/models/anyflow2_transformers
+        title: AnyFlow 2.0 Transformers
       - local: api/models/anyflow_far_transformer3d
         title: AnyFlowFARTransformer3DModel
       - local: api/models/anyflow_transformer3d
@@ -745,6 +747,8 @@
         title: AnimateDiff
       - local: api/pipelines/anyflow
         title: AnyFlow
+      - local: api/pipelines/anyflow2
+        title: AnyFlow 2.0
       - local: api/pipelines/chronoedit
         title: ChronoEdit
       - local: api/pipelines/cogvideox
@@ -906,4 +910,3 @@
       title: Video Processor
     title: Internal classes
   title: API
-  
