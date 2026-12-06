@@ -573,7 +573,7 @@ class StableDiffusionLoraLoaderMixin(LoraBaseMixin):
     def unfuse_lora(self, components: list[str] = ["unet", "text_encoder"], **kwargs):
         r"""
         Reverses the effect of
-        [`pipe.fuse_lora()`](https://huggingface.co/docs/diffusers/main/en/api/loaders#diffusers.loaders.LoraBaseMixin.fuse_lora).
+        [`pipe.fuse_lora()`](https://huggingface.co/docs/diffusers/main/en/api/loaders/lora#diffusers.loaders.lora_base.LoraBaseMixin.fuse_lora).
 
         Args:
             components (`list[str]`): list of LoRA-injectable components to unfuse LoRA from.
@@ -1918,7 +1918,7 @@ class FluxLoraLoaderMixin(LoraBaseMixin):
     def unfuse_lora(self, components: list[str] = ["transformer", "text_encoder"], **kwargs):
         r"""
         Reverses the effect of
-        [`pipe.fuse_lora()`](https://huggingface.co/docs/diffusers/main/en/api/loaders#diffusers.loaders.LoraBaseMixin.fuse_lora).
+        [`pipe.fuse_lora()`](https://huggingface.co/docs/diffusers/main/en/api/loaders/lora#diffusers.loaders.lora_base.LoraBaseMixin.fuse_lora).
 
         Args:
             components (`list[str]`): list of LoRA-injectable components to unfuse LoRA from.

@@ -452,7 +452,7 @@ class ConfigMixin:
                     f" in the cached files and it looks like {pretrained_model_name_or_path} is not the path to a"
                     f" directory containing a {cls.config_name} file.\nCheckout your internet connection or see how to"
                     " run the library in offline mode at"
-                    " 'https://huggingface.co/docs/diffusers/installation#offline-mode'."
+                    " 'https://huggingface.co/docs/diffusers/installation#cache'."
                 )
             except EnvironmentError:
                 raise EnvironmentError(
