@@ -341,14 +341,18 @@ def encode_video(
         video = torch.from_numpy(video)
     elif isinstance(video, np.ndarray):
         # Pipeline output_type="np".
-        is_denormalized = np.logical_and(np.zeros_like(video) <= video, video <= np.ones_like(video))
-        if np.all(is_denormalized):
-            video = (video * 255).round().astype("uint8")
-        else:
-            logger.warning(
-                "Supplied `numpy.ndarray` does not have values in [0, 1]. The values will be assumed to be pixel "
-                "values in [0, ..., 255] and will be used as is."
-            )
+        if np.issubdtype(video.dtype, np.floating):
+            is_denormalized = np.logical_and(np.zeros_like(video) <= video, video <= np.ones_like(video))
+            if np.all(is_denormalized):
+                video = (video * 255).round().astype("uint8")
+            else:
+                logger.warning(
+                    "Supplied `numpy.ndarray` does not have values in [0, 1]. The values will be assumed to be pixel "
+                    "values in [0, ..., 255] and will be used as is."
+                )
+                video = video.round().clip(0, 255).astype("uint8")
+        elif video.dtype != np.uint8:
+            video = video.clip(0, 255).astype("uint8")
         video = torch.from_numpy(video)
 
     if isinstance(video, torch.Tensor):
