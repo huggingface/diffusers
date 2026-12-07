@@ -194,20 +194,21 @@ def _remove_text_encoder_monkey_patch(text_encoder):
         text_encoder._hf_peft_config_loaded = None
 
 
-def _fetch_state_dict(
-    pretrained_model_name_or_path_or_dict,
-    weight_name,
-    use_safetensors,
-    local_files_only,
-    cache_dir,
-    force_download,
-    proxies,
-    token,
-    revision,
-    subfolder,
-    user_agent,
-    allow_pickle,
-):
+def _fetch_state_dict(pretrained_model_name_or_path_or_dict, load_kwargs):
+    weight_name = load_kwargs.get("weight_name")
+    use_safetensors = load_kwargs.get("use_safetensors")
+    allow_pickle = use_safetensors is None
+    if use_safetensors is None:
+        use_safetensors = True
+
+    local_files_only = load_kwargs.get("local_files_only")
+    cache_dir = load_kwargs.get("cache_dir")
+    force_download = load_kwargs.get("force_download", False)
+    proxies = load_kwargs.get("proxies")
+    token = load_kwargs.get("token")
+    revision = load_kwargs.get("revision")
+    subfolder = load_kwargs.get("subfolder")
+    user_agent = {"file_type": "attn_procs_weights", "framework": "pytorch"}
     model_file = None
     if not isinstance(pretrained_model_name_or_path_or_dict, dict):
         # Let's first try to load .safetensors weights
@@ -278,23 +279,9 @@ def _get_lora_adapter_metadata(state_dict):
     return json.loads(raw) if raw else None
 
 
-def _fetch_state_dict_and_metadata(pretrained_model_name_or_path_or_dict, load_kwargs, *, metadata=None):
-    use_safetensors = load_kwargs.get("use_safetensors")
-    state_dict = _fetch_state_dict(
-        pretrained_model_name_or_path_or_dict,
-        weight_name=load_kwargs.get("weight_name"),
-        use_safetensors=True if use_safetensors is None else use_safetensors,
-        local_files_only=load_kwargs.get("local_files_only"),
-        cache_dir=load_kwargs.get("cache_dir"),
-        force_download=load_kwargs.get("force_download", False),
-        proxies=load_kwargs.get("proxies"),
-        token=load_kwargs.get("token"),
-        revision=load_kwargs.get("revision"),
-        subfolder=load_kwargs.get("subfolder"),
-        user_agent={"file_type": "attn_procs_weights", "framework": "pytorch"},
-        allow_pickle=use_safetensors is None,
-    )
-    return state_dict, metadata or _get_lora_adapter_metadata(state_dict)
+def _fetch_state_dict_and_metadata(pretrained_model_name_or_path_or_dict, load_kwargs):
+    state_dict = _fetch_state_dict(pretrained_model_name_or_path_or_dict, load_kwargs)
+    return state_dict, _get_lora_adapter_metadata(state_dict)
 
 
 def _best_guess_weight_name(

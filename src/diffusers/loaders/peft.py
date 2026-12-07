@@ -44,7 +44,7 @@ from ..utils.peft_utils import (
     _maybe_fuse_qkv_projections_for_lokr,
     _maybe_warn_for_unhandled_keys,
 )
-from .lora_base import _fetch_state_dict_and_metadata, _func_optionally_disable_offloading
+from .lora_base import _fetch_state_dict, _func_optionally_disable_offloading, _get_lora_adapter_metadata
 from .unet_loader_utils import _maybe_expand_lora_scales
 
 
@@ -176,9 +176,8 @@ class PeftAdapterMixin:
         low_cpu_mem_usage = kwargs.pop("low_cpu_mem_usage", False)
         metadata = kwargs.pop("metadata", None)
 
-        state_dict, metadata = _fetch_state_dict_and_metadata(
-            pretrained_model_name_or_path_or_dict, kwargs, metadata=metadata
-        )
+        state_dict = _fetch_state_dict(pretrained_model_name_or_path_or_dict, kwargs)
+        metadata = metadata or _get_lora_adapter_metadata(state_dict)
         if network_alphas is not None and prefix is None:
             raise ValueError("`network_alphas` cannot be None when `prefix` is None.")
         if network_alphas and metadata:
