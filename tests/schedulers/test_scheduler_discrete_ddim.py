@@ -166,3 +166,20 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
             logits, timestep=timestep, sample=sample, generator=torch.Generator().manual_seed(0)
         )
         self.assertTrue(torch.equal(fresh.prev_sample, advanced.prev_sample))
+
+    def test_step_correct_on_final_timestep(self):
+        # At the final grid point alpha_s = 1, the uniform noise term vanishes so resampled positions draw purely
+        # from the denoiser distribution while unselected positions stay fixed.
+        scheduler = self.get_scheduler(num_inference_steps=4, corrector_steps=1, corrector_k=2)
+        scheduler.set_timesteps(4)
+        sample = torch.zeros((2, 8), dtype=torch.long)
+        logits = torch.full((2, 8, 16), -20.0)
+        logits[:, :, 7] = 20.0
+
+        out = scheduler.step_correct(
+            logits, timestep=scheduler.timesteps[-1], sample=sample, generator=torch.Generator().manual_seed(0)
+        )
+        self.assertTrue(torch.equal(out.committed_mask.sum(dim=-1), torch.full((2,), 2, dtype=torch.long)))
+        self.assertTrue(bool((out.prev_sample[out.committed_mask] == 7).all()))
+        self.assertTrue(bool((out.prev_sample[~out.committed_mask] == 0).all()))
+        torch.testing.assert_close(out.sampled_probs[out.committed_mask], torch.ones(4, dtype=torch.float64))

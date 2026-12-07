@@ -40,7 +40,8 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
                 EntropyBoundScheduler(**kwargs)
 
     def test_t_min_zero_stays_positive_across_the_schedule(self):
-        # `t_min` is only approached in the limit, so 0 is legal and the logits stay finite.
+        # `t_min` is only approached in the limit, so 0 is legal across the schedule, and stepping past it must raise
+        # rather than dividing by zero.
         scheduler = EntropyBoundScheduler(entropy_bound=0.1, t_max=0.8, t_min=0.0, num_inference_steps=4)
         scheduler.set_timesteps(4)
         sample = torch.arange(6).view(1, 6)
@@ -49,6 +50,8 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
             out = scheduler.step(logits, timestep, sample)
             self.assertTrue(bool(torch.isfinite(out.pred_logits).all()))
             sample = out.prev_sample
+        with self.assertRaisesRegex(ValueError, "set_timesteps"):
+            scheduler.step(logits, scheduler.timesteps[-1], sample)
 
     def test_zero_entropy_positions_accepted(self):
         # Positions with a near-one probability have ~zero entropy and must be accepted.
@@ -129,3 +132,19 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
             out = scheduler.step(logits, timestep=timestep, sample=sample)
             self.assertEqual(scheduler.step_index, index + 1)
             sample = out.prev_sample
+
+    def test_final_step_commits_all_tokens(self):
+        # Uniform logits have maximum entropy (~log(32) >> 0), so with `entropy_bound=0.0` an intermediate step only
+        # accepts a single token per row, whereas the final step must commit every position without renoising.
+        scheduler = self.get_scheduler(entropy_bound=0.0, num_inference_steps=4)
+        sample = torch.zeros((2, 8), dtype=torch.long)
+        logits = torch.zeros((2, 8, 32), dtype=torch.bfloat16)
+
+        scheduler.set_timesteps(4)
+        first = scheduler.step(logits, timestep=scheduler.timesteps[0], sample=sample)
+        self.assertTrue(torch.equal(first.committed_mask.sum(dim=-1), torch.ones(2, dtype=torch.long)))
+
+        scheduler.set_timesteps(4)
+        final = scheduler.step(logits, timestep=scheduler.timesteps[-1], sample=sample)
+        self.assertTrue(bool(final.committed_mask.all()))
+        self.assertTrue(torch.equal(final.prev_sample, final.pred_original_sample))

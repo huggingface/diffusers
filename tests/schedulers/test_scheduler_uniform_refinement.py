@@ -69,7 +69,7 @@ class UniformRefinementSchedulerTest(unittest.TestCase):
 
     def test_set_timesteps_clears_committed_state(self):
         # The committed set is per-block state that cannot be read off the sequence, so starting a new block
-        # requires `set_timesteps`. See §5.3 of the refactor design.
+        # requires `set_timesteps`.
         scheduler = self.get_scheduler()
         sample = torch.randint(0, 10000, (1, 256))
         logits = torch.zeros(1, 256, 10000)
@@ -82,16 +82,6 @@ class UniformRefinementSchedulerTest(unittest.TestCase):
         self.assertIsNone(scheduler.step_index)
         scheduler.step(logits, timestep=scheduler.timesteps[0], sample=sample)
         self.assertEqual(scheduler._committed.sum().item(), 6)
-
-    def test_stepping_past_the_schedule_raises(self):
-        # Without this the committed quota would silently over-commit on a second block.
-        scheduler = self.get_scheduler(num_inference_steps=2)
-        sample = torch.randint(0, 100, (1, 8))
-        logits = torch.zeros(1, 8, 100)
-        for index in range(2):
-            sample = scheduler.step(logits, timestep=scheduler.timesteps[index], sample=sample).prev_sample
-        with self.assertRaisesRegex(ValueError, "set_timesteps"):
-            scheduler.step(logits, timestep=scheduler.timesteps[0], sample=sample)
 
     def test_sampled_probs_measured_on_unshaped_distribution(self):
         # `confidence` drives both the commit quota and the `threshold` comparison here, so `sampled_probs` must be

@@ -215,6 +215,11 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
         """
         if self.step_index is None:
             self._init_step_index(timestep)
+        if self.step_index >= self.num_inference_steps:
+            raise ValueError(
+                f"`step` was called {self.step_index + 1} times for a schedule of {self.num_inference_steps} steps. "
+                "Call `set_timesteps` to start a new block."
+            )
 
         entropy_bound = float(self.config.entropy_bound)
 
@@ -233,7 +238,9 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
         )
         scaled_logits = model_output / temperature
 
-        token_entropy = torch.distributions.Categorical(logits=scaled_logits).entropy()  # (batch, block_length)
+        token_entropy = torch.distributions.Categorical(
+            logits=scaled_logits.float()
+        ).entropy()  # (batch, block_length)
         sorted_token_entropy, sorted_indices = torch.sort(token_entropy, dim=-1, descending=False)
         cumulative_entropy = torch.cumsum(sorted_token_entropy, dim=-1)
 
@@ -243,6 +250,9 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
         accepted_index = torch.scatter(
             input=torch.zeros_like(sorted_accepted), dim=-1, index=sorted_indices, src=sorted_accepted
         )
+        # On the final step, commit all predicted tokens so the finished block holds no random noise.
+        if self.step_index == self.num_inference_steps - 1:
+            accepted_index = torch.ones_like(accepted_index)
 
         random_tokens = torch.randint(
             low=0, high=model_output.shape[-1], size=sample.shape, device=sample.device, generator=generator

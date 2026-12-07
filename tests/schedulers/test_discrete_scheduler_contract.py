@@ -40,10 +40,13 @@ def _absorbing_sample() -> torch.LongTensor:
 
 
 # (scheduler class, config, canvas factory) — the config is only what the scheduler cannot default.
-SCHEDULERS = [
+UNIFORM_SCHEDULERS = [
     pytest.param(DiscreteDDIMScheduler, {}, _uniform_sample, id="discrete_ddim"),
     pytest.param(UniformRefinementScheduler, {}, _uniform_sample, id="uniform_refinement"),
     pytest.param(EntropyBoundScheduler, {}, _uniform_sample, id="entropy_bound"),
+]
+SCHEDULERS = [
+    *UNIFORM_SCHEDULERS,
     pytest.param(BlockRefinementScheduler, {"mask_token_id": MASK_TOKEN_ID}, _absorbing_sample, id="block_refinement"),
 ]
 
@@ -195,10 +198,25 @@ class TestDiscreteSchedulerContract:
         generator = torch.Generator().manual_seed(0)
 
         for index, timestep in enumerate(scheduler.timesteps):
-            sample = scheduler.step(_logits(index), timestep, sample, generator=generator).prev_sample
+            logits = _logits(index)
+            # Keep the denoiser from predicting `MASK_TOKEN_ID`, so a finished block holds no mask tokens anywhere.
+            logits[..., MASK_TOKEN_ID] = -1e9
+            sample = scheduler.step(logits, timestep, sample, generator=generator).prev_sample
 
         assert sample.shape == (BATCH_SIZE, SEQ_LEN)
         assert sample.dtype == torch.long
         assert bool(((sample >= 0) & (sample < VOCAB_SIZE)).all())
         # Whatever the corruption process, a finished block holds no undecided positions.
-        assert not bool((sample == MASK_TOKEN_ID).all(dim=-1).any())
+        assert not bool((sample == MASK_TOKEN_ID).any())
+
+
+@pytest.mark.parametrize("scheduler_cls, config, make_sample", UNIFORM_SCHEDULERS)
+def test_stepping_past_the_schedule_raises(scheduler_cls, config, make_sample):
+    """Uniform schedulers advance through a finite schedule and must raise rather than silently overrunning."""
+    scheduler = scheduler_cls(**config)
+    scheduler.set_timesteps(2)
+    sample = make_sample()
+    for index, timestep in enumerate(scheduler.timesteps):
+        sample = scheduler.step(_logits(index), timestep, sample).prev_sample
+    with pytest.raises(ValueError, match="set_timesteps"):
+        scheduler.step(_logits(), scheduler.timesteps[-1], sample)

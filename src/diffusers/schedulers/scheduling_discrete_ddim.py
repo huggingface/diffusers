@@ -253,6 +253,11 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         """
         if self.step_index is None:
             self._init_step_index(timestep)
+        if self.step_index >= self.num_inference_steps:
+            raise ValueError(
+                f"`step` was called {self.step_index + 1} times for a schedule of {self.num_inference_steps} steps. "
+                "Call `set_timesteps` to start a new block."
+            )
 
         sampled_tokens, sampled_probs = self._sample_from_logits(
             model_output, temperature=float(self.config.temperature), generator=generator
@@ -366,10 +371,13 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         # Match the reference corrector, which forms the conditional in float64 (the LOO correction reaches ~log(K)).
         loo_logits = self._to_loo_logits(model_output.double(), sample, alpha_s)
         loo_log_probs = torch.log_softmax(loo_logits, dim=-1)
-        log_uniform = math.log1p(-alpha_s) - math.log(vocab_size)
-        cond_log_probs = torch.logaddexp(
-            math.log(alpha_s) + loo_log_probs, torch.full_like(loo_log_probs, log_uniform)
-        )
+        if alpha_s >= 1.0:
+            cond_log_probs = loo_log_probs
+        else:
+            log_uniform = math.log1p(-alpha_s) - math.log(vocab_size)
+            cond_log_probs = torch.logaddexp(
+                math.log(alpha_s) + loo_log_probs, torch.full_like(loo_log_probs, log_uniform)
+            )
 
         positions = self._select_positions(sample, cond_log_probs, generator)
         rows = torch.arange(sample.shape[0], device=sample.device).unsqueeze(-1).expand_as(positions)

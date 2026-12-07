@@ -312,7 +312,7 @@ class BlockRefinementScheduler(SchedulerMixin, ConfigMixin):
         """
         Accept the pre-1.0 per-call `step` arguments for one release, honouring them with a warning.
 
-        They moved to the config (D6: the scheduler owns logit shaping), except `prompt_mask`, whose job moved to the
+        They moved to the config (the scheduler owns logit shaping), except `prompt_mask`, whose job moved to the
         pipeline — restoring frozen positions after the step, the way inpainting pipelines blend by mask.
         """
         moved_to_config = ("mask_token_id", "temperature", "top_p", "top_k", "sampling_method", "threshold")
