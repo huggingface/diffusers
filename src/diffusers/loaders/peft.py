@@ -687,7 +687,13 @@ class PeftAdapterMixin:
         from peft.tuners.tuners_utils import BaseTunerLayer
 
         if isinstance(module, BaseTunerLayer):
+            # `fuse_lora` multiplies `scaling` in place before merging. Unmerge
+            # while that scale is still in place, then put `scaling` back.
+            was_merged = bool(getattr(module, "merged", False))
             module.unmerge()
+            scale = getattr(self, "lora_scale", 1.0)
+            if was_merged and scale not in (1, 1.0):
+                module.unscale_layer(None if scale == 0 else scale)
 
     def unload_lora(self):
         if not USE_PEFT_BACKEND:
