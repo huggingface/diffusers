@@ -36,8 +36,6 @@ from huggingface_hub.constants import HF_HUB_OFFLINE
 from .. import __version__
 from ..utils import (
     get_logger,
-    is_comfy_kitchen_available,
-    is_comfy_kitchen_version,
     is_flash_attn_3_available,
     is_flash_attn_available,
     is_flash_attn_version,
@@ -65,7 +63,6 @@ _REQUIRED_SAGE_VERSION = "2.1.1"
 _REQUIRED_FLEX_VERSION = "2.5.0"
 _REQUIRED_XLA_VERSION = "2.2"
 _REQUIRED_XFORMERS_VERSION = "0.0.29"
-_REQUIRED_COMFY_KITCHEN_VERSION = "0.2.41"
 
 logger = get_logger(__name__)  # pylint: disable=invalid-name
 
@@ -76,9 +73,6 @@ _CAN_USE_FLEX_ATTN = is_torch_version(">=", _REQUIRED_FLEX_VERSION)
 _CAN_USE_NPU_ATTN = is_torch_npu_available()
 _CAN_USE_XLA_ATTN = is_torch_xla_available() and is_torch_xla_version(">=", _REQUIRED_XLA_VERSION)
 _CAN_USE_XFORMERS_ATTN = is_xformers_available() and is_xformers_version(">=", _REQUIRED_XFORMERS_VERSION)
-_CAN_USE_COMFY_KITCHEN_ATTN = is_comfy_kitchen_available() and is_comfy_kitchen_version(
-    ">=", _REQUIRED_COMFY_KITCHEN_VERSION
-)
 # torch>=2.9 hands the LSE to the cuDNN kernels with a trailing dim, (B, H, S, 1); before that the
 # forward returns (B, H, S) and the aten backward wrapper adds the trailing dim itself. Module-level
 # constant to avoid Dynamo tracing into the lru_cache-wrapped `is_torch_version` during torch.compile.
@@ -117,16 +111,6 @@ if _CAN_USE_FLASH_ATTN_3:
 else:
     flash_attn_3_func = None
     flash_attn_3_varlen_func = None
-
-if _CAN_USE_COMFY_KITCHEN_ATTN:
-    try:
-        from comfy_kitchen import int8_attention as comfy_kitchen_int8_attention
-    except (ImportError, OSError, RuntimeError) as e:
-        logger.warning(f"comfy_kitchen failed to import: {e}. Falling back to native attention.")
-        _CAN_USE_COMFY_KITCHEN_ATTN = False
-        comfy_kitchen_int8_attention = None
-else:
-    comfy_kitchen_int8_attention = None
 
 if _CAN_USE_SAGE_ATTN:
     try:
@@ -257,9 +241,6 @@ class AttentionBackendName(str, Enum):
 
     # `xformers`
     XFORMERS = "xformers"
-
-    # `comfy-kitchen`
-    COMFY_KITCHEN_INT8 = "comfy_kitchen_int8"
 
 
 class _AttentionBackendRegistry:
@@ -614,12 +595,6 @@ def _check_attention_backend_requirements(backend: AttentionBackendName) -> None
         if not _CAN_USE_XFORMERS_ATTN:
             raise RuntimeError(
                 f"Xformers Attention backend '{backend.value}' is not usable because of missing package or the version is too old. Please install `xformers>={_REQUIRED_XFORMERS_VERSION}`."
-            )
-
-    elif backend == AttentionBackendName.COMFY_KITCHEN_INT8:
-        if not _CAN_USE_COMFY_KITCHEN_ATTN:
-            raise RuntimeError(
-                f"Comfy Kitchen Attention backend '{backend.value}' is not usable because of missing package or the version is too old. Please install `comfy-kitchen>={_REQUIRED_COMFY_KITCHEN_VERSION}`."
             )
 
 
@@ -2431,6 +2406,19 @@ class TemplatedRingAttention(torch.autograd.Function):
         kv_buffer = funcol.all_gather_tensor(kv_buffer, gather_dim=0, group=ring_mesh.get_group())
         kv_buffer = kv_buffer.chunk(world_size)
 
+        # The context-parallel hooks shard `attn_mask` along the key axis together with the inputs, so each rank
+        # holds the mask of its own keys. Since the loop below attends to the keys of other ranks, gather the
+        # per-rank masks once and pick the one that belongs to the K/V chunk used in each iteration. Without this,
+        # padded keys of a remote rank are attended to and valid ones are masked out whenever the local chunk has
+        # padding.
+        ring_masks = None
+        if attn_mask is not None:
+            # 2-D masks are (batch, key_seq) and additive biases are (batch, heads, query_seq, key_seq), so the key
+            # axis is the last one in both layouts.
+            ring_masks = funcol.all_gather_tensor(attn_mask.contiguous(), gather_dim=-1, group=ring_mesh.get_group())
+            ring_masks = ring_masks.chunk(world_size, dim=-1)
+        ctx.ring_masks = ring_masks
+
         for i in range(world_size):
             if i > 0:
                 kv = kv_buffer[next_rank]
@@ -2438,6 +2426,8 @@ class TemplatedRingAttention(torch.autograd.Function):
                 key = kv[:key_numel].reshape_as(key)
                 value = kv[key_numel:].reshape_as(value)
                 next_rank = (next_rank + 1) % world_size
+            if ring_masks is not None:
+                attn_mask = ring_masks[(rank + i) % world_size].contiguous()
 
             out, lse = forward_op(
                 ctx,
@@ -2517,6 +2507,10 @@ class TemplatedRingAttention(torch.autograd.Function):
                 key = kv[:key_numel].reshape_as(key)
                 value = kv[key_numel:].reshape_as(value)
                 next_rank = (next_rank + 1) % world_size
+            # Mirror the forward pass: recompute each iteration against the mask of the rank whose K/V is used.
+            # `backward_op` reads the mask off `ctx`, which forward only saved for iteration 0.
+            if ctx.ring_masks is not None:
+                ctx.attn_mask = ctx.ring_masks[(rank + i) % world_size].contiguous()
 
             grad_query_op, grad_key_op, grad_value_op, *_ = ctx.backward_op(
                 ctx, grad_out, query=query, key=key, value=value, out=out, lse=lse
@@ -4559,30 +4553,3 @@ def _xformers_attention(
         out = out.flatten(2, 3)
 
     return out
-
-
-@_AttentionBackendRegistry.register(
-    AttentionBackendName.COMFY_KITCHEN_INT8,
-    constraints=[_check_device_cuda, _check_shape],
-)
-def _comfy_kitchen_int8_attention(
-    query: torch.Tensor,
-    key: torch.Tensor,
-    value: torch.Tensor,
-    attn_mask: torch.Tensor | None = None,
-    dropout_p: float = 0.0,
-    is_causal: bool = False,
-    scale: float | None = None,
-    _parallel_config: "ParallelConfig" | None = None,
-) -> torch.Tensor:
-    if is_causal:
-        raise ValueError("`is_causal` is not supported for Comfy Kitchen INT8 attention")
-    if dropout_p > 0.0:
-        raise ValueError("`dropout_p` is not supported for Comfy Kitchen INT8 attention")
-
-    if attn_mask is not None and attn_mask.ndim == 2 and attn_mask.shape == (query.shape[0], key.shape[1]):
-        attn_mask = attn_mask.unsqueeze(1).unsqueeze(1)
-
-    query, key, value = (x.permute(0, 2, 1, 3) for x in (query, key, value))
-    out = comfy_kitchen_int8_attention(query, key, value, scale=scale, attn_mask=attn_mask)
-    return out.permute(0, 2, 1, 3)

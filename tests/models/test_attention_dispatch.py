@@ -52,12 +52,18 @@ from .testing_utils.parallelism import DEVICE_CONFIG, _find_free_port
 GRAD_RTOL = 2e-2
 
 
-def _attention_backward_parity_worker(rank, world_size, master_port, cp_dict, attention_backend, return_dict):
+def _attention_backward_parity_worker(
+    rank, world_size, master_port, cp_dict, attention_backend, return_dict, padded_keys=False
+):
     """Op-level worker: check `dispatch_attention_fn` gradients against a single-process reference.
 
     This guards the ring-attention backward pass, which historically produced silently wrong
     gradients (see https://github.com/huggingface/diffusers/issues/14265) because it recomputed
     every ring iteration against the iteration-0 KV chunk.
+
+    With `padded_keys=True` the last quarter of the key sequence is padding and a 2-D key mask is
+    passed. The context-parallel hooks shard that mask along the key axis together with K/V, so a
+    ring iteration that attends to a remote chunk must use that chunk's slice of the mask.
     """
     try:
         os.environ["MASTER_ADDR"] = "localhost"
@@ -81,10 +87,21 @@ def _attention_backward_parity_worker(rank, world_size, master_port, cp_dict, at
         v = torch.randn(B, S, H, D, device=device, dtype=torch.bfloat16)
         grad_out = torch.randn(B, S, H, D, device=device, dtype=torch.bfloat16)
 
-        # Reference: full-sequence fp32 SDPA gradients on a single process.
+        # Only the first three quarters of the keys are real; the tail is padding. `dispatch_attention_fn`
+        # takes a bool key mask of shape (B, S_k).
+        key_mask = None
+        if padded_keys:
+            key_mask = torch.ones(B, S, dtype=torch.bool, device=device)
+            key_mask[:, (3 * S) // 4 :] = False
+
+        # Reference: full-sequence fp32 SDPA gradients on a single process, honouring the same mask.
         q_ref, k_ref, v_ref = (t.float().requires_grad_(True) for t in (q, k, v))
+        additive = None
+        if key_mask is not None:
+            additive = torch.zeros(B, 1, S, S, dtype=torch.float32, device=device)
+            additive = additive.masked_fill(~key_mask[:, None, None, :], float("-inf"))
         ref_out = F.scaled_dot_product_attention(
-            q_ref.transpose(1, 2), k_ref.transpose(1, 2), v_ref.transpose(1, 2)
+            q_ref.transpose(1, 2), k_ref.transpose(1, 2), v_ref.transpose(1, 2), attn_mask=additive
         ).transpose(1, 2)
         ref_dq, ref_dk, ref_dv = torch.autograd.grad(ref_out, (q_ref, k_ref, v_ref), grad_out.float())
 
@@ -100,8 +117,9 @@ def _attention_backward_parity_worker(rank, world_size, master_port, cp_dict, at
         # Each rank runs its sequence shard through the templated CP attention path.
         shard = slice(rank * S // world_size, (rank + 1) * S // world_size)
         qs, ks, vs = (t.detach()[:, shard].clone().requires_grad_(True) for t in (q, k, v))
+        mask_shard = None if key_mask is None else key_mask[:, shard]
         with attention_backend_ctx(attention_backend):
-            out = dispatch_attention_fn(qs, ks, vs, parallel_config=parallel_config)
+            out = dispatch_attention_fn(qs, ks, vs, attn_mask=mask_shard, parallel_config=parallel_config)
         out.backward(grad_out[:, shard])
 
         rel_errs = {}
@@ -192,6 +210,54 @@ class TestContextParallelAttentionBackward:
         for name, rel in rel_errs.items():
             assert rel < GRAD_RTOL, (
                 f"{attention_backend} {cp_type} gradient `{name}` rel_err={rel:.3e} "
+                f"exceeds tol={GRAD_RTOL:.1e}: {rel_errs}"
+            )
+
+    @pytest.mark.parametrize("cp_type", ["ulysses_degree", "ring_degree"])
+    @pytest.mark.parametrize(
+        "attention_backend",
+        [
+            "_native_flash",
+            pytest.param(
+                "_native_cudnn",
+                marks=pytest.mark.skipif(torch_device != "cuda", reason="CUDA is required for _native_cudnn backend."),
+            ),
+            pytest.param(
+                "flash_hub",
+                marks=pytest.mark.skipif(not is_kernels_available(), reason="`kernels` is not available."),
+            ),
+        ],
+    )
+    def test_attn_backend_backward_parity_with_padded_keys(self, cp_type, attention_backend):
+        """A key-padding mask must follow the K/V chunk through the ring, not stay pinned to the local one.
+
+        Regression test for https://github.com/huggingface/diffusers/issues/15496, where every ring
+        iteration reused the mask of the local rank's keys: padded keys of a remote rank were attended
+        to and valid ones were masked out whenever the local chunk had padding.
+        """
+        if not torch.distributed.is_available():
+            pytest.skip("torch.distributed is not available.")
+
+        world_size = 2
+        cp_dict = {cp_type: world_size}
+        master_port = _find_free_port()
+
+        manager = mp.Manager()
+        return_dict = manager.dict()
+        mp.spawn(
+            _attention_backward_parity_worker,
+            args=(world_size, master_port, cp_dict, attention_backend, return_dict, True),
+            nprocs=world_size,
+            join=True,
+        )
+
+        assert return_dict.get("status") == "success", (
+            f"Context parallel backward parity run failed: {return_dict.get('error', 'Unknown error')}"
+        )
+        rel_errs = return_dict["rel_errs"]
+        for name, rel in rel_errs.items():
+            assert rel < GRAD_RTOL, (
+                f"{attention_backend} {cp_type} padded-key gradient `{name}` rel_err={rel:.3e} "
                 f"exceeds tol={GRAD_RTOL:.1e}: {rel_errs}"
             )
 
