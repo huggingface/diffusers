@@ -447,7 +447,9 @@ def _on_disk_quantization_config(module: nn.Module) -> dict[str, Any] | None:
         name_or_path = getattr(config, "_name_or_path", None)
         if name_or_path is None and hasattr(config, "get"):
             name_or_path = config.get("_name_or_path")
-    loader = getattr(type(module), "load_config", None)
+    # Look up load_config on the instance, not the class: torch.compile's OptimizedModule and other
+    # attribute-forwarding wrappers expose the original module's load_config.
+    loader = getattr(module, "load_config", None)
     if not name_or_path or not callable(loader):
         return None
     try:

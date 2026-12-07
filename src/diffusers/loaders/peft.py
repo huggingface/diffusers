@@ -186,6 +186,10 @@ class PeftAdapterMixin:
         metadata = kwargs.pop("metadata", None)
         allow_pickle = False
 
+        if use_safetensors is None:
+            use_safetensors = True
+            allow_pickle = True
+
         user_agent = {"file_type": "attn_procs_weights", "framework": "pytorch"}
         state_dict = _fetch_state_dict(
             pretrained_model_name_or_path_or_dict=pretrained_model_name_or_path_or_dict,
