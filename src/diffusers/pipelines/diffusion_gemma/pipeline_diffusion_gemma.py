@@ -21,8 +21,13 @@ import torch.nn.functional as F
 from transformers import DynamicCache, StaticCache
 
 from ...callbacks import MultiPipelineCallbacks, PipelineCallback
-from ...schedulers import DiscreteDDIMScheduler, EntropyBoundScheduler, UniformRefinementScheduler
-from ...utils import logging, replace_example_docstring
+from ...schedulers import (
+    BlockRefinementScheduler,
+    DiscreteDDIMScheduler,
+    EntropyBoundScheduler,
+    UniformRefinementScheduler,
+)
+from ...utils import deprecate, logging, replace_example_docstring
 from ..pipeline_utils import DiffusionPipeline
 from .pipeline_output import DiffusionGemmaPipelineOutput
 
@@ -82,6 +87,19 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
         processor: Any,
     ):
         super().__init__()
+        if isinstance(scheduler, BlockRefinementScheduler) and scheduler.config.mask_token_id is None:
+            deprecate(
+                "BlockRefinementScheduler",
+                "1.0.0",
+                "`BlockRefinementScheduler` without `mask_token_id` is deprecated for `DiffusionGemmaPipeline`; "
+                "use `UniformRefinementScheduler` instead. Converting automatically for now.",
+            )
+            scheduler = UniformRefinementScheduler(
+                num_inference_steps=scheduler.config.num_inference_steps,
+                temperature=scheduler.config.temperature,
+                threshold=scheduler.config.threshold,
+                editing_threshold=scheduler.config.editing_threshold,
+            )
         self.register_modules(model=model, scheduler=scheduler, processor=processor)
         tokenizer = getattr(processor, "tokenizer", processor)
         self.eos_token_id = getattr(tokenizer, "eos_token_id", None) if tokenizer is not None else None
@@ -178,7 +196,7 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
         generator: torch.Generator | None = None,
         output_type: str = "text",
         return_dict: bool = True,
-        callback_on_step_end: Callable[[Any, int, int, dict], dict]
+        callback_on_step_end: Callable[[Any, int, float | torch.Tensor, dict], dict]
         | PipelineCallback
         | MultiPipelineCallbacks
         | None = None,

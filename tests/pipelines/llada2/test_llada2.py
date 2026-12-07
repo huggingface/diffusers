@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from diffusers import BlockRefinementScheduler, LLaDA2Pipeline
+from diffusers import BlockRefinementScheduler, LLaDA2Pipeline, UniformRefinementScheduler
 
 
 class _DummyModelOutput:
@@ -613,3 +613,14 @@ class TestLLaDA2Deprecations:
         call_kwargs = {k: v for k, v in self._COMMON.items() if k != "mask_token_id"}
         out = pipe(**call_kwargs)
         assert not (out.sequences == 31).any().item()
+
+    def test_non_block_refinement_scheduler_config_is_not_mutated(self):
+        # A discrete scheduler without `block_length`, `mask_token_id`, or `step_edit` must still denoise cleanly
+        # and keep its config identical after the call.
+        scheduler = UniformRefinementScheduler(threshold=0.5, editing_threshold=0.5)
+        original_config = dict(scheduler.config)
+        pipe = LLaDA2Pipeline(model=_PeakedModel(vocab_size=32, token=9), scheduler=scheduler).to("cpu")
+        call_kwargs = {k: v for k, v in self._COMMON.items() if k != "block_length"}
+        out = pipe(**call_kwargs)
+        assert (out.sequences == 9).all().item()
+        assert dict(pipe.scheduler.config) == original_config

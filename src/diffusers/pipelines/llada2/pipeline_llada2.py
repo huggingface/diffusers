@@ -266,12 +266,12 @@ class LLaDA2Pipeline(DiffusionPipeline):
         if not overrides:
             yield
             return
-        previous = {key: self.scheduler.config.get(key, None) for key in overrides}
+        previous_dict = self.scheduler._internal_dict
         self.scheduler.register_to_config(**overrides)
         try:
             yield
         finally:
-            self.scheduler.register_to_config(**previous)
+            self.scheduler._internal_dict = previous_dict
 
     # --- Denoising-loop control ---
 
@@ -392,7 +392,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
         generator: torch.Generator | None = None,
         output_type: str = "text",
         return_dict: bool = True,
-        callback_on_step_end: Callable[[int, int, dict], None]
+        callback_on_step_end: Callable[[Any, int, float | torch.Tensor, dict], dict]
         | PipelineCallback
         | MultiPipelineCallbacks
         | None = None,
@@ -486,7 +486,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
             callback_on_step_end_tensor_inputs = ["block_x"]
 
         if block_length is None:
-            block_length = self.scheduler.config.block_length
+            block_length = getattr(self.scheduler.config, "block_length", 32)
 
         self.check_inputs(
             prompt=prompt,
@@ -687,7 +687,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 # --- Editing phase: with every position resolved there is no unmasking left to schedule, so
                 # this sweeps for confident overwrites instead. `step_edit` takes no timestep and does not
                 # consume the schedule, which is what lets the phase run past `num_inference_steps`.
-                if editing_enabled and masks_cleared:
+                if editing_enabled and masks_cleared and hasattr(self.scheduler, "step_edit"):
                     post_steps = 0
                     while post_steps <= max_post_steps and not finished.all():
                         block_tokens = block_x[:, -block_length:]

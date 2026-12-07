@@ -6,6 +6,7 @@ import torch
 from PIL import Image
 
 from diffusers import (
+    BlockRefinementScheduler,
     DiffusionGemmaPipeline,
     DiscreteDDIMScheduler,
     EntropyBoundScheduler,
@@ -71,6 +72,31 @@ class TestDiffusionGemmaPipelineInput:
         pipe = _make_dummy_pipeline()
         with pytest.raises(ValueError):
             pipe(prompt="hi", messages=[{"role": "user", "content": "hi"}], gen_length=8, output_type="seq")
+
+    def test_block_refinement_scheduler_converts_with_warning(self):
+        model = _DummyModel(vocab_size=32, canvas_length=8)
+        legacy = BlockRefinementScheduler(
+            block_length=32, threshold=0.8, editing_threshold=0.6, num_inference_steps=16
+        )
+        with pytest.warns(FutureWarning, match="UniformRefinementScheduler"):
+            pipe = DiffusionGemmaPipeline(model=model, scheduler=legacy, processor=None)
+
+        assert isinstance(pipe.scheduler, UniformRefinementScheduler)
+        assert pipe.scheduler.config.threshold == 0.8
+        assert pipe.scheduler.config.editing_threshold == 0.6
+        assert pipe.scheduler.config.num_inference_steps == 16
+        assert "block_length" not in pipe.scheduler.config
+        # The converted scheduler steps cleanly without needing a mask_token_id.
+        pipe.scheduler.set_timesteps(2)
+        out = pipe.scheduler.step(
+            torch.randn(1, 8, 32), pipe.scheduler.timesteps[0], torch.zeros(1, 8, dtype=torch.long)
+        )
+        assert out.prev_sample.shape == (1, 8)
+
+        # A masked BlockRefinementScheduler (with mask_token_id set) is left untouched.
+        masked = BlockRefinementScheduler(mask_token_id=10)
+        pipe_masked = DiffusionGemmaPipeline(model=model, scheduler=masked, processor=None)
+        assert pipe_masked.scheduler is masked
 
 
 # --- End-to-end generation: the prefill-once path drives the real encoder/decoder, so it needs the tiny model ---
@@ -228,7 +254,7 @@ class TestDiffusionGemmaPipeline:
 
     def test_schedule_is_reset_for_every_canvas(self):
         """
-        `step_index` advances as the loop runs, so each canvas must get a fresh schedule (§5.3).
+        `step_index` advances as the loop runs, so each canvas must get a fresh schedule.
 
         `UniformRefinementScheduler` keeps per-canvas state (which positions it has committed) that only
         `set_timesteps` clears, and the counter it derives its commit quota from is the same one `step`
