@@ -7,6 +7,10 @@
     title: Quickstart
   - local: using-diffusers/cli
     title: Command line interface
+  - local: using-diffusers/serve
+    title: Serving
+  - local: using-diffusers/gms
+    title: Generative Media Spec
   title: Get started
 - isExpanded: true
   sections:
@@ -93,6 +97,8 @@
       title: bitsandbytes
     - local: quantization/bfl
       title: BFL (fp8r / nvfp4)
+    - local: quantization/comfy
+      title: Comfy Quantization
     - local: quantization/entropack
       title: EntroPack
     - local: quantization/gguf

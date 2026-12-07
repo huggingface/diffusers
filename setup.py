@@ -128,6 +128,7 @@ _deps = [
     "onnx",
     "optimum_quanto>=0.2.6",
     "gguf>=0.10.0",
+    "comfy-kitchen>=0.2.41",
     "auto-round>=0.13.0",
     "torchao>=0.15.0",
     "bitsandbytes>=0.43.3",
@@ -147,6 +148,8 @@ _deps = [
     "opencv-python",
     "timm",
     "flashpack",
+    "fastapi",
+    "uvicorn",
 ]
 
 # this is a lookup table with items like:
@@ -249,12 +252,14 @@ extras["torch"] = deps_list("torch", "accelerate")
 
 extras["bitsandbytes"] = deps_list("bitsandbytes", "accelerate")
 extras["gguf"] = deps_list("gguf", "accelerate")
+extras["comfy"] = deps_list("comfy-kitchen", "accelerate")
 extras["optimum_quanto"] = deps_list("optimum_quanto", "accelerate")
 extras["torchao"] = deps_list("torchao", "accelerate")
 extras["nvidia_modelopt"] = deps_list("nvidia_modelopt[hf]")
 extras["sdnq"] = deps_list("sdnq")
 extras["entropack"] = deps_list("entropack", "accelerate")
 extras["flashpack"] = deps_list("flashpack")
+extras["serve"] = deps_list("fastapi", "uvicorn")
 
 extras["dev"] = extras["quality"] + extras["test"] + extras["training"] + extras["docs"] + extras["torch"]
 
@@ -289,7 +294,12 @@ setup(
     python_requires=">=3.11.0",
     install_requires=list(install_requires),
     extras_require=extras,
-    entry_points={"console_scripts": ["diffusers-cli=diffusers.commands.diffusers_cli:main"]},
+    entry_points={
+        "console_scripts": [
+            "diffusers-cli=diffusers.commands.diffusers_cli:main",
+            "diffusers=diffusers.commands.diffusers_cli:main",
+        ]
+    },
     classifiers=[
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
