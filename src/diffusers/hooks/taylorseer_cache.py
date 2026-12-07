@@ -6,7 +6,7 @@ import torch
 import torch.nn as nn
 
 from ..utils import logging
-from .hooks import HookRegistry, ModelHook, StateManager
+from .hooks import CacheContext, HookRegistry, ModelHook, StateManager
 
 
 logger = logging.get_logger(__name__)
@@ -149,7 +149,10 @@ class TaylorSeerState:
                     prev_factors = self.taylor_factors.get(i, {})
                     for j in range(self.max_order):
                         prev = prev_factors.get(j)
-                        if prev is None:
+                        # The feature shape can change between steps, e.g. Qwen-Image 2.1 returns prefix + target
+                        # tokens on the KV-cache prefill step and target tokens only afterwards. Stale factors
+                        # cannot be differenced against the new features, so restart the expansion from order 0.
+                        if prev is None or prev.shape != new_factors[j].shape:
                             break
                         new_factors[j + 1] = (new_factors[j] - prev.to(features.dtype)) / delta_step
                 self.taylor_factors[i] = {
@@ -223,6 +226,9 @@ class TaylorSeerCacheHook(ModelHook):
 
     @torch.compiler.disable
     def _measure_should_compute(self) -> bool:
+        if self.state_manager._context is None:
+            self.state_manager.set_context(CacheContext(name="inference"))
+
         state: TaylorSeerState = self.state_manager.get_state()
         state.current_step += 1
         current_step = state.current_step
@@ -318,7 +324,6 @@ def _apply_taylorseer_cache_hook(
     Registers the TaylorSeer hook on the specified nn.Module.
 
     Args:
-        name: Name of the module.
         module: The nn.Module to be hooked.
         config: Cache configuration.
         is_inactive: Whether this module should operate in "inactive" mode.

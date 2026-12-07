@@ -33,14 +33,14 @@ from transformers import (
 from ...callbacks import MultiPipelineCallbacks, PipelineCallback
 from ...image_processor import PipelineImageInput
 from ...loaders import FromSingleFileMixin, LTX2LoraLoaderMixin
-from ...models.autoencoders import AutoencoderKLLTX2Audio, AutoencoderKLLTX2Video
+from ...models.autoencoders import AutoencoderKLLTX2Audio, AutoencoderKLLTX2Video, LTX2Vocoder, LTX2VocoderWithBWE
+from ...models.condition_embedders import LTX2TextConnectors
 from ...models.transformers import LTX2VideoTransformer3DModel
 from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import is_torch_xla_available, logging, replace_example_docstring
-from ...utils.torch_utils import randn_tensor
+from ...utils.torch_utils import get_module_execution_device, randn_tensor
 from ...video_processor import VideoProcessor
 from ..pipeline_utils import DiffusionPipeline
-from .connectors import LTX2TextConnectors
 from .pipeline_ltx2_condition import LTX2VideoCondition
 from .pipeline_output import LTX2PipelineOutput
 from .prompt_enhancement import (
@@ -56,7 +56,9 @@ from .utils import (
     apply_image_conditioning_crf,
     resolve_default_image_crf,
 )
-from .vocoder import LTX2Vocoder, LTX2VocoderWithBWE
+from .utils import (
+    conditioning_frame_rate as get_conditioning_frame_rate,
+)
 
 
 if is_torch_xla_available():
@@ -414,15 +416,18 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
         )
         text_input_ids = text_inputs.input_ids
         prompt_attention_mask = text_inputs.attention_mask
-        text_input_ids = text_input_ids.to(device)
-        prompt_attention_mask = prompt_attention_mask.to(device)
+        model_device = get_module_execution_device(self.text_encoder)
 
         text_encoder_outputs = self.text_encoder(
-            input_ids=text_input_ids, attention_mask=prompt_attention_mask, output_hidden_states=True
+            input_ids=text_input_ids.to(model_device),
+            attention_mask=prompt_attention_mask.to(model_device),
+            output_hidden_states=True,
         )
         text_encoder_hidden_states = text_encoder_outputs.hidden_states
         text_encoder_hidden_states = torch.stack(text_encoder_hidden_states, dim=-1)
-        prompt_embeds = text_encoder_hidden_states.flatten(2, 3).to(dtype=dtype)  # Pack to 3D
+        # When the text encoder does not run on the pipeline device, move the embeddings and mask there
+        prompt_embeds = text_encoder_hidden_states.flatten(2, 3).to(device=device, dtype=dtype)  # Pack to 3D
+        prompt_attention_mask = prompt_attention_mask.to(device)
 
         # duplicate text embeddings for each generation per prompt, using mps friendly method
         _, seq_len, _ = prompt_embeds.shape
@@ -1180,7 +1185,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
             )
 
         condition_frames, condition_strengths, condition_indices, condition_pixel_frames = self.preprocess_conditions(
-            conditions, height, width, num_frames, device=device
+            conditions, height, width, num_frames, device=get_module_execution_device(self.vae)
         )
         # Encode each condition through the VAE. We keep both the 5D latent (for coord computation) and the packed
         # 3D latent (for first-frame replacement or keyframe append).
@@ -1424,7 +1429,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
             ref_pixels = self.video_processor.preprocess_video(video_like, ref_height, ref_width, resize_mode="crop")
             # Trim to num_frames
             ref_pixels = ref_pixels[:, :, :num_frames]
-            ref_pixels = ref_pixels.to(dtype=self.vae.dtype, device=device)
+            ref_pixels = ref_pixels.to(dtype=self.vae.dtype, device=get_module_execution_device(self.vae))
 
             # Encode through VAE
             ref_latent = retrieve_latents(self.vae.encode(ref_pixels), generator=generator, sample_mode="argmax")
@@ -1787,6 +1792,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
         width: int = 768,
         num_frames: int = 121,
         frame_rate: float = 24.0,
+        motion_speed: float = 1.0,
         num_inference_steps: int = 30,
         sigmas: list[float] | None = None,
         timesteps: list[float] | None = None,
@@ -1822,7 +1828,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
         callback_on_step_end: Callable[[int, int], None] | None = None,
         callback_on_step_end_tensor_inputs: list[str] = ["latents"],
         max_sequence_length: int = 1024,
-    ):
+    ) -> LTX2PipelineOutput | tuple:
         r"""
         Function invoked when calling the pipeline for generation.
 
@@ -1864,6 +1870,11 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
                 The number of video frames to generate. Must satisfy `(n - 1) % 8 == 0`.
             frame_rate (`float`, *optional*, defaults to `24.0`):
                 The frames per second (FPS) of the generated video.
+            motion_speed (`float`, *optional*, defaults to `1.0`):
+                Speed of the motion relative to real time. The positional embeddings are conditioned on `frame_rate /
+                motion_speed`, so values below 1 slow the motion down, e.g. `0.2` for the Slow-Motion-Control LoRA's 5x
+                slow motion. `frame_rate` stays the playback rate: audio duration and the predicted number of frames
+                follow it.
             num_inference_steps (`int`, *optional*, defaults to 30):
                 The number of denoising steps.
             sigmas (`List[float]`, *optional*):
@@ -1963,6 +1974,8 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
         audio_stg_scale = audio_stg_scale or stg_scale
         audio_modality_scale = audio_modality_scale or modality_scale
         audio_guidance_rescale = audio_guidance_rescale or guidance_rescale
+
+        conditioning_frame_rate = get_conditioning_frame_rate(frame_rate, motion_speed)
 
         # 1. Check inputs
         self.check_inputs(
@@ -2066,8 +2079,14 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
             prompt_embeds = torch.cat([negative_prompt_embeds, prompt_embeds], dim=0)
             prompt_attention_mask = torch.cat([negative_prompt_attention_mask, prompt_attention_mask], dim=0)
 
-        connector_prompt_embeds, connector_audio_prompt_embeds, connector_attention_mask = self.connectors(
-            prompt_embeds, prompt_attention_mask, padding_side=self.tokenizer_padding_side
+        connectors_device = get_module_execution_device(self.connectors)
+        connector_outputs = self.connectors(
+            prompt_embeds.to(connectors_device),
+            prompt_attention_mask.to(connectors_device),
+            padding_side=self.tokenizer_padding_side,
+        )
+        connector_prompt_embeds, connector_audio_prompt_embeds, connector_attention_mask = (
+            output.to(device) for output in connector_outputs
         )
 
         # 4. Prepare latent variables
@@ -2101,7 +2120,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
             height=height,
             width=width,
             num_frames=num_frames,
-            frame_rate=frame_rate,
+            frame_rate=conditioning_frame_rate,
             noise_scale=noise_scale,
             dtype=torch.float32,
             device=device,
@@ -2195,7 +2214,12 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
 
         # 7. Prepare positional coordinates
         video_coords = self.transformer.rope.prepare_video_coords(
-            latents.shape[0], latent_num_frames, latent_height, latent_width, latents.device, fps=frame_rate
+            latents.shape[0],
+            latent_num_frames,
+            latent_height,
+            latent_width,
+            latents.device,
+            fps=conditioning_frame_rate,
         )
         if appended_coords is not None:
             video_coords = torch.cat([video_coords, appended_coords], dim=2)
@@ -2242,7 +2266,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
                     if video_self_attention_mask is not None
                     else None
                 )
-                with self.transformer.cache_context("cond_uncond"):
+                with self.transformer.cache_context("cond_uncond", timestep=t):
                     noise_pred_video, noise_pred_audio = self.transformer(
                         hidden_states=latent_model_input,
                         audio_hidden_states=audio_latent_model_input,
@@ -2258,7 +2282,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
                         num_frames=latent_num_frames,
                         height=latent_height,
                         width=latent_width,
-                        fps=frame_rate,
+                        fps=conditioning_frame_rate,
                         audio_num_frames=audio_num_frames,
                         video_coords=video_coords,
                         audio_coords=audio_coords,
@@ -2331,7 +2355,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
                         if video_self_attention_mask is not None
                         else None
                     )
-                    with self.transformer.cache_context("uncond_stg"):
+                    with self.transformer.cache_context("uncond_stg", timestep=t):
                         noise_pred_video_uncond_stg, noise_pred_audio_uncond_stg = self.transformer(
                             hidden_states=latents.to(dtype=prompt_embeds.dtype),
                             audio_hidden_states=audio_latents.to(dtype=prompt_embeds.dtype),
@@ -2347,7 +2371,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
                             num_frames=latent_num_frames,
                             height=latent_height,
                             width=latent_width,
-                            fps=frame_rate,
+                            fps=conditioning_frame_rate,
                             audio_num_frames=audio_num_frames,
                             video_coords=video_pos_ids,
                             audio_coords=audio_pos_ids,
@@ -2380,7 +2404,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
                         if video_self_attention_mask is not None
                         else None
                     )
-                    with self.transformer.cache_context("uncond_modality"):
+                    with self.transformer.cache_context("uncond_modality", timestep=t):
                         noise_pred_video_uncond_mod, noise_pred_audio_uncond_mod = self.transformer(
                             hidden_states=latents.to(dtype=prompt_embeds.dtype),
                             audio_hidden_states=audio_latents.to(dtype=prompt_embeds.dtype),
@@ -2396,7 +2420,7 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
                             num_frames=latent_num_frames,
                             height=latent_height,
                             width=latent_width,
-                            fps=frame_rate,
+                            fps=conditioning_frame_rate,
                             audio_num_frames=audio_num_frames,
                             video_coords=video_pos_ids,
                             audio_coords=audio_pos_ids,
@@ -2526,13 +2550,15 @@ class LTX2InContextPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoad
                 latents, self.vae.latents_mean, self.vae.latents_std, self.vae.config.scaling_factor
             )
 
-            latents = latents.to(self.vae.dtype)
+            latents = latents.to(device=get_module_execution_device(self.vae), dtype=self.vae.dtype)
             video = self.vae.decode(latents, timestep, return_dict=False)[0]
             video = self.video_processor.postprocess_video(video, output_type=output_type)
 
-            audio_latents = audio_latents.to(self.audio_vae.dtype)
+            audio_latents = audio_latents.to(
+                device=get_module_execution_device(self.audio_vae), dtype=self.audio_vae.dtype
+            )
             generated_mel_spectrograms = self.audio_vae.decode(audio_latents, return_dict=False)[0]
-            audio = self.vocoder(generated_mel_spectrograms)
+            audio = self.vocoder(generated_mel_spectrograms.to(get_module_execution_device(self.vocoder)))
 
         # Offload all models
         self.maybe_free_model_hooks()

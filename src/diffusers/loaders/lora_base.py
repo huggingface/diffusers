@@ -46,7 +46,7 @@ from ..utils import (
     set_weights_and_activate_adapters,
 )
 from ..utils.peft_utils import _create_lora_config
-from ..utils.state_dict_utils import _load_sft_file_metadata, _load_sft_state_dict_metadata
+from ..utils.state_dict_utils import _TorchStateDict
 
 
 if is_transformers_available():
@@ -194,29 +194,21 @@ def _remove_text_encoder_monkey_patch(text_encoder):
         text_encoder._hf_peft_config_loaded = None
 
 
-def _fetch_state_dict(
-    pretrained_model_name_or_path_or_dict,
-    weight_name,
-    use_safetensors,
-    local_files_only,
-    cache_dir,
-    force_download,
-    proxies,
-    token,
-    revision,
-    subfolder,
-    user_agent,
-    allow_pickle,
-    metadata=None,
-    return_file_metadata=False,
-):
-    """
-    `metadata` is diffusers' own LoRA adapter metadata, parsed out of the file's `__metadata__`. With
-    `return_file_metadata`, that `__metadata__` is returned in full as a third element. It is `None` whenever the
-    weights did not come from a safetensors file — a state dict passed in memory, or a pickled checkpoint — since there
-    is nowhere else for a header to live.
-    """
-    file_metadata = None
+def _fetch_state_dict(pretrained_model_name_or_path_or_dict, load_kwargs):
+    weight_name = load_kwargs.get("weight_name")
+    use_safetensors = load_kwargs.get("use_safetensors")
+    allow_pickle = use_safetensors is None
+    if use_safetensors is None:
+        use_safetensors = True
+
+    local_files_only = load_kwargs.get("local_files_only")
+    cache_dir = load_kwargs.get("cache_dir")
+    force_download = load_kwargs.get("force_download", False)
+    proxies = load_kwargs.get("proxies")
+    token = load_kwargs.get("token")
+    revision = load_kwargs.get("revision")
+    subfolder = load_kwargs.get("subfolder")
+    user_agent = {"file_type": "attn_procs_weights", "framework": "pytorch"}
     model_file = None
     if not isinstance(pretrained_model_name_or_path_or_dict, dict):
         # Let's first try to load .safetensors weights
@@ -245,18 +237,13 @@ def _fetch_state_dict(
                     subfolder=subfolder,
                     user_agent=user_agent,
                 )
-                state_dict = safetensors.torch.load_file(model_file, device="cpu")
-                metadata = _load_sft_state_dict_metadata(model_file)
-                if return_file_metadata:
-                    file_metadata = _load_sft_file_metadata(model_file)
+                state_dict = load_state_dict(model_file)
 
-            except (IOError, safetensors.SafetensorError) as e:
+            except IOError as e:
                 if not allow_pickle:
                     raise e
                 # try loading non-safetensors weights
                 model_file = None
-                metadata = None
-                file_metadata = None
                 pass
 
         if model_file is None:
@@ -277,13 +264,24 @@ def _fetch_state_dict(
                 user_agent=user_agent,
             )
             state_dict = load_state_dict(model_file)
-            metadata = None
     else:
         state_dict = pretrained_model_name_or_path_or_dict
 
-    if return_file_metadata:
-        return state_dict, metadata, file_metadata
-    return state_dict, metadata
+    if not isinstance(state_dict, _TorchStateDict):
+        state_dict = _TorchStateDict(state_dict)
+
+    return state_dict
+
+
+def _get_lora_adapter_metadata(state_dict):
+    """Diffusers' own LoRA adapter metadata from the file header, or `None` if the file did not record any."""
+    raw = state_dict.metadata.get(LORA_ADAPTER_METADATA_KEY)
+    return json.loads(raw) if raw else None
+
+
+def _fetch_state_dict_and_metadata(pretrained_model_name_or_path_or_dict, load_kwargs):
+    state_dict = _fetch_state_dict(pretrained_model_name_or_path_or_dict, load_kwargs)
+    return state_dict, _get_lora_adapter_metadata(state_dict)
 
 
 def _best_guess_weight_name(
@@ -382,6 +380,11 @@ def _load_lora_into_text_encoder(
 
         # convert state dict
         state_dict = convert_state_dict_to_peft(state_dict)
+
+        # CLIPTextModel is flattened in recent transformers versions, while older
+        # LoRA checkpoints can still contain the 'text_model.' prefix.
+        if not hasattr(text_encoder, "text_model"):
+            state_dict = {k.removeprefix("text_model."): v for k, v in state_dict.items()}
 
         for name, _ in text_encoder.named_modules():
             if name.endswith((".q_proj", ".k_proj", ".v_proj", ".out_proj", ".fc1", ".fc2")):
@@ -693,7 +696,9 @@ class LoraBaseMixin:
     def set_adapters(
         self,
         adapter_names: list[str] | str,
-        adapter_weights: float | dict | list[float] | list[dict] | None = None,
+        adapter_weights: (
+            float | dict[str, float | dict | None] | list[float | dict[str, float | dict | None] | None] | None
+        ) = None,
     ):
         """
         Set the currently active adapters for use in the pipeline.
@@ -701,9 +706,13 @@ class LoraBaseMixin:
         Args:
             adapter_names (`list[str]` or `str`):
                 The names of the adapters to use.
-            adapter_weights (`list[float, float]`, *optional*):
-                The adapter(s) weights to use with the UNet. If `None`, the weights are set to `1.0` for all the
-                adapters.
+            adapter_weights (`float`, `dict` or `list`, *optional*):
+                Weights for the adapters. A scalar scales all LoRA-compatible components. A dictionary maps component
+                names (e.g. `"unet"`, `"transformer"` or `"text_encoder"`) to weights; a UNet component's weight can
+                also be a nested dictionary of block scales. A single scalar or dictionary is applied to every adapter.
+                A list must contain one scalar, dictionary or `None` per adapter, in the order of `adapter_names`.
+                `None` defaults to `1.0`, including list entries and component weights. Unspecified components and UNet
+                blocks also default to `1.0`.
 
         Example:
 
@@ -717,8 +726,14 @@ class LoraBaseMixin:
         pipeline.load_lora_weights(
             "jbilcke-hf/sdxl-cinematic-1", weight_name="pytorch_lora_weights.safetensors", adapter_name="cinematic"
         )
-        pipeline.load_lora_weights("nerijs/pixel-art-xl", weight_name="pixel-art-xl.safetensors", adapter_name="pixel")
-        pipeline.set_adapters(["cinematic", "pixel"], adapter_weights=[0.5, 0.5])
+        pipeline.load_lora_weights(
+            "troveski/sdxl-lora", weight_name="pytorch_lora_weights.safetensors", adapter_name="illustration"
+        )
+        pipeline.set_adapters(["cinematic", "illustration"], adapter_weights=[0.5, 0.5])
+        pipeline.set_adapters(
+            ["cinematic", "illustration"],
+            adapter_weights=[{"unet": 0.5}, {"unet": 0.8, "text_encoder": 0.6}],
+        )
         ```
         """
         if isinstance(adapter_weights, dict):
@@ -772,7 +787,7 @@ class LoraBaseMixin:
 
             for adapter_name, weights in zip(adapter_names, adapter_weights):
                 if isinstance(weights, dict):
-                    component_adapter_weights = weights.pop(component, None)
+                    component_adapter_weights = weights.get(component, None)
                     if component_adapter_weights is not None and component not in invert_list_adapters[adapter_name]:
                         logger.warning(
                             (
@@ -916,7 +931,7 @@ class LoraBaseMixin:
 
         for component in self._lora_loadable_modules:
             model = getattr(self, component, None)
-            if model is not None and issubclass(model.__class__, ModelMixin):
+            if model is not None and issubclass(model.__class__, (ModelMixin, PreTrainedModel)):
                 for module in model.modules():
                     if isinstance(module, BaseTunerLayer):
                         active_adapters = module.active_adapters

@@ -28,7 +28,7 @@ import sys
 import time
 import uuid
 import wave
-from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter, _SubParsersAction
+from argparse import SUPPRESS, ArgumentParser, Namespace, RawDescriptionHelpFormatter, _SubParsersAction
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -89,10 +89,14 @@ _AUDIO_INPUT_KEYS = (
 # (`transformer`, `unet`) and their numbered variants (`transformer_2`, etc.).
 _DENOISER_COMPONENT_KEYS = ("transformer", "unet")
 
+# What a sandbox needs on top of a bare torch + CUDA image. `_DEFAULT_REMOTE_IMAGE` already
+# ships all of it, so this list is only installed when `--image` points somewhere else.
+# `docker/diffusers-cli-cuda/Dockerfile` mirrors it — keep the two in sync.
 _DEFAULT_REMOTE_DEPS = (
     "diffusers",
     "accelerate",
     "transformers",
+    "tokenizers>=0.14.0",
     "safetensors",
     "sentencepiece",  # required by several text-encoder tokenizers (T5, LLaMA, …)
     "ftfy",  # required by older CLIP text-encoder paths
@@ -101,12 +105,14 @@ _DEFAULT_REMOTE_DEPS = (
     "imageio-ffmpeg",  # bundles a static ffmpeg; the cv2 fallback needs system libs the slim image lacks
 )
 
-# Base sandbox image — provides torch + CUDA so `uv pip install --system`
-# only has to add the small Python deps. cuda12.8 is the highest cuda12.x tag
-# below the HF Jobs host driver's CUDA 12.9 max.
-_DEFAULT_REMOTE_IMAGE = "pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime"
+# Base sandbox image — torch + CUDA with `_DEFAULT_REMOTE_DEPS` and `diffusers-cli` baked in, so a
+# cold sandbox boots straight into the run instead of resolving and installing them first. Built
+# nightly from `docker/diffusers-cli-cuda/`. Its cuda12.8 base is the highest cuda12.x tag below
+# the HF Jobs host driver's CUDA 12.9 max.
+_DEFAULT_REMOTE_IMAGE = "diffusers/diffusers-cli-cuda:latest"
 
-# Installed console-script name invoked inside the sandbox after the deps land.
+# Console-script name invoked inside the sandbox — baked into the default image, installed
+# with the `diffusers` dep on any other one.
 _CONTAINER_CLI_BINARY = "diffusers-cli"
 
 # Working directories inside the sandbox: local media from `--pipeline-kwargs` is uploaded
@@ -143,7 +149,12 @@ REMOTE_KEYS = frozenset(
 
 
 def _add_loading_arguments(parser: ArgumentParser) -> None:
-    parser.add_argument("--model", "-m", required=True, help="Model id on the Hugging Face Hub or local path.")
+    # The model can be passed positionally or with --model. The positional's default is SUPPRESS so that, when it is
+    # left out, it doesn't overwrite --model's value; --model's `None` default keeps `args.model` defined either way.
+    parser.add_argument(
+        "model", nargs="?", default=SUPPRESS, metavar="MODEL", help="Model id on the Hugging Face Hub or local path."
+    )
+    parser.add_argument("--model", "-m", default=None, help="Model id on the Hugging Face Hub or local path.")
     parser.add_argument(
         "--device-map",
         default=None,
@@ -170,6 +181,12 @@ def _add_loading_arguments(parser: ArgumentParser) -> None:
             "`weight_name` picks the weight file when the repo ships more than one."
         ),
     )
+
+
+def _require_model(args: Namespace, task: str) -> None:
+    """Exit when neither the positional model nor --model was passed; argparse can't require one of the two."""
+    if args.model is None:
+        raise SystemExit(f"Pass the model to {task}, e.g. `diffusers-cli {task} black-forest-labs/FLUX.2-klein-4B`.")
 
 
 def _add_optimization_arguments(parser: ArgumentParser) -> None:
@@ -275,8 +292,9 @@ def _add_remote_arguments(parser: ArgumentParser) -> None:
         default=None,
         help=(
             "Sandbox image for --remote (defaults to "
-            f"{_DEFAULT_REMOTE_IMAGE!r}). Must provide torch + CUDA; the CLI installs the "
-            "small Python deps on top via `uv pip install --system`."
+            f"{_DEFAULT_REMOTE_IMAGE!r}, which ships the deps prebuilt). Any other image must "
+            "provide torch + CUDA; the CLI then installs the small Python deps on top via "
+            "`uv pip install --system` on every cold sandbox."
         ),
     )
     parser.add_argument(
@@ -497,18 +515,15 @@ def _compile_denoiser(pipeline: Any, compile_spec: str) -> None:
             setattr(pipeline, attr, torch.compile(module, **compile_kwargs))
 
 
-def _load_lora(pipeline: Any, args: Namespace) -> None:
-    """Attach one or more LoRA adapters. Each `--lora` value is a JSON dict.
+def _lora_specs(args: Namespace) -> list[tuple[str, str, str | None, float]]:
+    """Parse each `--lora` JSON dict into `(lora_id, adapter_name, weight_name, scale)`.
 
     Per-entry fields: `lora_id` (required), `lora_scale` (optional float, default 1.0), `adapter_name` (optional;
     auto-generated as `lora_<i>` when stacking), `weight_name` (optional; required when the repo ships more than one
-    weight file, e.g. a ComfyUI variant alongside the diffusers one). Multiple `--lora` flags stack via a single
-    `set_adapters(...)` call at the end.
+    weight file, e.g. a ComfyUI variant alongside the diffusers one).
     """
-    if not args.lora:
-        return
     specs = []
-    for raw in args.lora:
+    for raw in args.lora or []:
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError as e:
@@ -516,22 +531,28 @@ def _load_lora(pipeline: Any, args: Namespace) -> None:
         if not isinstance(parsed, dict):
             raise SystemExit(f"--lora must decode to a JSON object; got {type(parsed).__name__}.")
         specs.append(parsed)
-    if not hasattr(pipeline, "load_lora_weights"):
-        raise SystemExit(f"{type(pipeline).__name__} does not support LoRA loading.")
 
-    names: list[str] = []
-    scales: list[float] = []
+    entries = []
     for i, spec in enumerate(specs):
         lora_id = spec.get("lora_id")
         if not lora_id:
             raise SystemExit(f"--lora entry {i} is missing 'lora_id'.")
         adapter_name = spec.get("adapter_name") or (f"lora_{i}" if len(specs) > 1 else "default")
-        pipeline.load_lora_weights(lora_id, adapter_name=adapter_name, weight_name=spec.get("weight_name", None))
-        names.append(adapter_name)
-        scales.append(float(spec.get("lora_scale", 1.0)))
+        entries.append((lora_id, adapter_name, spec.get("weight_name", None), float(spec.get("lora_scale", 1.0))))
+    return entries
 
+
+def _load_lora(pipeline: Any, args: Namespace) -> None:
+    """Attach the `--lora` adapters, stacked via a single `set_adapters(...)` call at the end."""
+    specs = _lora_specs(args)
+    if not specs:
+        return
+    if not hasattr(pipeline, "load_lora_weights"):
+        raise SystemExit(f"{type(pipeline).__name__} does not support LoRA loading.")
+    for lora_id, adapter_name, weight_name, _ in specs:
+        pipeline.load_lora_weights(lora_id, adapter_name=adapter_name, weight_name=weight_name)
     if hasattr(pipeline, "set_adapters"):
-        pipeline.set_adapters(names, adapter_weights=scales)
+        pipeline.set_adapters([spec[1] for spec in specs], adapter_weights=[spec[3] for spec in specs])
 
 
 def _load_pipeline(args: Namespace) -> Any:
@@ -1045,6 +1066,12 @@ def _maybe_submit_remote(args: Namespace, task: str) -> bool:
     download_locally = (not user_bucket) or (args.output is not None)
     local_dir = Path(args.output) if args.output else Path(DEFAULT_OUTPUT_DIR) / run_id
 
+    # On a reconnect `--image` is meaningless (the image was fixed at creation time), and the
+    # deps landed during the run that created the sandbox — so the default's "already prebuilt"
+    # treatment is the right one either way.
+    image = args.image or _DEFAULT_REMOTE_IMAGE
+    prebuilt_image = image == _DEFAULT_REMOTE_IMAGE
+
     use_existing_sandbox = bool(args.sandbox_id)
     keep_alive = args.keep_alive or use_existing_sandbox
     if use_existing_sandbox and args.volume:
@@ -1057,7 +1084,7 @@ def _maybe_submit_remote(args: Namespace, task: str) -> bool:
     else:
         logger.info(f"creating sandbox on flavor={args.flavor!r}...")
         create_kwargs: dict[str, Any] = {
-            "image": args.image or _DEFAULT_REMOTE_IMAGE,
+            "image": image,
             "flavor": args.flavor,
             "forward_hf_token": True,
             "token": hf_token,
@@ -1096,14 +1123,17 @@ def _maybe_submit_remote(args: Namespace, task: str) -> bool:
     try:
         _upload_inputs_to_sandbox(args, sbx, run_id)
 
-        dependencies = list(_DEFAULT_REMOTE_DEPS)
-        if args.dependencies:
-            dependencies.extend(args.dependencies)
-        # --break-system-packages bypasses PEP 668; harmless in a throwaway sandbox. uv is a
-        # near no-op when the deps are already satisfied, so this stays cheap on a reused sandbox.
-        install_cmd = shlex.join(["uv", "pip", "install", "--system", "--break-system-packages", *dependencies])
-        logger.info("installing dependencies in the sandbox...")
-        sbx.run(install_cmd, on_stdout=_stream, on_stderr=_stream)
+        # The prebuilt image already carries `_DEFAULT_REMOTE_DEPS`, so only `--dependencies`
+        # extras get installed there; any other image needs the full set on top.
+        dependencies = list(args.dependencies or ())
+        if not prebuilt_image:
+            dependencies = [*_DEFAULT_REMOTE_DEPS, *dependencies]
+        if dependencies:
+            # --break-system-packages bypasses PEP 668; harmless in a throwaway sandbox. uv is a
+            # near no-op when the deps are already satisfied, so this stays cheap on a reused sandbox.
+            install_cmd = shlex.join(["uv", "pip", "install", "--system", "--break-system-packages", *dependencies])
+            logger.info("installing dependencies in the sandbox...")
+            sbx.run(install_cmd, on_stdout=_stream, on_stderr=_stream)
 
         # Per-run outputs subdirectory so a reused sandbox doesn't leak files from prior runs
         # into this run's download set.
@@ -1211,7 +1241,7 @@ class RunCommand(BaseDiffusersCLICommand):
         parser: ArgumentParser = subparsers.add_parser(
             "run",
             help="Run any diffusers pipeline locally or remotely in an HF Sandbox.",
-            usage="\n  diffusers-cli run [options]",
+            usage="\n  diffusers-cli run <model> [options]",
             epilog=epilog,
             formatter_class=RawDescriptionHelpFormatter,
         )
@@ -1277,6 +1307,7 @@ class RunCommand(BaseDiffusersCLICommand):
         self.args = args
 
     def run(self) -> None:
+        _require_model(self.args, self.task)
         _get_or_create_run_id()  # populate RUN_ID_ENV so local output dir + remote bucket prefix agree
 
         call_kwargs = _parse_pipeline_kwargs(self.args.pipeline_kwargs)
