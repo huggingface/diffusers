@@ -15,13 +15,14 @@
 
 import importlib
 import os
+import types
 import warnings
 
 import pytest
 import torch
 
 from diffusers import FasterCacheConfig, PyramidAttentionBroadcastConfig, __version__
-from diffusers.utils import deprecate, torch_utils
+from diffusers.utils import deprecate, export_to_obj, torch_utils
 from diffusers.utils.torch_utils import TorchDeviceBackend, empty_device_cache, get_device
 
 from ..testing_utils import CaptureLogger, Expectations, require_gguf_version_greater_or_equal, str_to_bool
@@ -488,6 +489,27 @@ def parse_flag_from_env(key, default=False):
             # More values are supported, but let's keep the message simple.
             raise ValueError(f"If set, {key} must be yes or no.")
     return _value
+
+
+def test_export_to_obj_returns_path():
+    mesh = types.SimpleNamespace(
+        verts=torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        faces=torch.tensor([[0, 1, 2]]),
+        vertex_channels={channel: torch.rand(3) for channel in "RGB"},
+    )
+    path = export_to_obj(mesh)
+    assert path.endswith(".obj")
+    assert os.path.isfile(path)
+    with open(path) as handle:
+        text = handle.read()
+    assert text.startswith("v ")
+    assert "\nf 1 2 3" in text
+    os.remove(path)
+
+    explicit = os.path.join(os.path.dirname(path), "explicit.obj")
+    assert export_to_obj(mesh, explicit) == explicit
+    assert os.path.isfile(explicit)
+    os.remove(explicit)
 
 
 _run_staging = parse_flag_from_env("HUGGINGFACE_CO_STAGING", default=False)

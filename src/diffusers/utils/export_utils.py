@@ -101,7 +101,10 @@ def export_to_ply(mesh, output_ply_path: str = None):
     return output_ply_path
 
 
-def export_to_obj(mesh, output_obj_path: str = None):
+def export_to_obj(mesh, output_obj_path: str = None) -> str:
+    """
+    Write an OBJ file for a mesh and return its path.
+    """
     if output_obj_path is None:
         output_obj_path = tempfile.NamedTemporaryFile(suffix=".obj").name
 
@@ -119,6 +122,8 @@ def export_to_obj(mesh, output_obj_path: str = None):
 
     with open(output_obj_path, "w") as f:
         f.writelines("\n".join(combined_data))
+
+    return output_obj_path
 
 
 def _legacy_export_to_video(
