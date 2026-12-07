@@ -24,6 +24,7 @@ import copy
 import dataclasses
 import inspect
 import json
+import os
 import random
 import secrets
 import threading
@@ -44,7 +45,10 @@ from .remote import add_remote_arguments, serve_remote
 
 logger = logging.get_logger("diffusers-cli/serve")
 
-DEFAULT_OUTPUT_DIR = str(Path.home() / ".diffusers" / "cli" / "serve" / "outputs")
+DIFFUSERS_SERVE_OUTPUT_DIR = os.path.expanduser("~/.diffusers/cli/serve/outputs")
+DIFFUSERS_SERVE_MAX_ADAPTERS = 4
+DIFFUSERS_SERVE_MAX_WAIT = "5m"
+DIFFUSERS_SERVE_MAX_MEDIA_SIZE = 256
 
 
 def _resolve_pipeline(
@@ -180,8 +184,8 @@ class ServeCommand(BaseDiffusersCLICommand):
         )
         parser.add_argument(
             "--output-dir",
-            default=DEFAULT_OUTPUT_DIR,
-            help=f"Directory generated files are stored in until they expire. Defaults to {DEFAULT_OUTPUT_DIR}.",
+            default=DIFFUSERS_SERVE_OUTPUT_DIR,
+            help=f"Directory generated files are stored in until they expire. Defaults to {DIFFUSERS_SERVE_OUTPUT_DIR}.",
         )
         parser.add_argument(
             "--data-parallel",
@@ -215,21 +219,24 @@ class ServeCommand(BaseDiffusersCLICommand):
         parser.add_argument(
             "--max-adapters",
             type=int,
-            default=4,
+            default=DIFFUSERS_SERVE_MAX_ADAPTERS,
             metavar="N",
-            help="Most adapters a request may apply. Defaults to 4.",
+            help=f"Most adapters a request may apply. Defaults to {DIFFUSERS_SERVE_MAX_ADAPTERS}.",
         )
         parser.add_argument(
             "--max-wait",
-            default="5m",
-            help="Longest a request may hold its response with `Prefer: wait` (e.g. 5m). Defaults to 5m.",
+            default=DIFFUSERS_SERVE_MAX_WAIT,
+            help=(
+                "Longest a request may hold its response with `Prefer: wait` (e.g. 5m). "
+                f"Defaults to {DIFFUSERS_SERVE_MAX_WAIT}."
+            ),
         )
         parser.add_argument(
             "--max-media-size-mb",
             type=int,
-            default=256,
+            default=DIFFUSERS_SERVE_MAX_MEDIA_SIZE,
             metavar="MB",
-            help="Largest media input the server downloads from a URL, in MB. Defaults to 256.",
+            help=f"Largest media input the server downloads from a URL, in MB. Defaults to {DIFFUSERS_SERVE_MAX_MEDIA_SIZE}.",
         )
         parser.add_argument(
             "--enable-cors",
