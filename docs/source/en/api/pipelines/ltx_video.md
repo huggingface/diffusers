@@ -461,7 +461,7 @@ export_to_video(video, "output.mp4", fps=24)
   from diffusers import LTXPipeline, AutoModel, GGUFQuantizationConfig
 
   transformer = AutoModel.from_single_file(
-      "https://huggingface.co/city96/LTX-Video-gguf/blob/main/ltx-video-2b-v0.9-Q3_K_S.gguf"
+      "https://huggingface.co/city96/LTX-Video-gguf/blob/main/ltx-video-2b-v0.9-Q3_K_S.gguf",
       quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16),
       dtype=torch.bfloat16
   )
