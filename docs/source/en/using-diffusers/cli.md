@@ -236,7 +236,7 @@ not suppress local file creation.
 `--format` shapes the stdout metadata (paths, timing, sandbox info). It does not change the file format of
 the media itself. Written images are always PNG, videos MP4, audio WAV.
 
-### Remote execution (`--remote`)
+### Remote execution (`--remote`)[[remote-execution]]
 
 Run the same call inside a [Hugging Face Sandbox](https://huggingface.co/docs/huggingface_hub/en/guides/sandbox)
 — an isolated cloud VM the CLI drives over HTTP: it uploads inputs, runs the pipeline, downloads outputs, then

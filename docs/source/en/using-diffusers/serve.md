@@ -314,7 +314,7 @@ curl <url>/v1/generations -H 'Prefer: wait=120' -H "Authorization: Bearer $HF_TO
 ```
 
 The Job stops after 30 minutes without requests. Its hardware and environment are set as in
-[`run --remote`](./cli#remote-execution---remote).
+[`run --remote`](./cli#remote-execution).
 
 The Job installs the latest diffusers release from PyPI. `--dependencies` installs anything else `uv` can install;
 repeat it for each one. To install a package from Git:
