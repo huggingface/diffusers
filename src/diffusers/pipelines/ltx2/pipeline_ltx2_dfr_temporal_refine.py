@@ -1091,12 +1091,13 @@ class LTX2DFRTemporalRefinePipeline(DiffusionPipeline, FromSingleFileMixin, LTX2
 
     def upsample_latents(self, latents: torch.Tensor, upsampler: LTX2LatentUpsamplerModel) -> torch.Tensor:
         """Run `upsampler` on normalized latents, round-tripping through raw VAE latent space as it expects."""
+        device = latents.device
         latents = self._denormalize_latents(
             latents, self.vae.latents_mean, self.vae.latents_std, self.vae.config.scaling_factor
         )
-        latents = upsampler(latents.to(upsampler.dtype))
+        latents = upsampler(latents.to(device=get_module_execution_device(upsampler), dtype=upsampler.dtype))
         return self._normalize_latents(
-            latents, self.vae.latents_mean, self.vae.latents_std, self.vae.config.scaling_factor
+            latents.to(device), self.vae.latents_mean, self.vae.latents_std, self.vae.config.scaling_factor
         )
 
     # Copied from diffusers.pipelines.ltx2.pipeline_ltx2_dfr.LTX2DFRPipeline.encode_conditions
