@@ -2406,15 +2406,15 @@ class TemplatedRingAttention(torch.autograd.Function):
         kv_buffer = funcol.all_gather_tensor(kv_buffer, gather_dim=0, group=ring_mesh.get_group())
         kv_buffer = kv_buffer.chunk(world_size)
 
-        # The context-parallel hooks shard `attn_mask` along the key axis together with the inputs, so each rank
+        # The context-parallel hooks shard `attn_mask` along its key axis together with the inputs, so each rank
         # holds the mask of its own keys. Since the loop below attends to the keys of other ranks, gather the
         # per-rank masks once and pick the one that belongs to the K/V chunk used in each iteration. Without this,
         # padded keys of a remote rank are attended to and valid ones are masked out whenever the local chunk has
-        # padding.
+        # padding. The mask arrives either as a 2-D key mask (batch, key_seq) or as a 4-D additive bias
+        # (batch, heads, query_seq, key_seq); the key axis is last in both, so the gather and the chunking happen
+        # along `-1` whatever the mask's rank.
         ring_masks = None
         if attn_mask is not None:
-            # 2-D masks are (batch, key_seq) and additive biases are (batch, heads, query_seq, key_seq), so the key
-            # axis is the last one in both layouts.
             ring_masks = funcol.all_gather_tensor(attn_mask.contiguous(), gather_dim=-1, group=ring_mesh.get_group())
             ring_masks = ring_masks.chunk(world_size, dim=-1)
         ctx.ring_masks = ring_masks

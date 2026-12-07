@@ -53,7 +53,7 @@ GRAD_RTOL = 2e-2
 
 
 def _attention_backward_parity_worker(
-    rank, world_size, master_port, cp_dict, attention_backend, return_dict, padded_keys=False
+    rank, world_size, master_port, cp_dict, attention_backend, return_dict, padded_keys=False, mask_layout="key"
 ):
     """Op-level worker: check `dispatch_attention_fn` gradients against a single-process reference.
 
@@ -61,9 +61,11 @@ def _attention_backward_parity_worker(
     gradients (see https://github.com/huggingface/diffusers/issues/14265) because it recomputed
     every ring iteration against the iteration-0 KV chunk.
 
-    With `padded_keys=True` the last quarter of the key sequence is padding and a 2-D key mask is
-    passed. The context-parallel hooks shard that mask along the key axis together with K/V, so a
-    ring iteration that attends to a remote chunk must use that chunk's slice of the mask.
+    With `padded_keys=True` the last quarter of the key sequence is padding and a key mask is passed.
+    The context-parallel hooks shard that mask along the key axis together with K/V, so a ring
+    iteration that attends to a remote chunk must use that chunk's slice of the mask. `mask_layout`
+    picks the form the mask takes: `"key"` is the 2-D (B, S_k) bool mask, `"bias"` the 4-D
+    (B, 1, S_q, S_k) additive bias that SDPA-style backends accept; both keep the key axis last.
     """
     try:
         os.environ["MASTER_ADDR"] = "localhost"
@@ -117,7 +119,15 @@ def _attention_backward_parity_worker(
         # Each rank runs its sequence shard through the templated CP attention path.
         shard = slice(rank * S // world_size, (rank + 1) * S // world_size)
         qs, ks, vs = (t.detach()[:, shard].clone().requires_grad_(True) for t in (q, k, v))
-        mask_shard = None if key_mask is None else key_mask[:, shard]
+        mask_shard = None
+        if key_mask is not None:
+            if mask_layout == "bias":
+                # 4-D additive bias: the key axis is still the last one, the sharding must follow it.
+                bias = torch.zeros(B, 1, S, S, dtype=torch.float32, device=device)
+                bias = bias.masked_fill(~key_mask[:, None, None, :], float("-inf"))
+                mask_shard = bias[:, :, :, shard]
+            else:
+                mask_shard = key_mask[:, shard]
         with attention_backend_ctx(attention_backend):
             out = dispatch_attention_fn(qs, ks, vs, attn_mask=mask_shard, parallel_config=parallel_config)
         out.backward(grad_out[:, shard])
@@ -228,12 +238,14 @@ class TestContextParallelAttentionBackward:
             ),
         ],
     )
-    def test_attn_backend_backward_parity_with_padded_keys(self, cp_type, attention_backend):
+    @pytest.mark.parametrize("mask_layout", ["key", "bias"])
+    def test_attn_backend_backward_parity_with_padded_keys(self, cp_type, attention_backend, mask_layout):
         """A key-padding mask must follow the K/V chunk through the ring, not stay pinned to the local one.
 
         Regression test for https://github.com/huggingface/diffusers/issues/15496, where every ring
         iteration reused the mask of the local rank's keys: padded keys of a remote rank were attended
-        to and valid ones were masked out whenever the local chunk had padding.
+        to and valid ones were masked out whenever the local chunk had padding. Both mask layouts the
+        dispatcher accepts under ring are covered: the 2-D bool key mask and the 4-D additive bias.
         """
         if not torch.distributed.is_available():
             pytest.skip("torch.distributed is not available.")
@@ -246,7 +258,7 @@ class TestContextParallelAttentionBackward:
         return_dict = manager.dict()
         mp.spawn(
             _attention_backward_parity_worker,
-            args=(world_size, master_port, cp_dict, attention_backend, return_dict, True),
+            args=(world_size, master_port, cp_dict, attention_backend, return_dict, True, mask_layout),
             nprocs=world_size,
             join=True,
         )
@@ -257,7 +269,7 @@ class TestContextParallelAttentionBackward:
         rel_errs = return_dict["rel_errs"]
         for name, rel in rel_errs.items():
             assert rel < GRAD_RTOL, (
-                f"{attention_backend} {cp_type} padded-key gradient `{name}` rel_err={rel:.3e} "
+                f"{attention_backend} {cp_type} padded-key ({mask_layout}) gradient `{name}` rel_err={rel:.3e} "
                 f"exceeds tol={GRAD_RTOL:.1e}: {rel_errs}"
             )
 
