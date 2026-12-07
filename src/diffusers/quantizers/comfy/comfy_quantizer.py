@@ -66,18 +66,29 @@ class ComfyQuantizer(DiffusersQuantizer):
         return self.compute_dtype
 
     def maybe_update_state_dict(self, state_dict):
-        marker_keys = [key for key in state_dict if key.endswith(".comfy_quant")]
-        if not marker_keys:
-            raise ValueError("The checkpoint has no native Comfy quantization markers.")
-        for key in marker_keys:
-            prefix = key.removesuffix(".comfy_quant")
+        markers = {}
+        header = getattr(state_dict, "metadata", {}).get("_quantization_metadata")
+        if header is not None:
+            try:
+                markers.update(json.loads(header)["layers"])
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ValueError(
+                    "`_quantization_metadata` in the checkpoint header must be JSON with a `layers` object."
+                ) from exc
+        for key in [key for key in state_dict if key.endswith(".comfy_quant")]:
             payload = state_dict.pop(key)
             if payload.dtype != torch.uint8 or payload.ndim != 1:
                 raise ValueError(f"{key} must be a one-dimensional uint8 JSON marker.")
             try:
-                marker = json.loads(bytes(payload.tolist()))
+                markers[key.removesuffix(".comfy_quant")] = json.loads(bytes(payload.tolist()))
             except (ValueError, UnicodeDecodeError) as exc:
                 raise ValueError(f"{key} is not valid JSON.") from exc
+        if not markers:
+            raise ValueError(
+                "The checkpoint has no `.comfy_quant` marker tensors and no `_quantization_metadata` header entry."
+            )
+        for prefix, marker in markers.items():
+            key = f"{prefix}.comfy_quant"
             if not isinstance(marker, dict) or marker.get("format") not in COMFY_FORMATS:
                 raise ValueError(f"{key} must declare a supported Comfy format: {list(COMFY_FORMATS)}.")
             quant_format = marker["format"]

@@ -23,8 +23,9 @@ from diffusers import ComfyQuantizationConfig
 from diffusers.quantizers.comfy import ComfyQuantizer
 from diffusers.quantizers.comfy.comfy_quantizer import COMFY_FORMATS
 from diffusers.utils import is_comfy_kitchen_available
+from diffusers.utils.state_dict_utils import _TorchStateDict
 
-from ...testing_utils import is_comfy, is_quantization, require_comfy_kitchen
+from ...testing_utils import is_comfy, is_quantization, require_accelerator, require_comfy_kitchen, torch_device
 
 
 if is_comfy_kitchen_available():
@@ -88,7 +89,7 @@ def bundle(state):
 def padded_checkpoint(quant_format, rows, columns, prefix="linear"):
     torch.manual_seed(0)
     layout = COMFY_FORMATS[quant_format][0]
-    q = QuantizedTensor.from_float(torch.randn(rows, columns), layout)
+    q = QuantizedTensor.from_float(torch.randn(rows, columns, dtype=torch.bfloat16).to(torch_device), layout)
     state = {"weight": q._qdata, "comfy_quant": marker(format=quant_format)}
     if quant_format == "nvfp4":
         state.update(weight_scale=q.params.block_scale, weight_scale_2=q.params.scale)
@@ -141,6 +142,17 @@ class TestComfyQuantization:
                 decoded.view(torch.uint8), stored[index * 32 : (index + 1) * 32].view(torch.uint8), rtol=0, atol=0
             )
 
+    def test_header_metadata_matches_marker_tensors(self):
+        expected = bundle(checkpoint())["linear.weight"]
+        state = checkpoint()
+        del state["linear.comfy_quant"]
+        header = json.dumps({"format_version": "1.0", "layers": {"linear": {"format": "int8_tensorwise"}}})
+        q = bundle(_TorchStateDict(state, metadata={"_quantization_metadata": header}))["linear.weight"]
+        assert isinstance(q, ComfyQuantizedTensor), f"Expected a ComfyQuantizedTensor, got {type(q)}"
+        assert q._layout_cls == expected._layout_cls, f"{q._layout_cls} != {expected._layout_cls}"
+        torch.testing.assert_close(q._qdata, expected._qdata, rtol=0, atol=0)
+        torch.testing.assert_close(q.params.scale, expected.params.scale, rtol=0, atol=0)
+
     def test_negative_transpose_dims_match_positive_dims(self):
         original = bundle(checkpoint(rows=96))["linear.weight"]
         q = original.view(2, 3, 16, 256)
@@ -153,6 +165,7 @@ class TestComfyQuantization:
         torch.testing.assert_close(actual._qdata, original._qdata[order], rtol=0, atol=0)
         torch.testing.assert_close(actual.params.scale, original.params.scale[order], rtol=0, atol=0)
 
+    @require_accelerator
     @pytest.mark.parametrize("quant_format", ["nvfp4", "mxfp8"])
     def test_padded_weight_restores_linear_shape(self, quant_format):
         state, reference = padded_checkpoint(quant_format, 100, 50, "0")
@@ -160,12 +173,12 @@ class TestComfyQuantization:
         model = nn.Sequential(nn.Linear(50, 100, bias=False, device="meta"))
         quantizer = ComfyQuantizer(ComfyQuantizationConfig())
         quantizer.preprocess_model(model, device_map=None, state_dict=state, keep_in_fp32_modules=[])
-        quantizer.create_quantized_param(model, state["0.weight"], "0.weight", "cpu", state)
+        quantizer.create_quantized_param(model, state["0.weight"], "0.weight", torch_device, state)
         assert model[0].weight.shape == (100, 50)
         torch.testing.assert_close(
             model[0].weight.dequantize().float(), reference.dequantize().float(), rtol=0.01, atol=1e-3
         )
-        inputs = torch.randn(3, 50, dtype=torch.bfloat16)
+        inputs = torch.randn(3, 50, dtype=torch.bfloat16).to(torch_device)
         with torch.inference_mode(), kitchen.use_backend("eager"):
             assert model(inputs).shape == (3, 100)
 
@@ -204,13 +217,14 @@ class TestComfyQuantization:
         with pytest.raises(NotImplementedError, match="input features"):
             first.chunk(2, dim=1)
 
+    @require_accelerator
     @pytest.mark.parametrize("quant_format", FORMATS)
     def test_linear_runtime_matches_layout_reference(self, quant_format):
-        q = bundle(checkpoint(quant_format, rows=128))["linear.weight"]
+        q = bundle(checkpoint(quant_format, rows=128))["linear.weight"].to(torch_device)
         linear = ComfyLinear(256, 128, bias=False, dtype=torch.bfloat16)
         linear.weight = nn.Parameter(q, requires_grad=False)
         torch.manual_seed(42)
-        inputs = torch.randn(2, 3, 256, dtype=torch.bfloat16)
+        inputs = torch.randn(2, 3, 256, dtype=torch.bfloat16).to(torch_device)
         with torch.inference_mode(), kitchen.use_backend("eager"):
             actual = linear(inputs)
             reference_input = inputs.reshape(-1, 256)
