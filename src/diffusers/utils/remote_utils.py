@@ -183,7 +183,9 @@ def prepare_decode(
         headers["Accept"] = "image/png"
     elif output_type == "mp4":
         headers["Accept"] = "text/plain"
-    tensor_data = safetensors.torch._to_ndarray(tensor)[0].tobytes()
+    # `_to_ndarray` returns a view into the (possibly newly created) CPU tensor; keep it alive until copied.
+    tensor_data, _cpu_tensor = safetensors.torch._to_ndarray(tensor.contiguous())
+    tensor_data = tensor_data.tobytes()
     return {"data": tensor_data, "params": parameters, "headers": headers}
 
 
@@ -369,7 +371,8 @@ def prepare_encode(
     if shift_factor is not None:
         parameters["shift_factor"] = shift_factor
     if isinstance(image, torch.Tensor):
-        data = safetensors.torch._to_ndarray(image.contiguous())[0].tobytes()
+        data, _cpu_image = safetensors.torch._to_ndarray(image.contiguous())
+        data = data.tobytes()
         parameters["shape"] = list(image.shape)
         parameters["dtype"] = str(image.dtype).split(".")[-1]
     else:

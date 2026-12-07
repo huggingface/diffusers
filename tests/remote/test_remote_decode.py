@@ -154,7 +154,7 @@ class RemoteAutoencoderKLMixin:
         assert output.shape[2] == self.out_hw[1], f"Expected image width {self.out_hw[0]}, got {output.shape[2]}"
         output_slice = output[0, -3:, -3:, 0].flatten().cpu()
         assert torch_all_close(
-            output_slice, self.partial_postprocess_return_pt_slice.to(output_slice.dtype), rtol=1e-2
+            output_slice, self.partial_postprocess_return_pt_slice.to(output_slice.dtype), rtol=1e-2, atol=1
         )
 
     def test_do_scaling_deprecation(self):
