@@ -19,8 +19,8 @@
 #       --output_path /path/to/output
 
 """
-Converts a `kandinskylab/KVAE-Audio` checkpoint (the `kvae.models.kvae_1d.KVAEAudio` architecture) into an
-`AutoencoderKLKVAEAudio`.
+Converts a `kandinskylab/KVAE-Audio` or `kandinskylab/KVAE-Audio-Stereo` checkpoint (the
+`kvae.models.kvae_1d.KVAEAudio` architecture) into an `AutoencoderKLKVAEAudio`.
 
 Key mapping, `encoder`/`decoder` (reference `Encoder1D`/`Decoder1D` -> `KVAEAudioEncoder`/`KVAEAudioDecoder`):
   {enc,dec}.model.0            -> {encoder,decoder}.conv1              (stem conv)
