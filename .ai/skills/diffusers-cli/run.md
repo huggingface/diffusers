@@ -176,7 +176,7 @@ What happens:
    (only the extras are installed then) or pointed `--image` somewhere else (the full set is installed).
    Output streams live to your terminal.
 5. The sandbox CLI writes outputs to `/tmp/diffusers-cli/outputs/`; the CLI downloads every artifact back into
-   the local target (see [`--push-to`](#-push-to) for when the download is skipped).
+   the local target (see [`--push-to`](#--push-to) for when the download is skipped).
 6. The sandbox is terminated (unless `--keep-alive`/`--sandbox-id`), and the wallclock `run_seconds` for the
    pipeline command is printed and included in the JSON payload.
 
@@ -186,7 +186,7 @@ Flags:
 - `--timeout <duration>` — max wallclock for the run command inside the sandbox (e.g. `30m`, `2h`). Defaults to `10m`.
 - `--dependencies <pkg>` — extra pip deps (repeatable), installed on top of whatever the image ships.
 - `--namespace <name>` — create the sandbox under a different account.
-- `--push-to <bucket>` — see [`--push-to`](#-push-to) above. The upload runs inside the sandbox; an explicit
+- `--push-to <bucket>` — see [`--push-to`](#--push-to) above. The upload runs inside the sandbox; an explicit
   value with no `--output` makes the bucket the sole destination and skips the local download.
 - `--image <ref>` — override the sandbox image. Must ship torch + CUDA; the CLI then installs the small
   Python deps on top via `uv pip install --system` on every cold sandbox, which the default image avoids.
