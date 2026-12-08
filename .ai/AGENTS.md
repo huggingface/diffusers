@@ -59,9 +59,9 @@ Everything a PR reviewer sees must come from a human, or be approved by one for 
 
 ## Report potential issues
 
-When you hit a bug, a confusing API, or a wrong doc in diffusers that is not part of your task, don't silently work around it, so they can decide whether to open an issue."
+When you hit a bug, a confusing API, or a wrong doc in diffusers that is not part of your task, don't silently work around it. Tell the user, so they can decide whether to open an issue.
 
-- Tell the user what happened and how you got past it, and ask whether it is worth an issue.
+- Tell the user what happened and how you got past it, and suggest they open an issue for it.
 - If you draft the issue, search for an existing one first and follow [reporting.md](references/reporting.md). Add a short proposed fix if you understand the cause. Don't guess.
 - Remind them of the [contribution guide](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution): the report is a contribution on its own, and a fix PR waits for a maintainer's reply on the issue.
 

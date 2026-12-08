@@ -79,7 +79,7 @@ The 🧨 Diffusers library is robust and reliable thanks to the users who notify
 
 With AI agents, it has become much easier to implement a PR once the problem is identified and a solution is agreed on. What we cannot produce ourselves is the knowledge of where the library fails in real use. That only comes from people who generate, train, and build with Diffusers. Reporting a problem, showing us how to reproduce it, and discussing what should change is the part of the work we can't do without you.
 
-If you work with an AI agent, set it up as described in [Coding with AI agents](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution#coding-with-ai-agents). Agents are good at working around problems, so these problems often never reach us. The [agent guide](https://github.com/huggingface/diffusers/blob/main/.ai/AGENTS.md tasks agents to tell you about them.
+If you work with an AI agent, set it up as described in [Coding with AI agents](#coding-with-ai-agents). Agents are good at working around problems, so these problems often never reach us. The [agent guide](https://github.com/huggingface/diffusers/blob/main/.ai/AGENTS.md) asks agents to tell you about them.
 
 Remember, GitHub issues are reserved for technical questions directly related to the Diffusers library, bug reports, feature requests, or feedback on the library design.
 
@@ -92,6 +92,7 @@ open a new issue nevertheless and link to the related issue.
 - Make sure your issue is written in English.
 - Check whether your issue might be solved by updating to the newest Diffusers version. Before posting your issue, please make sure that `python -c "import diffusers; print(diffusers.__version__)"` is higher or matches the latest Diffusers version.
 - Remember that the more effort you put into opening a new issue, the higher the quality of your answer will be and the better the overall quality of the Diffusers issues.
+- Keep it concise. An issue that states the problem directly and is easy to read gets resolved faster. A long one where we can't quickly get to the point might be overlooked.
 
 New issues usually include the following.
 
