@@ -487,27 +487,27 @@ apply_group_offloading(
     pipe.transformer,
     offload_type="leaf_level",
     offload_device=torch.device("cpu"),
-    onload_device=torch.device("cuda"),  # or "mps", "xpu", "cpu"
+    onload_device=torch.device("cuda"),  # or "xpu"
     use_stream=True,
 )
 apply_group_offloading(
     pipe.text_encoder, 
     offload_device=torch.device("cpu"),
-    onload_device=torch.device("cuda"),  # or "mps", "xpu", "cpu"
+    onload_device=torch.device("cuda"),  # or "xpu"
     offload_type="leaf_level",
     use_stream=True,
 )
 apply_group_offloading(
     pipe.text_encoder_2, 
     offload_device=torch.device("cpu"),
-    onload_device=torch.device("cuda"),  # or "mps", "xpu", "cpu"
+    onload_device=torch.device("cuda"),  # or "xpu"
     offload_type="leaf_level",
     use_stream=True,
 )
 apply_group_offloading(
     pipe.vae, 
     offload_device=torch.device("cpu"),
-    onload_device=torch.device("cuda"),  # or "mps", "xpu", "cpu"
+    onload_device=torch.device("cuda"),  # or "xpu"
     offload_type="leaf_level",
     use_stream=True,
 )

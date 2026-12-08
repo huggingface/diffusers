@@ -58,7 +58,7 @@ transformer.enable_layerwise_casting(
 pipeline = LTXPipeline.from_pretrained("Lightricks/LTX-Video", transformer=transformer, dtype=torch.bfloat16)
 
 # group-offloading
-onload_device = torch.device("cuda")  # or "mps", "xpu", "cpu"
+onload_device = torch.device("cuda")  # or "xpu"
 offload_device = torch.device("cpu")
 pipeline.transformer.enable_group_offload(onload_device=onload_device, offload_device=offload_device, offload_type="leaf_level", use_stream=True)
 apply_group_offloading(pipeline.text_encoder, onload_device=onload_device, offload_type="block_level", num_blocks_per_group=2)

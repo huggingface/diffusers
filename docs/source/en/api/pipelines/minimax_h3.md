@@ -131,7 +131,7 @@ pipe.load_components(workflow="t2va", dtype=torch.bfloat16)
 pipe.transformer.requires_grad_(False)
 pipe.text_encoder.requires_grad_(False)
 
-offload = dict(onload_device=torch.device("cuda"), offload_device=torch.device("cpu"), use_stream=True)  # or "mps", "xpu", "cpu"
+offload = dict(onload_device=torch.device("cuda"), offload_device=torch.device("cpu"), use_stream=True)  # or "xpu"
 pipe.transformer.enable_group_offload(offload_type="block_level", num_blocks_per_group=1, **offload)
 apply_group_offloading(pipe.text_encoder.model, offload_type="leaf_level", **offload)
 pipe.vae.to("cuda")  # or "mps", "xpu", "cpu"

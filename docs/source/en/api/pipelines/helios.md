@@ -61,7 +61,7 @@ pipeline = HeliosPipeline.from_pretrained(
     dtype=torch.bfloat16
 )
 pipeline.enable_group_offload(
-    onload_device=torch.device("cuda"),  # or "mps", "xpu", "cpu"
+    onload_device=torch.device("cuda"),  # or "xpu"
     offload_device=torch.device("cpu"),
     offload_type="leaf_level",
     use_stream=True,

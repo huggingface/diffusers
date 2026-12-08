@@ -30,7 +30,7 @@ pipe.load_components(dtype=torch.bfloat16)
 # card at the default resolution, so stream the transformer's blocks. Compiling the blocks is
 # required as the in-context attention runs on the flex backend
 pipe.transformer.enable_group_offload(
-    onload_device=torch.device("cuda"),  # or "mps", "xpu", "cpu"
+    onload_device=torch.device("cuda"),  # or "xpu"
     offload_device=torch.device("cpu"),
     offload_type="block_level",
     use_stream=True,
