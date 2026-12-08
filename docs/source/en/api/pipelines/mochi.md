@@ -90,7 +90,7 @@ pipe.vae.enable_tiling()
 
 prompt = "Close-up of a chameleon's eye, with its scaly skin changing color. Ultra high resolution 4k."
 
-with torch.autocast("cuda", torch.bfloat16, cache_enabled=False):
+with torch.autocast("cuda", torch.bfloat16, cache_enabled=False):  # or "mps", "xpu", "cpu"
       frames = pipe(prompt, num_frames=85).frames[0]
 
 export_to_video(frames, "mochi.mp4", fps=30)
@@ -148,7 +148,7 @@ with torch.no_grad():
         pipe.encode_prompt(prompt=prompt)
     )
 
-with torch.autocast("cuda", torch.bfloat16):
+with torch.autocast("cuda", torch.bfloat16):  # or "mps", "xpu", "cpu"
     with sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION):
         frames = pipe(
             prompt_embeds=prompt_embeds,
@@ -207,7 +207,7 @@ pipe = MochiPipeline.from_pretrained(model_id,  transformer=transformer)
 pipe.enable_model_cpu_offload()
 pipe.vae.enable_tiling()
 
-with torch.autocast(device_type="cuda", dtype=torch.bfloat16, cache_enabled=False):
+with torch.autocast(device_type="cuda", dtype=torch.bfloat16, cache_enabled=False):  # or "mps", "xpu", "cpu"
     frames = pipe(
         prompt="Close-up of a chameleon's eye, with its scaly skin changing color. Ultra high resolution 4k.",
         negative_prompt="",
@@ -247,7 +247,7 @@ pipe = MochiPipeline.from_pretrained(model_id,  transformer=transformer)
 pipe.enable_model_cpu_offload()
 pipe.vae.enable_tiling()
 
-with torch.autocast(device_type="cuda", dtype=torch.bfloat16, cache_enabled=False):
+with torch.autocast(device_type="cuda", dtype=torch.bfloat16, cache_enabled=False):  # or "mps", "xpu", "cpu"
     frames = pipe(
         prompt="Close-up of a chameleon's eye, with its scaly skin changing color. Ultra high resolution 4k.",
         negative_prompt="",

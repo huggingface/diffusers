@@ -27,7 +27,7 @@ from diffusers import FluxPipeline
 
 pipeline = FluxPipeline.from_pretrained(
     "black-forest-labs/FLUX.1-dev", dtype=torch.bfloat16
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 cache_dit.enable_cache(pipeline)
 
 image = pipeline(

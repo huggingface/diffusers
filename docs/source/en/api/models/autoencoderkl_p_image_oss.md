@@ -25,7 +25,7 @@ import torch
 from diffusers import AutoencoderKLPImageOSS
 
 vae = AutoencoderKLPImageOSS.from_pretrained("PrunaAI/P-Image-OSS", subfolder="vae", dtype=torch.bfloat16).to(
-    "cuda"
+    "cuda"  # or "mps", "xpu", "cpu"
 )  # or "mps", "xpu", "cpu"
 ```
 

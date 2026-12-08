@@ -131,11 +131,11 @@ pipe.load_components(workflow="t2va", dtype=torch.bfloat16)
 pipe.transformer.requires_grad_(False)
 pipe.text_encoder.requires_grad_(False)
 
-offload = dict(onload_device=torch.device("cuda"), offload_device=torch.device("cpu"), use_stream=True)
+offload = dict(onload_device=torch.device("cuda"), offload_device=torch.device("cpu"), use_stream=True)  # or "mps", "xpu", "cpu"
 pipe.transformer.enable_group_offload(offload_type="block_level", num_blocks_per_group=1, **offload)
 apply_group_offloading(pipe.text_encoder.model, offload_type="leaf_level", **offload)
 pipe.vae.to("cuda")  # or "mps", "xpu", "cpu"
-pipe.audio_vae.to("cuda")
+pipe.audio_vae.to("cuda")  # or "mps", "xpu", "cpu"
 ```
 
 On 12 to 16 GB the same recipe works with the video VAE group offloaded too (`offload_type="leaf_level"`, no stream) and a small canvas such as 960x544. Expect the weights to live in host RAM: around 75 GB of it at int8.

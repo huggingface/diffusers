@@ -1150,9 +1150,9 @@ temporal_pipe = LTX2DFRTemporalRefinePipeline(
 # All three pipelines share the same components, so place them together. Do not call
 # `enable_model_cpu_offload()` on one of them: its hooks would own modules the other two also call,
 # and `temporal_latent_upsampler` — held only by `temporal_pipe` — would never reach the device.
-pipe.to("cuda")
-upsample_pipe.to("cuda")
-temporal_pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
+upsample_pipe.to("cuda")  # or "mps", "xpu", "cpu"
+temporal_pipe.to("cuda")  # or "mps", "xpu", "cpu"
 
 image = load_image("https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png")
 prompt = "A tabby cat stretching in a sunlit window, dust motes drifting in the light"

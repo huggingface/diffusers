@@ -267,7 +267,7 @@ image = pipe(
 
 # Stage 2 (optional): Upsample the generated image
 pipe_upsample = VisualClozeUpsamplingPipeline.from_pipe(pipe)
-pipe_upsample.to("cuda")
+pipe_upsample.to("cuda")  # or "mps", "xpu", "cpu"
 
 mask_image = Image.new("RGB", image.size, (255, 255, 255))
 

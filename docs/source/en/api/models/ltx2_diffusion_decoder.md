@@ -28,7 +28,7 @@ latents = pipe(prompt="a potter shaping a clay vase", output_type="latent").fram
 
 decoder = LTX2VideoDiffusionDecoderModel.from_pretrained(
     "Lightricks/LTX-2.5-Diffusers", subfolder="diffusion_decoder", dtype=torch.bfloat16
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 decode_pipe = LTX2VideoDiffusionDecodePipeline(diffusion_decoder=decoder, scheduler=pipe.scheduler)
 
 # `denormalize=False`: `output_type="latent"` already applied the latent statistics, so applying them

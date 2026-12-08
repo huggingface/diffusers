@@ -42,7 +42,7 @@ from diffusers.utils import encode_video
 manager = ComponentsManager()
 pipe = ModularPipeline.from_pretrained("jdopensource/JoyAI-Echo", components_manager=manager)
 pipe.load_components(dtype={"default": torch.bfloat16, "audio_vae": torch.float32})
-manager.enable_auto_cpu_offload(device="cuda")
+manager.enable_auto_cpu_offload(device="cuda")  # or "mps", "xpu", "cpu"
 pipe.vae.enable_tiling()
 
 first_frame = Image.open("first_frame.png").convert("RGB")

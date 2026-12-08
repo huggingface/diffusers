@@ -31,7 +31,7 @@ import json
 import torch
 from diffusers import BriaFibo2Pipeline
 
-pipe = BriaFibo2Pipeline.from_pretrained("briaai/Fibo-2.0-dev", dtype=torch.bfloat16).to("cuda")
+pipe = BriaFibo2Pipeline.from_pretrained("briaai/Fibo-2.0-dev", dtype=torch.bfloat16).to("cuda")  # or "mps", "xpu", "cpu"
 
 caption = {
     "short_description": "A red vintage bicycle leaning against a whitewashed wall on a narrow Mediterranean street.",
@@ -77,7 +77,7 @@ import torch
 from diffusers import BriaFibo2Pipeline
 from diffusers.utils import load_image
 
-pipe = BriaFibo2Pipeline.from_pretrained("briaai/Fibo-2.0-dev", dtype=torch.bfloat16).to("cuda")
+pipe = BriaFibo2Pipeline.from_pretrained("briaai/Fibo-2.0-dev", dtype=torch.bfloat16).to("cuda")  # or "mps", "xpu", "cpu"
 image = load_image(
     "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/yarn-art-pikachu.png"
 )
@@ -92,7 +92,7 @@ import torch
 from diffusers import BriaFibo2Pipeline
 from diffusers.utils import load_image
 
-pipe = BriaFibo2Pipeline.from_pretrained("briaai/Fibo-2.0-edit-turbo", dtype=torch.bfloat16).to("cuda")
+pipe = BriaFibo2Pipeline.from_pretrained("briaai/Fibo-2.0-edit-turbo", dtype=torch.bfloat16).to("cuda")  # or "mps", "xpu", "cpu"
 image = load_image(
     "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/yarn-art-pikachu.png"
 )

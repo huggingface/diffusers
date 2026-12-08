@@ -25,7 +25,7 @@ transformer = AutoModel.from_pretrained(
 )
 
 text_encoder = AutoModel.from_pretrained(
-    "Qwen/Qwen-Image", subfolder="text_encoder", dtype=torch.bfloat16, device_map="cuda"
+    "Qwen/Qwen-Image", subfolder="text_encoder", dtype=torch.bfloat16, device_map="cuda"  # or "mps", "xpu", "cpu"
 )
 ```
 

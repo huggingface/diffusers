@@ -76,7 +76,7 @@ pipe.load_components(dtype=torch.bfloat16)
 
 # Only needed below ~22 GB of free VRAM — slower, but fits in 8 GB.
 apply_group_offloading(
-    pipe.language_model, onload_device=torch.device("cuda"), offload_type="leaf_level", use_stream=True
+    pipe.language_model, onload_device=torch.device("cuda"), offload_type="leaf_level", use_stream=True  # or "mps", "xpu", "cpu"
 )
 ```
 

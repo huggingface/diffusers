@@ -43,7 +43,7 @@ import torch
 from diffusers import QwenImagePipeline
 
 pipeline = QwenImagePipeline.from_pretrained(
-    "Qwen/Qwen-Image", dtype=torch.bfloat16, device_map="cuda"
+    "Qwen/Qwen-Image", dtype=torch.bfloat16, device_map="cuda"  # or "mps", "xpu", "cpu"
 )
 pipeline.transformer.set_attention_backend("_flash_3_hub")
 
@@ -66,7 +66,7 @@ import torch
 from diffusers import QwenImagePipeline, attention_backend
 
 pipeline = QwenImagePipeline.from_pretrained(
-    "Qwen/Qwen-Image", dtype=torch.bfloat16, device_map="cuda"
+    "Qwen/Qwen-Image", dtype=torch.bfloat16, device_map="cuda"  # or "mps", "xpu", "cpu"
 )
 prompt = """
 cinematic film still of a cat sipping a margarita in a pool in Palm Springs, California
@@ -117,9 +117,9 @@ With checks on, Diffusers runs those constraints before every dispatched attenti
 import torch
 from diffusers.models.attention_dispatch import attention_backend, dispatch_attention_fn
 
-query = torch.randn(1, 10, 8, 64, dtype=torch.bfloat16, device="cuda")
-key = torch.randn(1, 10, 8, 64, dtype=torch.bfloat16, device="cuda")
-value = torch.randn(1, 10, 8, 64, dtype=torch.bfloat16, device="cuda")
+query = torch.randn(1, 10, 8, 64, dtype=torch.bfloat16, device="cuda")  # or "mps", "xpu", "cpu"
+key = torch.randn(1, 10, 8, 64, dtype=torch.bfloat16, device="cuda")  # or "mps", "xpu", "cpu"
+value = torch.randn(1, 10, 8, 64, dtype=torch.bfloat16, device="cuda")  # or "mps", "xpu", "cpu"
 
 try:
     with attention_backend("flash"):

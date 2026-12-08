@@ -64,7 +64,7 @@ pipeline = StableDiffusionXLPipeline.from_pretrained(
 
 refiner = StableDiffusionXLImg2ImgPipeline.from_pretrained(
     "stabilityai/stable-diffusion-xl-refiner-1.0", dtype=torch.float16, use_safetensors=True, variant="fp16"
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 ```
 
 You can also use the [`~StableDiffusionXLPipeline.from_single_file`] method to load a model checkpoint stored in a single file format (`.ckpt` or `.safetensors`) from the Hub or locally:
@@ -80,7 +80,7 @@ pipeline = StableDiffusionXLPipeline.from_single_file(
 
 refiner = StableDiffusionXLImg2ImgPipeline.from_single_file(
     "https://huggingface.co/stabilityai/stable-diffusion-xl-refiner-1.0/blob/main/sd_xl_refiner_1.0.safetensors", dtype=torch.float16
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 ```
 
 ## Text-to-image
@@ -180,7 +180,7 @@ refiner = DiffusionPipeline.from_pretrained(
     dtype=torch.float16,
     use_safetensors=True,
     variant="fp16",
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 ```
 
 To use this approach, you need to define the number of timesteps for each model to run through their respective stages. For the base model, this is controlled by the [`denoising_end`](./stable_diffusion_xl#diffusers.StableDiffusionXLPipeline.__call__.denoising_end) parameter and for the refiner model, it is controlled by the [`denoising_start`](./stable_diffusion_xl#diffusers.StableDiffusionXLImg2ImgPipeline.__call__.denoising_start) parameter.
@@ -237,7 +237,7 @@ refiner = StableDiffusionXLInpaintPipeline.from_pretrained(
     dtype=torch.float16,
     use_safetensors=True,
     variant="fp16",
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 
 img_url = "https://raw.githubusercontent.com/CompVis/latent-diffusion/main/data/inpainting_examples/overture-creations-5sI6fQgYIuo.png"
 mask_url = "https://raw.githubusercontent.com/CompVis/latent-diffusion/main/data/inpainting_examples/overture-creations-5sI6fQgYIuo_mask.png"
@@ -290,7 +290,7 @@ refiner = DiffusionPipeline.from_pretrained(
     dtype=torch.float16,
     use_safetensors=True,
     variant="fp16",
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 ```
 
 > [!WARNING]

@@ -95,7 +95,7 @@ pipe = StableDiffusion3Pipeline.from_pretrained(
     dtype=torch.float16,
     feature_extractor=feature_extractor,
     image_encoder=image_encoder,
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 
 pipe.load_ip_adapter(ip_adapter_id)
 pipe.set_ip_adapter_scale(0.6)

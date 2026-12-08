@@ -20,7 +20,7 @@ import torch
 from diffusers import ComponentsManager, ModularPipeline
 
 manager = ComponentsManager()
-manager.enable_auto_cpu_offload(device="cuda")
+manager.enable_auto_cpu_offload(device="cuda")  # or "mps", "xpu", "cpu"
 
 pipe = ModularPipeline.from_pretrained("MiniMaxAI/MiniMax-H3-Image", components_manager=manager)
 pipe.load_components(dtype=torch.bfloat16)
@@ -86,7 +86,7 @@ import torch
 from diffusers import ModularPipeline
 
 enhancer = ModularPipeline.from_pretrained("diffusers/minimax-h3-image-pe-blocks", trust_remote_code=True)
-enhancer.load_components(dtype=torch.bfloat16, device_map="cuda")
+enhancer.load_components(dtype=torch.bfloat16, device_map="cuda")  # or "mps", "xpu", "cpu"
 
 state = enhancer(prompt="a cozy cabin in the snow")
 prompt, aspect_ratio = state.get("prompt"), state.get("aspect_ratio")

@@ -38,7 +38,7 @@ transformer = Flux3Transformer2DModel.from_single_file(
 pipe = ModularPipeline.from_pretrained("black-forest-labs/flux-3-image-klein-base")
 pipe.load_components(dtype=torch.bfloat16)
 pipe.update_components(transformer=transformer)
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 
 prompt = "A wide-angle wildlife photograph of a red fox standing alert in a snow-covered forest clearing at golden hour."
 image = pipe(prompt=prompt, generator=torch.Generator().manual_seed(0), output="images")[0]
