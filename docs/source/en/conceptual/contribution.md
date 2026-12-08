@@ -259,7 +259,7 @@ If you are contributing to the official training examples, please also make sure
 
 ### 8. Fixing a "contributions-welcome" issue
 
-Unless an issue has the `contributions-welcome` label or a maintainer asks for a PR< please don't open a PR for an issue someone else reported. For most issues, the report and the discussion that follows are the contribution, and the fix is usually easy once those are done.
+Unless an issue has the `contributions-welcome` label or a maintainer asks for a PR, please don't open a PR for an issue someone else reported. For most issues, the report and the discussion that follows are the contribution, and the fix is usually easy once those are done.
 
 The [contributions-welcome](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3Acontributions-welcome) label marks the exceptions: issues where we would like help from the community with the implementation. Some come with a proposed fix. Others only describe the problem, and require a decent understanding of the library.
 
