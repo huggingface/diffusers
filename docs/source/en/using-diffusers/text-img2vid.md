@@ -86,7 +86,7 @@ export_to_video(output, "output.mp4", fps=16)
 
 ```py
 import torch
-from diffusers importAutoModel, HunyuanVideoPipeline
+from diffusers import AutoModel, HunyuanVideoPipeline
 from diffusers.quantizers import PipelineQuantizationConfig
 from diffusers.utils import export_to_video
 
