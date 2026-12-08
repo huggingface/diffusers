@@ -77,9 +77,9 @@ question won't be visible anymore over time, and it's much harder to find inform
 
 The 🧨 Diffusers library is robust and reliable thanks to the users who notify us of the problems they encounter. **Opening an issue is the most valuable contribution you can make.**
 
-With AI agents, it has become much easier to implement a PR once the problem is identified and a solution is agreed on. What we cannot produce ourselves is the knowledge of where the library fails in real use. That only comes from people who generate, train, and build with Diffusers. So when you run into a problem, show us how to reproduce it, and discuss with us what should change, you have done the part of the work we cannot do without you. Thank you for reporting an issue.
+With AI agents, it has become much easier to implement a PR once the problem is identified and a solution is agreed on. What we cannot produce ourselves is the knowledge of where the library fails in real use. That only comes from people who generate, train, and build with Diffusers. Reporting a problem, showing us how to reproduce it, and discussing what should change is the part of the work we can't do without you.
 
-If you work with an AI agent, ask it to tell you when it runs into a bug, a confusing API, or a wrong doc. Agents are good at working around problems, so these often never reach us. The [agent guide](https://github.com/huggingface/diffusers/blob/main/.ai/AGENTS.md) asks agents to report them to you.
+If you work with an AI agent, set it up as described in [Coding with AI agents](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution#coding-with-ai-agents). Agents are good at working around problems, so these problems often never reach us. The [agent guide](https://github.com/huggingface/diffusers/blob/main/.ai/AGENTS.md tasks agents to tell you about them.
 
 Remember, GitHub issues are reserved for technical questions directly related to the Diffusers library, bug reports, feature requests, or feedback on the library design.
 
@@ -105,7 +105,7 @@ This means in more detail:
 - **Always** provide all necessary information about your environment; for this, you can run: `diffusers-cli env` in your shell and copy-paste the displayed information to the issue.
 - Explain the issue. If the reader doesn't know what the issue is and why it is an issue, (s)he cannot solve it.
 - **Always** make sure the reader can reproduce your issue with as little effort as possible. If your code snippet cannot be run because of missing libraries or undefined variables, the reader cannot help you. Make sure your reproducible code snippet is as minimal as possible and can be copy-pasted into a simple Python shell.
-- Keep it a real use case. Minimal means removing what is unrelated, not replacing the real thing with a contrived example. Whenever possible, the snippet should run end to end, with a real checkpoint, real inputs, and the output you got.
+- Keep it a real use case. Minimal means removing what is unrelated, not replacing the real thing with a contrived example. Whenever possible, the snippet should run end to end, with a real checkpoint, real inputs, and the output you got. See [what counts as a reproduction](https://github.com/huggingface/diffusers/blob/main/.ai/references/reporting.md#bug-reports) for an example.
 - If in order to reproduce your issue a model and/or dataset is required, make sure the reader has access to that model or dataset. You can always upload your model or dataset to the [Hub](https://huggingface.co) to make it easily downloadable. Try to keep your model and dataset as small as possible, to make the reproduction of your issue as effortless as possible.
 - Tell us how you found the bug: what you were doing when you ran into it. We prioritize bugs that someone hit while using the library. A bug found by reading the code is lower priority for us.
 - If something used to work, name the last Diffusers version where it worked, or the PR that changed the behavior if you know it.
@@ -165,7 +165,7 @@ You can open a request for a model/pipeline/scheduler [here](https://github.com/
 
 Sharing a meaningful insight in a discussion is harder than opening a PR, and more valuable to us. Anyone can ask an AI agent to analyze an issue and write a fix, so an answer that an agent could have written does not add much. What we want is what is unique to you: your experience with the library, your use case, and your judgment.
 
-When an issue already describes the problem and proposes a fix, tell us whether you agree or disagree and why, point out a use case the proposal would break, or add something the discussion has missed. This is not a test with a standard answer, so please don't restate the issue or post another version of the same fix. Comment only when you have something to add. If your feedback is used, we will credit you as a co-author of the PR, even if you did not implement it.
+When an issue already describes the problem and proposes a fix, tell us whether you agree or disagree and why, point out a use case the proposal would break, or add something the discussion has missed. There's no single right answer, so please don't restate the issue or post another version of the same fix. Comment only when you have something to add. If your feedback is used, we will credit you as a co-author of the PR, even if you did not implement it.
 
 Some tips to give a high-quality answer to an issue:
 - Be as concise and minimal as possible.
@@ -258,7 +258,7 @@ If you are contributing to the official training examples, please also make sure
 
 ### 8. Fixing a "contributions-welcome" issue
 
-For most issues, what we are looking for is the report itself and the discussion that follows. Once those are done, the fix is usually easy, and we don't welcome PRs that only implement a fix for an issue someone else opened, with a solution that others proposed or already agreed on.
+Unless an issue has the `contributions-welcome` label or a maintainer asks for a PR< please don't open a PR for an issue someone else reported. For most issues, the report and the discussion that follows are the contribution, and the fix is usually easy once those are done.
 
 The [contributions-welcome](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3Acontributions-welcome) label marks the exceptions: issues where we would like help from the community with the implementation. Some come with a proposed fix. Others only describe the problem, and require a decent understanding of the library.
 
