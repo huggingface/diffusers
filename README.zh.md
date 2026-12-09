@@ -18,7 +18,7 @@ limitations under the License.
     <br>
     <img src="https://raw.githubusercontent.com/huggingface/diffusers/main/docs/source/en/imgs/diffusers_library.jpg" width="400"/>
     <br>
-</p>
+<p>
 <p align="center">
     <a href="https://github.com/huggingface/diffusers/blob/main/LICENSE"><img alt="GitHub" src="https://img.shields.io/github/license/huggingface/datasets.svg?color=blue"></a>
     <a href="https://github.com/huggingface/diffusers/releases"><img alt="GitHub release" src="https://img.shields.io/github/release/huggingface/diffusers.svg"></a>
@@ -31,48 +31,39 @@ limitations under the License.
   <a href="README.md">English</a> · <b>简体中文</b>
 </p>
 
-🤗 **Diffusers** 是当前最前沿预训练扩散模型（Diffusion Models）的工业级标准库，广泛用于生成高质量图像、音频乃至分子的 3D 空间结构。无论您需要极简的高性能开箱即用推理方案，还是正在从零研究训练自有的扩散模型，🤗 Diffusers 提供的模块化工具箱都能提供全流程支持。
+🤗 Diffusers 是用于图像、音频乃至分子 3D 结构生成的前沿预训练扩散模型首选库。无论需要极简的推理方案，还是从零训练自有扩散模型，🤗 Diffusers 都是兼顾两者的模块化工具箱。本库的设计理念注重[易用性优于极致性能](https://huggingface.co/docs/diffusers/conceptual/philosophy#usability-over-performance)、[简单胜于容易](https://huggingface.co/docs/diffusers/conceptual/philosophy#simple-over-easy)以及[可定制性优于过度抽象](https://huggingface.co/docs/diffusers/conceptual/philosophy#tweakable-contributor-friendly-over-abstraction)。
 
-本代码库的核心设计哲学：
-- [**易用性优于极致性能** (Usability over performance)](https://huggingface.co/docs/diffusers/conceptual/philosophy#usability-over-performance)
-- [**直观简单优于隐晦捷径** (Simple over easy)](https://huggingface.co/docs/diffusers/conceptual/philosophy#simple-over-easy)
-- [**灵活可定制优于过度抽象** (Customizability over abstractions)](https://huggingface.co/docs/diffusers/conceptual/philosophy#tweakable-contributor-friendly-over-abstraction)
+🤗 Diffusers 提供三大核心组件：
 
-🤗 Diffusers 提供了三大核心组件：
+- 只需数行代码即可运行推理的前沿[扩散管线（diffusion pipelines）](https://huggingface.co/docs/diffusers/api/pipelines/overview)。
+- 可互换的噪声[调度器（schedulers）](https://huggingface.co/docs/diffusers/api/schedulers/overview)，用于权衡不同的扩散速度与输出质量。
+- 可作为构建块使用的预训练[模型（models）](https://huggingface.co/docs/diffusers/api/models/overview)，与调度器组合即可构建端到端扩散系统。
 
-- **前沿扩散管线 ([Diffusion Pipelines](https://huggingface.co/docs/diffusers/api/pipelines/overview))**：只需数行代码即可运行各种 SOTA 扩散模型推理；
-- **可插拔噪声调度器 ([Schedulers](https://huggingface.co/docs/diffusers/api/schedulers/overview))**：支持在生成速度与生成质量之间灵活权衡与切换；
-- **基础网络模块 ([Models](https://huggingface.co/docs/diffusers/api/models/overview))**：提供 UNet、Transformer Backbone 等丰富的基础预训练网络模块，可与调度器自由组合构建专属的端到端扩散系统。
+## 安装
 
----
+建议在虚拟环境中通过 PyPI 或 Conda 安装 🤗 Diffusers。有关安装 [PyTorch](https://pytorch.org/get-started/locally/) 的更多详情，请参阅其官方文档。
 
-## 📦 安装说明 (Installation)
+### PyTorch
 
-推荐在独立的 Python 虚拟环境中使用 PyPI 或 Conda 安装 🤗 Diffusers。关于 [PyTorch](https://pytorch.org/get-started/locally/) 的平台特定安装指南，请参考 PyTorch 官方文档。
-
-### PyTorch 环境安装
-
-使用 `pip` 安装（官方标准包）：
+使用 `pip`（官方包）：
 
 ```bash
 pip install --upgrade diffusers[torch]
 ```
 
-使用 `conda` 安装（由开源社区维护）：
+使用 `conda`（社区维护）：
 
 ```sh
 conda install -c conda-forge diffusers
 ```
 
-### Apple Silicon (M1/M2/M3/M4) MPS 加速支持
+### Apple Silicon (M1/M2) 支持
 
-针对搭载 Apple Silicon 芯片的 Mac 设备，请参阅 [在 Apple Silicon 上运行 Stable Diffusion 指南](https://huggingface.co/docs/diffusers/optimization/mps)。
+请参阅[在 Apple Silicon 上使用 Stable Diffusion](https://huggingface.co/docs/diffusers/optimization/mps) 指南。
 
----
+## 快速上手
 
-## 🚀 快速上手 (Quickstart)
-
-使用 🤗 Diffusers 生成内容极其简单。要通过文本生成图像，只需使用 `from_pretrained` 方法加载任意预训练扩散模型（欢迎浏览 [Hugging Face Hub](https://huggingface.co/models?library=diffusers&sort=downloads) 探索 30,000+ 个模型权重）：
+使用 🤗 Diffusers 生成结果非常简单。要从文本生成图像，只需使用 `from_pretrained` 方法加载任意预训练扩散模型（可在 [Hub](https://huggingface.co/models?library=diffusers&sort=downloads) 浏览超过 30,000 个模型检查点）：
 
 ```python
 from diffusers import DiffusionPipeline
@@ -83,7 +74,7 @@ pipeline.to("cuda")
 pipeline("An image of a squirrel in Picasso style").images[0]
 ```
 
-您也可以直接深入调用底层的模型与噪声调度器工具箱，自主组装完整的扩散推理系统：
+也可以深入调用模型与调度器工具箱，自行构建扩散系统：
 
 ```python
 from diffusers import DDPMScheduler, UNet2DModel
@@ -110,144 +101,128 @@ image = Image.fromarray((image * 255).round().astype("uint8"))
 image
 ```
 
-欢迎查阅 [官方快速入门指南 (Quickstart Tour)](https://huggingface.co/docs/diffusers/quicktour)，开启您的扩散模型创作之旅！
+欢迎查看[快速上手教程](https://huggingface.co/docs/diffusers/quicktour)，立即开启扩散模型之旅！
 
----
+## 如何浏览文档
 
-## 🧭 文档结构导航 (How to navigate the documentation)
+| **文档** | **能够学到什么？** |
+|---------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [快速上手 (Quickstart)](https://huggingface.co/docs/diffusers/quicktour) | 涵盖加载管线、生成结果以及应用常见推理优化的基础速成课程。 |
+| [模型加载 (Loading)](https://huggingface.co/docs/diffusers/using-diffusers/loading) | 介绍如何加载与配置库中所有组件（管线、模型和调度器），以及如何使用不同调度器。 |
+| [模块化 Diffusers (Modular Diffusers)](https://huggingface.co/docs/diffusers/main/en/modular_diffusers/overview) | 从模块化管线组件构建灵活的扩散系统。 |
+| [性能优化 (Optimization)](https://huggingface.co/docs/diffusers/optimization/fp16) | 介绍如何优化扩散模型以实现更快的运行速度与更低的显存占用。 |
+| [模型训练 (Training)](https://huggingface.co/docs/diffusers/training/overview) | 介绍如何使用不同的训练技术针对各类任务训练扩散模型。 |
+## 贡献指南
 
-| 核心文档专区 | 您能学到什么？ |
-| :--- | :--- |
-| [**快速上手 (Quickstart)**](https://huggingface.co/docs/diffusers/quicktour) | 快速掌握管线加载、结果生成以及常见推理加速优化的极简速成课程。 |
-| [**加载指南 (Loading)**](https://huggingface.co/docs/diffusers/using-diffusers/loading) | 详尽说明如何加载并配置库中所有核心组件（Pipelines、Models 和 Schedulers），以及如何切换不同调度器。 |
-| [**模块化 Diffusers (Modular Diffusers)**](https://huggingface.co/docs/diffusers/main/en/modular_diffusers/overview) | 基于高度解耦的模块化管线组件，灵活搭建专属扩散系统。 |
-| [**显存与推理优化 (Optimization)**](https://huggingface.co/docs/diffusers/optimization/fp16) | 深入讲解如何优化扩散模型，以实现更快推理速度和极低显存占用（FP16/BF16/FlashAttention/CPU Offload 等）。 |
-| [**模型微调与训练 (Training)**](https://huggingface.co/docs/diffusers/training/overview) | 针对多样化任务（Text-to-Image、DreamBooth、LoRA、ControlNet 等）与不同训练技巧的全方位教程。 |
+我们 ❤️ 来自开源社区的贡献！
+如需为本库做出贡献，请参阅[贡献指南](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution)。
+如果使用 AI 智能体，请先引导其阅读 [`.ai/`](https://github.com/huggingface/diffusers/tree/main/.ai) 中的项目规范（可通过 `claude plugin marketplace add huggingface/diffusers` 作为插件安装，或通过 `diffusers-cli skills add <name>` 逐个安装技能）—— 详见[使用 AI 智能体编程](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution#coding-with-ai-agents)。
+可以浏览 [Issues](https://github.com/huggingface/diffusers/issues) 寻找感兴趣的任务来为本库做出贡献。
+- 查看 [contributions-welcome](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3Acontributions-welcome) 获取期待社区协助的问题列表
+- 查看 [New model/pipeline](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+pipeline%2Fmodel%22) 贡献全新的扩散模型或扩散管线
+- 查看 [New scheduler](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+scheduler%22)
 
----
+也欢迎在公开 Discord 频道 <a href="https://discord.gg/G7tWnz98XR"><img alt="Join us on Discord" src="https://img.shields.io/discord/823813159592001537?color=5865F2&logo=discord&logoColor=white"></a> 中打个招呼 👋。大家在频道内讨论扩散模型前沿动态、互相协助解决贡献中的问题、交流个人项目或闲聊 ☕。
 
-## 🤝 参与贡献 (Contribution)
 
-我们 ❤️ 来自开源社区的每一份贡献！
-如果您希望为本库贡献代码或文档，请查阅我们的 [贡献者指南 (Contribution Guide)](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution)。
-
-如果您正在使用 AI 智能体（AI Coding Agent）进行协作，请让其首先参考项目在 [`.ai/`](https://github.com/huggingface/diffusers/tree/main/.ai) 目录中定义的工程规范（支持通过 `claude plugin marketplace add huggingface/diffusers` 添加插件，或通过 `diffusers-cli skills add <name>` 单独安装技能）—— 详见 [与 AI 智能体协同编码指南](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution#coding-with-ai-agents)。
-
-您可以浏览 [GitHub Issues](https://github.com/huggingface/diffusers/issues) 寻找感兴趣的任务：
-- 查看 [新手友好任务 (Good first issues)](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
-- 查看 [新模型与新管线 (New model/pipeline)](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+pipeline%2Fmodel%22)，贡献前沿扩散架构
-- 查看 [新噪声调度器 (New scheduler)](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+scheduler%22)
-
-也欢迎加入我们的官方 Discord 公共频道：<a href="https://discord.gg/G7tWnz98XR"><img alt="Join us on Discord" src="https://img.shields.io/discord/823813159592001537?color=5865F2&logo=discord&logoColor=white"></a>。我们在那里讨论前沿扩散趋势、交流技术方案或共同交流探索 ☕。
-
----
-
-## 🎨 热门任务与核心官方管线全览 (Popular Tasks & Pipelines)
+## 热门任务与管线
 
 <table>
   <tr>
-    <th>任务类别</th>
-    <th>推理管线 (Pipeline)</th>
-    <th>🤗 Hub 推荐模型</th>
+    <th>任务</th>
+    <th>管线</th>
+    <th>🤗 Hub</th>
   </tr>
   <tr style="border-top: 2px solid black">
-    <td>无条件图像生成 (Unconditional Image Generation)</td>
+    <td>无条件图像生成</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/ddpm"> DDPM </a></td>
     <td><a href="https://huggingface.co/google/ddpm-ema-church-256"> google/ddpm-ema-church-256 </a></td>
   </tr>
   <tr style="border-top: 2px solid black">
-    <td>文本生成图像 (Text-to-Image)</td>
+    <td>文本生成图像</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/stable_diffusion/text2img">Stable Diffusion Text-to-Image</a></td>
       <td><a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5"> stable-diffusion-v1-5/stable-diffusion-v1-5 </a></td>
   </tr>
   <tr>
-    <td>文本生成图像 (Text-to-Image)</td>
+    <td>文本生成图像</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/stable_unclip">unCLIP</a></td>
       <td><a href="https://huggingface.co/kakaobrain/karlo-v1-alpha"> kakaobrain/karlo-v1-alpha </a></td>
   </tr>
   <tr>
-    <td>文本生成图像 (Text-to-Image)</td>
+    <td>文本生成图像</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/deepfloyd_if">DeepFloyd IF</a></td>
       <td><a href="https://huggingface.co/DeepFloyd/IF-I-XL-v1.0"> DeepFloyd/IF-I-XL-v1.0 </a></td>
   </tr>
   <tr>
-    <td>文本生成图像 (Text-to-Image)</td>
+    <td>文本生成图像</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/kandinsky">Kandinsky</a></td>
       <td><a href="https://huggingface.co/kandinsky-community/kandinsky-2-2-decoder"> kandinsky-community/kandinsky-2-2-decoder </a></td>
   </tr>
   <tr style="border-top: 2px solid black">
-    <td>文本引导图生图 (Text-guided Image-to-Image)</td>
+    <td>文本引导图生图</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/controlnet">ControlNet</a></td>
       <td><a href="https://huggingface.co/lllyasviel/sd-controlnet-canny"> lllyasviel/sd-controlnet-canny </a></td>
   </tr>
   <tr>
-    <td>文本引导图生图 (Text-guided Image-to-Image)</td>
+    <td>文本引导图生图</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/pix2pix">InstructPix2Pix</a></td>
       <td><a href="https://huggingface.co/timbrooks/instruct-pix2pix"> timbrooks/instruct-pix2pix </a></td>
   </tr>
   <tr>
-    <td>文本引导图生图 (Text-guided Image-to-Image)</td>
+    <td>文本引导图生图</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/stable_diffusion/img2img">Stable Diffusion Image-to-Image</a></td>
       <td><a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5"> stable-diffusion-v1-5/stable-diffusion-v1-5 </a></td>
   </tr>
   <tr style="border-top: 2px solid black">
-    <td>文本引导局部重绘 (Text-guided Image Inpainting)</td>
+    <td>文本引导图像局部重绘</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/stable_diffusion/inpaint">Stable Diffusion Inpainting</a></td>
       <td><a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-inpainting"> stable-diffusion-v1-5/stable-diffusion-inpainting </a></td>
   </tr>
   <tr style="border-top: 2px solid black">
-    <td>图像多变体生成 (Image Variation)</td>
+    <td>图像变体</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/stable_diffusion/image_variation">Stable Diffusion Image Variation</a></td>
       <td><a href="https://huggingface.co/lambdalabs/sd-image-variations-diffusers"> lambdalabs/sd-image-variations-diffusers </a></td>
   </tr>
   <tr style="border-top: 2px solid black">
-    <td>超分辨率重建 (Super Resolution)</td>
+    <td>超分辨率</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/stable_diffusion/upscale">Stable Diffusion Upscale</a></td>
       <td><a href="https://huggingface.co/stabilityai/stable-diffusion-x4-upscaler"> stabilityai/stable-diffusion-x4-upscaler </a></td>
   </tr>
   <tr>
-    <td>超分辨率重建 (Super Resolution)</td>
+    <td>超分辨率</td>
     <td><a href="https://huggingface.co/docs/diffusers/api/pipelines/stable_diffusion/latent_upscale">Stable Diffusion Latent Upscale</a></td>
       <td><a href="https://huggingface.co/stabilityai/sd-x2-latent-upscaler"> stabilityai/sd-x2-latent-upscaler </a></td>
   </tr>
 </table>
 
----
+## 使用 🧨 Diffusers 的热门项目
 
-## 🌐 基于 🧨 Diffusers 构建的知名代表性项目
+- https://github.com/microsoft/TaskMatrix
+- https://github.com/invoke-ai/InvokeAI
+- https://github.com/InstantID/InstantID
+- https://github.com/apple/ml-stable-diffusion
+- https://github.com/Sanster/lama-cleaner
+- https://github.com/IDEA-Research/Grounded-Segment-Anything
+- https://github.com/ashawkey/stable-dreamfusion
+- https://github.com/deep-floyd/IF
+- https://github.com/bentoml/BentoML
+- https://github.com/bmaltais/kohya_ss
+- 以及另外 14,000+ 个出色的 GitHub 代码仓库 💪
 
-- [Microsoft TaskMatrix](https://github.com/microsoft/TaskMatrix)
-- [InvokeAI](https://github.com/invoke-ai/InvokeAI)
-- [InstantID](https://github.com/InstantID/InstantID)
-- [Apple ML Stable Diffusion](https://github.com/apple/ml-stable-diffusion)
-- [Lama Cleaner (Sanster)](https://github.com/Sanster/lama-cleaner)
-- [Grounded-Segment-Anything](https://github.com/IDEA-Research/Grounded-Segment-Anything)
-- [Stable-Dreamfusion](https://github.com/ashawkey/stable-dreamfusion)
-- [DeepFloyd IF](https://github.com/deep-floyd/IF)
-- [BentoML](https://github.com/bentoml/BentoML)
-- [Kohya_ss](https://github.com/bmaltais/kohya_ss)
-- 以及 GitHub 上超过 **14,000+** 个优秀的开源代码库 💪
+感谢您的使用 ❤️。
 
-衷心感谢大家的信赖与使用 ❤️。
+## 致谢
 
----
+本库凝聚了众多不同作者的前期研究与开发成果，没有他们卓越的研究与实现，本库无从诞生。我们特别感谢以下项目在开发过程中提供的宝贵帮助，正因如此 Diffusers 的 API 才能如此完善：
 
-## 🏆 致谢 (Credits)
+- @CompVis 的潜在扩散模型库，详见[此处](https://github.com/CompVis/latent-diffusion)
+- @hojonathanho 的原始 DDPM 实现，详见[此处](https://github.com/hojonathanho/diffusion)，以及 @pesser 极具价值的 PyTorch 移植版本，详见[此处](https://github.com/pesser/pytorch_diffusion)
+- @ermongroup 的 DDIM 实现，详见[此处](https://github.com/ermongroup/ddim)
+- @yang-song 的 Score-VE 与 Score-VP 实现，详见[此处](https://github.com/yang-song/score_sde_pytorch)
 
-本代码库凝结了众多学者与开源作者的早期研究成果与灵感。特别鸣谢以下项目对我们设计演进的巨大启发：
+同时感谢 @heejkoo 整理的极具参考价值的扩散模型论文、代码与资源综述（详见[此处](https://github.com/heejkoo/Awesome-Diffusion-Models)），以及 @crowsonkb 和 @rromb 提供的富有价值的讨论与见解。
 
-- @CompVis 团队的 [Latent Diffusion Models 代码库](https://github.com/CompVis/latent-diffusion)
-- @hojonathanho 的 [原始 DDPM 实现](https://github.com/hojonathanho/diffusion)，以及 @pesser 极其优雅的 [PyTorch 移植版](https://github.com/pesser/pytorch_diffusion)
-- @ermongroup 的 [DDIM 实现](https://github.com/ermongroup/ddim)
-- @yang-song 的 [Score-VE 与 Score-VP 实现](https://github.com/yang-song/score_sde_pytorch)
-
-同时感谢 @heejkoo 整理的详实论文与扩散模型生态综述项目 [Awesome-Diffusion-Models](https://github.com/heejkoo/Awesome-Diffusion-Models)，以及 @crowsonkb 和 @rromb 提供的诸多建设性讨论与深刻洞见。
-
----
-
-## 📑 论文与学术引用 (Citation)
-
-如果您在学术成果或生产实践中使用了 🤗 Diffusers，请引用以下 BibTeX 条目：
+## 引用
 
 ```bibtex
 @misc{von-platen-etal-2022-diffusers,
@@ -259,7 +234,3 @@ image
   howpublished = {\url{https://github.com/huggingface/diffusers}}
 }
 ```
-
----
-
-> 💡 **文档维护说明**：本中文文档由社区志愿者（@JasonYeYuhe）翻译维护，最后同步更新于 2026年9月5日。如发现内容与官方英文原版存在差异或新特性滞后，欢迎提交 PR 共同完善！
