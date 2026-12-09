@@ -194,6 +194,18 @@ class TestKandinsky5I2VPipeline(Kandinsky5I2VPipelineTesterConfig, PipelineTeste
     def test_inference_batch_single_identical(self):
         pass
 
+    def test_adaptive_mean_std_normalization_batch_independent(self):
+        torch.manual_seed(0)
+        source = torch.randn(2, 3, 4, 4, 8)
+        reference = torch.randn(2, 3, 4, 4, 8)
+        # The second sample has a brighter, higher-contrast reference frame.
+        reference[1] = 3.0 * reference[1] + 1.0
+
+        batched = Kandinsky5I2VPipeline.adaptive_mean_std_normalization(source, reference)
+        for i in range(2):
+            single = Kandinsky5I2VPipeline.adaptive_mean_std_normalization(source[i : i + 1], reference[i : i + 1])
+            torch.testing.assert_close(batched[i : i + 1], single, atol=1e-5, rtol=1e-5)
+
 
 class TestKandinsky5I2VPipelineMemory(Kandinsky5I2VPipelineTesterConfig, MemoryTesterMixin):
     """Memory optimization tests (CPU offload, group offload, layerwise casting) for the Kandinsky 5 I2V pipeline."""
