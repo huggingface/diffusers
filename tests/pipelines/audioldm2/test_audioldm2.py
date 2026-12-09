@@ -463,28 +463,28 @@ class TestAudioLDM2Pipeline(AudioLDM2PipelineTesterConfig, PipelineTesterMixin):
         pass
 
     def test_prepare_inputs_for_generation_position_ids(self):
-        embeds = torch.zeros(2, 6, 8)
-        attention_mask = torch.tensor([[1, 1, 1, 0, 0, 1], [1, 1, 1, 1, 1, 1]])
+        embeds = torch.zeros(3, 6, 8)
+        attention_mask = torch.tensor([[1, 1, 0, 0, 0, 1], [1, 1, 1, 1, 0, 1], [1, 1, 1, 1, 1, 1]])
 
         model_inputs = prepare_inputs_for_generation(embeds, attention_mask=attention_mask, past_key_values=None)
         assert torch.equal(model_inputs["inputs_embeds"], embeds)
         assert torch.equal(
             model_inputs["position_ids"],
-            torch.tensor([[0, 1, 2, 1, 1, 3], [0, 1, 2, 3, 4, 5]]),
+            torch.tensor([[0, 1, 1, 1, 1, 2], [0, 1, 2, 3, 1, 4], [0, 1, 2, 3, 4, 5]]),
         )
 
-        extended_embeds = torch.zeros(2, 7, 8)
-        extended_mask = torch.cat([attention_mask, torch.ones(2, 1, dtype=torch.long)], dim=1)
+        extended_embeds = torch.zeros(3, 7, 8)
+        extended_mask = torch.cat([attention_mask, torch.ones(3, 1, dtype=torch.long)], dim=1)
         cached_inputs = prepare_inputs_for_generation(
             extended_embeds, attention_mask=extended_mask, past_key_values=(torch.zeros(1),)
         )
-        assert cached_inputs["inputs_embeds"].shape == (2, 1, 8)
-        assert torch.equal(cached_inputs["position_ids"], torch.tensor([[4], [6]]))
+        assert cached_inputs["inputs_embeds"].shape == (3, 1, 8)
+        assert torch.equal(cached_inputs["position_ids"], torch.tensor([[3], [5], [6]]))
 
         no_mask_inputs = prepare_inputs_for_generation(embeds, attention_mask=None)
         assert no_mask_inputs["position_ids"] is None
 
-        explicit_positions = torch.arange(6).unsqueeze(0).expand(2, -1)
+        explicit_positions = torch.arange(6).unsqueeze(0).expand(3, -1)
         explicit_inputs = prepare_inputs_for_generation(
             embeds, attention_mask=attention_mask, position_ids=explicit_positions
         )
@@ -504,30 +504,97 @@ class TestAudioLDM2Pipeline(AudioLDM2PipelineTesterConfig, PipelineTesterMixin):
         pipe = object.__new__(AudioLDM2Pipeline)
         pipe.__dict__["language_model"] = GPT2LMHeadModel(config).to(torch_device).eval()
 
-        head = torch.randn(1, 4, 32, device=torch_device)
-        t5 = torch.randn(1, 3, 32, device=torch_device)
-        eos_1 = torch.randn(1, 1, 32, device=torch_device)
+        t5_lengths = [2, 4, 6]
+        max_t5_len = max(t5_lengths)
+        singles = []
+        single_masks = []
+        batched_rows = []
+        batch_mask_rows = []
 
-        single = torch.cat([head, t5, eos_1], dim=1)
-        padded = torch.cat([head, t5, torch.zeros(1, 2, 32, device=torch_device), eos_1], dim=1)
-        batch = torch.cat([padded, torch.randn(1, 10, 32, device=torch_device)], dim=0)
-        batch_mask = torch.tensor([[1] * 7 + [0, 0] + [1], [1] * 10], dtype=torch.long, device=torch_device)
-        single_mask = torch.ones(1, 8, dtype=torch.long, device=torch_device)
+        for t5_len in t5_lengths:
+            head = torch.randn(1, 4, 32, device=torch_device)
+            t5 = torch.randn(1, t5_len, 32, device=torch_device)
+            eos_1 = torch.randn(1, 1, 32, device=torch_device)
+            pad_len = max_t5_len - t5_len
+
+            singles.append(torch.cat([head, t5, eos_1], dim=1))
+            single_masks.append(torch.ones(1, 4 + t5_len + 1, dtype=torch.long, device=torch_device))
+            batched_rows.append(torch.cat([head, t5, torch.zeros(1, pad_len, 32, device=torch_device), eos_1], dim=1))
+            batch_mask_rows.append([1] * (4 + t5_len) + [0] * pad_len + [1])
+
+        batch = torch.cat(batched_rows, dim=0)
+        batch_mask = torch.tensor(batch_mask_rows, dtype=torch.long, device=torch_device)
 
         with torch.no_grad():
-            ref = pipe.generate_language_model(single, attention_mask=single_mask, max_new_tokens=8)
             batched = pipe.generate_language_model(batch, attention_mask=batch_mask, max_new_tokens=8)
-            unmasked = pipe.generate_language_model(single[:, :4], attention_mask=None, max_new_tokens=4)
+            refs = [
+                pipe.generate_language_model(single, attention_mask=single_mask, max_new_tokens=8)
+                for single, single_mask in zip(singles, single_masks)
+            ]
+            unmasked = pipe.generate_language_model(singles[0][:, :4], attention_mask=None, max_new_tokens=4)
             ones_masked = pipe.generate_language_model(
-                single[:, :4],
+                singles[0][:, :4],
                 attention_mask=torch.ones(1, 4, dtype=torch.long, device=torch_device),
                 max_new_tokens=4,
             )
 
-        assert_tensors_close(
-            batched[:1], ref, atol=1e-5, msg="Batched prompt with middle padding diverged from single."
-        )
+        for i, ref in enumerate(refs):
+            assert_tensors_close(
+                batched[i : i + 1],
+                ref,
+                atol=1e-5,
+                msg=f"Batched prompt {i} with padding length {max_t5_len - t5_lengths[i]} diverged from single.",
+            )
         assert_tensors_close(unmasked, ones_masked, atol=1e-5, msg="attention_mask=None diverged from all-ones mask.")
+
+    def test_audioldm2_batched_prompts_different_padding_lengths(self):
+        pipe = self.get_pipeline().to(torch_device)
+        pipe.text_encoder.eval()
+        pipe.text_encoder_2.eval()
+        pipe.projection_model.eval()
+        pipe.language_model.eval()
+
+        prompts = [
+            "cat",
+            "A hammer hitting a wooden surface",
+            "A loud thunderstorm with heavy rain falling on a tin roof in the middle of the night",
+        ]
+        token_lengths = (
+            pipe.tokenizer_2(prompts, padding=True, truncation=True, return_tensors="pt")
+            .attention_mask.sum(dim=1)
+            .tolist()
+        )
+        assert len(set(token_lengths)) == len(prompts)
+
+        with torch.no_grad():
+            _, _, batched_gen = pipe.encode_prompt(
+                prompt=prompts,
+                device=torch_device,
+                num_waveforms_per_prompt=1,
+                do_classifier_free_guidance=True,
+            )
+            batched_neg, batched_pos = batched_gen.chunk(2)
+
+            for i, prompt in enumerate(prompts):
+                _, _, single_gen = pipe.encode_prompt(
+                    prompt=prompt,
+                    device=torch_device,
+                    num_waveforms_per_prompt=1,
+                    do_classifier_free_guidance=True,
+                )
+                single_neg, single_pos = single_gen.chunk(2)
+                assert_tensors_close(
+                    batched_pos[i : i + 1],
+                    single_pos,
+                    atol=1e-4,
+                    msg=f"Batched prompt {i} generated embeddings diverged from single.",
+                )
+                assert_tensors_close(
+                    batched_neg[i : i + 1],
+                    single_neg,
+                    atol=1e-4,
+                    msg=f"Batched negative prompt {i} generated embeddings diverged from single.",
+                )
 
 
 class TestAudioLDM2PipelineMemory(AudioLDM2PipelineTesterConfig, MemoryTesterMixin):
