@@ -118,7 +118,7 @@ image
 如需为本库做出贡献，请参阅[贡献指南](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution)。
 如果使用 AI 智能体，请先引导其阅读 [`.ai/`](https://github.com/huggingface/diffusers/tree/main/.ai) 中的项目规范（可通过 `claude plugin marketplace add huggingface/diffusers` 作为插件安装，或通过 `diffusers-cli skills add <name>` 逐个安装技能）—— 详见[使用 AI 智能体编程](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution#coding-with-ai-agents)。
 可以浏览 [Issues](https://github.com/huggingface/diffusers/issues) 寻找感兴趣的任务来为本库做出贡献。
-- 查看 [contributions-welcome](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3Acontributions-welcome) 获取期待社区协助的问题列表
+- 查看 [Good first issues](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) 获取期待社区协助的问题列表
 - 查看 [New model/pipeline](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+pipeline%2Fmodel%22) 贡献全新的扩散模型或扩散管线
 - 查看 [New scheduler](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+scheduler%22)
 
