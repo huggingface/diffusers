@@ -197,6 +197,7 @@ MODULAR_PIPELINE_MAPPING = OrderedDict(
         ("flux3", _create_default_map_fn("Flux3ModularPipeline")),
         ("flux3-distilled", _create_default_map_fn("Flux3DistilledModularPipeline")),
         ("ideogram4", _create_default_map_fn("Ideogram4ModularPipeline")),
+        ("ideogram4_6", _create_default_map_fn("Ideogram46ModularPipeline")),
         ("krea2", _krea2_map_fn),
         ("qwenimage", _create_default_map_fn("QwenImageModularPipeline")),
         ("qwenimage-edit", _create_default_map_fn("QwenImageEditModularPipeline")),
