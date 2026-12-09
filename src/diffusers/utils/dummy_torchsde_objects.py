@@ -3,30 +3,30 @@ from ..utils import DummyObject, requires_backends
 
 
 class CosineDPMSolverMultistepScheduler(metaclass=DummyObject):
-    _backends = ["torch", "torchsde"]
+    _backends = ["torchsde"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "torchsde"])
+        requires_backends(self, ["torchsde"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "torchsde"])
+        requires_backends(cls, ["torchsde"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "torchsde"])
+        requires_backends(cls, ["torchsde"])
 
 
 class DPMSolverSDEScheduler(metaclass=DummyObject):
-    _backends = ["torch", "torchsde"]
+    _backends = ["torchsde"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "torchsde"])
+        requires_backends(self, ["torchsde"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "torchsde"])
+        requires_backends(cls, ["torchsde"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "torchsde"])
+        requires_backends(cls, ["torchsde"])

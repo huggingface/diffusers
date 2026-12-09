@@ -3,5865 +3,5865 @@ from ..utils import DummyObject, requires_backends
 
 
 class AnimaAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnimaModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Cosmos3DistilledBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Cosmos3DistilledModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Cosmos3OmniBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Cosmos3OmniModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class EchoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class EchoModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ErnieImageAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ErnieImageModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2AutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2KleinAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2KleinBaseAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2KleinBaseModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2KleinModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux3AutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux3DistilledAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux3DistilledModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux3ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxKontextAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxKontextModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HeliosAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HeliosModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HeliosPyramidAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HeliosPyramidDistilledAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HeliosPyramidDistilledModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HeliosPyramidModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanVideo15AutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanVideo15ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Ideogram4AutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Ideogram4ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyS2VAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyS2VDistilledAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyS2VDistilledModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyS2VModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Krea2AutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Krea2ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Krea2TurboAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Krea2TurboModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2AutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX25AutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX25ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTXAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTXModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MiniMaxH3Blocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MiniMaxH3ImageBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MiniMaxH3ImageModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MiniMaxH3ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MiniMaxMusic3Blocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MiniMaxMusic3ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PAN2Blocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PAN2ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PAN2SafetyChecker(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PH3ImageBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PH3ImageModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PikaH3FlexBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PikaH3FlexModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PImageOSSBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PImageOSSModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImage21AutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImage21ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImage21TurboAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImage21TurboModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageEditAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageEditModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageEditPlusAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageEditPlusModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageLayeredAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageLayeredModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusion3AutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusion3ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Wan22Blocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Wan22Image2VideoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Wan22Image2VideoModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Wan22ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Wan22VaceBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Wan22VaceModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanAnimate2Blocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanAnimate2DistilledBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanAnimate2DistilledModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanAnimate2ModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanImage2VideoAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanImage2VideoModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ZImageAutoBlocks(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ZImageModularPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AceStepPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AllegroPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AltDiffusionImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AltDiffusionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AmusedImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AmusedInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AmusedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnimateDiffControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnimateDiffPAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnimateDiffPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnimateDiffSDXLPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnimateDiffSparseControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnimateDiffVideoToVideoControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnimateDiffVideoToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnyFlowFARPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AnyFlowPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AudioLDM2Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AudioLDMPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class AuraFlowPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class BriaFibo2Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class BriaFiboEditPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class BriaFiboPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class BriaPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ChromaImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ChromaInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ChromaPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ChronoEditPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CogVideoXFunControlPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CogVideoXImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CogVideoXPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CogVideoXVideoToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CogView3PlusPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CogView4ControlPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CogView4Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ConsisIDPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Cosmos2_5_PredictBasePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Cosmos2_5_TransferPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Cosmos2TextToImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Cosmos2VideoToWorldPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Cosmos3OmniPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CosmosActionCondition(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CosmosTextToWorldPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CosmosVideoToWorldPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class CycleDiffusionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class DiffusionGemmaPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class DiffusionGemmaPipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class DreamLiteMobilePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class DreamLitePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class DreamLitePipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class EasyAnimateControlPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class EasyAnimateInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class EasyAnimatePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ErnieImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2KleinInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2KleinKVPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2KleinPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Flux2Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxControlImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxControlInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxControlNetImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxControlNetInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxControlPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxFillPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxKontextInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxKontextPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class FluxPriorReduxPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class GlmImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HeliosPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HeliosPyramidPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HiDreamImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanDiTControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanDiTPAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanDiTPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanImageRefinerPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanSkyreelsImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanVideo15ImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanVideo15Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanVideoFramepackPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanVideoImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class HunyuanVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class I2VGenXLPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Ideogram4Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Ideogram4PromptEnhancerHead(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class IFImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class IFImg2ImgSuperResolutionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class IFInpaintingPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class IFInpaintingSuperResolutionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class IFPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class IFSuperResolutionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ImageTextPipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class JoyImageEditPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class JoyImageEditPipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class JoyImageEditPlusPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class JoyImageEditPlusPipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky3Img2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky3Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky5I2IPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky5I2VPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky5T2IPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky5T2VPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky6SRPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky6SRPipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky6TI2VAPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Kandinsky6TI2VAPipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyCombinedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyImg2ImgCombinedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyInpaintCombinedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyPriorPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22CombinedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22ControlnetImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22ControlnetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22Img2ImgCombinedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22Img2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22InpaintCombinedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22InpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22PriorEmb2EmbPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class KandinskyV22PriorPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Krea2Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LatentConsistencyModelImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LatentConsistencyModelPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LattePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LDMTextToImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LEditsPPPipelineStableDiffusion(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LEditsPPPipelineStableDiffusionXL(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LLaDA2Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LLaDA2PipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LongCatAudioDiTPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LongCatImageEditPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LongCatImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2ConditionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2DFRPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2DFRPipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2DFRTemporalRefinePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2HDRPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2ImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2InContextPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2LatentUpsamplePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTX2VideoDiffusionDecodePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTXConditionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTXI2VLongMultiPromptPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTXImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTXLatentUpsamplePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LTXPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LucyEditPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class Lumina2Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class LuminaPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MarigoldDepthPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MarigoldIntrinsicsPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MarigoldNormalsPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MochiPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MotifVideoImage2VideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MotifVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MotifVideoPipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class MusicLDMPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class NucleusMoEImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class OmniGenPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class OvisImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PaintByExamplePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PIAPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PixArtAlphaPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PixArtSigmaPAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PixArtSigmaPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PRXPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class PRXPixelPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImage21Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageControlNetInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageEditInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageEditPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageEditPlusPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImageLayeredPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class QwenImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaPAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaSprintImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaSprintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaWMLTX2Refiner(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaWMPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SanaWMPipelineOutput(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SemanticStableDiffusionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ShapEImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ShapEPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SkyReelsV2DiffusionForcingImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SkyReelsV2DiffusionForcingPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SkyReelsV2DiffusionForcingVideoToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SkyReelsV2ImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class SkyReelsV2Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableAudio3AudioToAudioPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableAudio3InpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableAudio3Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableAudioPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableCascadeCombinedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableCascadeDecoderPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableCascadePriorPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusion3ControlNetInpaintingPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusion3ControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusion3Img2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusion3InpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusion3PAGImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusion3PAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusion3Pipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionAdapterPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionAttendAndExcitePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionControlNetImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionControlNetInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionControlNetPAGInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionControlNetPAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionControlNetXSPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionDepth2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionDiffEditPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionGLIGENPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionGLIGENTextImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionImageVariationPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionInpaintPipelineLegacy(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionInstructPix2PixPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionLatentUpscalePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionLDM3DPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionModelEditingPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionPAGImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionPAGInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionPAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionPanoramaPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionParadigmsPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionPipelineSafe(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionPix2PixZeroPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionSAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionUpscalePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLAdapterPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLControlNetImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLControlNetInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLControlNetPAGImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLControlNetPAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLControlNetUnionImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLControlNetUnionInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLControlNetUnionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLControlNetXSPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLInstructPix2PixPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLPAGImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLPAGInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLPAGPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableDiffusionXLPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableUnCLIPImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableUnCLIPPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class StableVideoDiffusionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class TextToVideoSDPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class TextToVideoZeroPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class TextToVideoZeroSDXLPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class UnCLIPImageVariationPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class UnCLIPPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class UniDiffuserModel(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class UniDiffuserPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class UniDiffuserTextDecoder(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class VersatileDiffusionDualGuidedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class VersatileDiffusionImageVariationPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class VersatileDiffusionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class VersatileDiffusionTextToImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class VideoToVideoSDPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class VisualClozeGenerationPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class VisualClozePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class VQDiffusionPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanAnimatePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanImageToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanVACEPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WanVideoToVideoPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WuerstchenCombinedPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WuerstchenDecoderPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class WuerstchenPriorPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ZImageControlNetInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ZImageControlNetPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ZImageImg2ImgPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ZImageInpaintPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ZImageOmniPipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
 
 class ZImagePipeline(metaclass=DummyObject):
-    _backends = ["torch", "transformers"]
+    _backends = ["transformers"]
 
     def __init__(self, *args, **kwargs):
-        requires_backends(self, ["torch", "transformers"])
+        requires_backends(self, ["transformers"])
 
     @classmethod
     def from_config(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
-        requires_backends(cls, ["torch", "transformers"])
+        requires_backends(cls, ["transformers"])

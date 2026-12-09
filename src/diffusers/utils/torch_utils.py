@@ -22,9 +22,11 @@ import itertools
 import os
 from typing import Callable, ParamSpec, TypeVar
 
+import torch
+from torch.fft import fftn, fftshift, ifftn, ifftshift
+
 from . import logging
 from .import_utils import (
-    is_torch_available,
     is_torch_neuronx_available,
     is_torch_version,
 )
@@ -34,14 +36,10 @@ T = TypeVar("T")
 P = ParamSpec("P")
 
 
-if is_torch_available():
-    import torch
-    from torch.fft import fftn, fftshift, ifftn, ifftshift
-
-    _FP64_UNSUPPORTED_DEVICES = frozenset({"mps", "npu", "neuron"})
-    _INT64_UNSUPPORTED_DEVICES = frozenset({"mps", "npu", "neuron"})
-    _DTYPE_DOWNCAST = {torch.float64: torch.float32, torch.int64: torch.int32}
-    _DTYPE_UNSUPPORTED_DEVICES = {torch.float64: _FP64_UNSUPPORTED_DEVICES, torch.int64: _INT64_UNSUPPORTED_DEVICES}
+_FP64_UNSUPPORTED_DEVICES = frozenset({"mps", "npu", "neuron"})
+_INT64_UNSUPPORTED_DEVICES = frozenset({"mps", "npu", "neuron"})
+_DTYPE_DOWNCAST = {torch.float64: torch.float32, torch.int64: torch.int32}
+_DTYPE_UNSUPPORTED_DEVICES = {torch.float64: _FP64_UNSUPPORTED_DEVICES, torch.int64: _INT64_UNSUPPORTED_DEVICES}
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
@@ -409,5 +407,4 @@ def lru_cache_unless_export(maxsize=128, typed=False):
     return outer_wrapper
 
 
-if is_torch_available():
-    torch_device = get_device()
+torch_device = get_device()

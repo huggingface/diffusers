@@ -20,7 +20,6 @@ from ...dependency_versions_table import deps
 from ...utils import (
     get_module_from_name,
     is_entropack_available,
-    is_torch_available,
     logging,
 )
 from ..base import DiffusersQuantizer
@@ -30,9 +29,8 @@ if TYPE_CHECKING:
     from ...models.modeling_utils import ModelMixin
 
 
-if is_torch_available():
-    import torch
-    import torch.nn as nn
+import torch
+import torch.nn as nn
 
 
 logger = logging.get_logger(__name__)

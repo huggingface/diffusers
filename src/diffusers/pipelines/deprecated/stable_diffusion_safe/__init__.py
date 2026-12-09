@@ -12,7 +12,6 @@ from ....utils import (
     OptionalDependencyNotAvailable,
     _LazyModule,
     get_objects_from_module,
-    is_torch_available,
     is_transformers_available,
 )
 
@@ -56,12 +55,12 @@ _import_structure = {}
 _additional_imports.update({"SafetyConfig": SafetyConfig})
 
 try:
-    if not (is_transformers_available() and is_torch_available()):
+    if not is_transformers_available():
         raise OptionalDependencyNotAvailable()
 except OptionalDependencyNotAvailable:
-    from ....utils import dummy_torch_and_transformers_objects
+    from ....utils import dummy_transformers_objects
 
-    _dummy_objects.update(get_objects_from_module(dummy_torch_and_transformers_objects))
+    _dummy_objects.update(get_objects_from_module(dummy_transformers_objects))
 else:
     _import_structure.update(
         {
@@ -74,10 +73,10 @@ else:
 
 if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     try:
-        if not (is_transformers_available() and is_torch_available()):
+        if not is_transformers_available():
             raise OptionalDependencyNotAvailable()
     except OptionalDependencyNotAvailable:
-        from ....utils.dummy_torch_and_transformers_objects import *
+        from ....utils.dummy_transformers_objects import *
     else:
         from .pipeline_output import StableDiffusionSafePipelineOutput
         from .pipeline_stable_diffusion_safe import StableDiffusionPipelineSafe

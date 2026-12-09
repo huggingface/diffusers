@@ -23,13 +23,14 @@ import re
 import types
 from typing import TYPE_CHECKING, Any
 
+import torch
+import torch.nn as nn
 from packaging import version
 
 from ...dependency_versions_table import deps
 from ...utils import (
     get_module_from_name,
     is_safetensors_available,
-    is_torch_available,
     is_torchao_available,
     is_torchao_version,
     logging,
@@ -46,10 +47,6 @@ if TYPE_CHECKING:
 if is_safetensors_available():
     from safetensors import safe_open
 
-
-if is_torch_available():
-    import torch
-    import torch.nn as nn
 
 if is_torchao_available():
     from torchao.quantization import FqnToConfig, quantize_
@@ -98,7 +95,7 @@ def _update_torch_safe_globals():
         torch.serialization.add_safe_globals(safe_globals=safe_globals)
 
 
-if is_torch_available() and is_torchao_available():
+if is_torchao_available():
     _update_torch_safe_globals()
 
 

@@ -20,29 +20,24 @@ import json
 from typing import Literal, cast
 
 import requests
-
-from .deprecation_utils import deprecate
-from .import_utils import is_safetensors_available, is_torch_available
-
-
-if is_torch_available():
-    import torch
-
-    from ..image_processor import VaeImageProcessor
-    from ..video_processor import VideoProcessor
-
-    if is_safetensors_available():
-        import safetensors.torch
-
-    DTYPE_MAP = {
-        "float16": torch.float16,
-        "float32": torch.float32,
-        "bfloat16": torch.bfloat16,
-        "uint8": torch.uint8,
-    }
-
-
+import torch
 from PIL import Image
+
+from ..image_processor import VaeImageProcessor
+from ..video_processor import VideoProcessor
+from .deprecation_utils import deprecate
+from .import_utils import is_safetensors_available
+
+
+if is_safetensors_available():
+    import safetensors.torch
+
+DTYPE_MAP = {
+    "float16": torch.float16,
+    "float32": torch.float32,
+    "bfloat16": torch.bfloat16,
+    "uint8": torch.uint8,
+}
 
 
 def detect_image_type(data: bytes) -> str:

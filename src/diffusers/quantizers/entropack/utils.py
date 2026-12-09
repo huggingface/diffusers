@@ -16,16 +16,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ...utils import is_entropack_available, is_torch_available, logging
+from ...utils import is_entropack_available, logging
 
 
 if TYPE_CHECKING:
     from ...models.modeling_utils import ModelMixin
 
 
-if is_torch_available():
-    import torch
-    import torch.nn as nn
+import torch
+import torch.nn as nn
 
 
 if is_entropack_available():

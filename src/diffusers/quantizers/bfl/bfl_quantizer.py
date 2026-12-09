@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from ...utils import get_module_from_name, is_accelerate_available, is_torch_available
+from ...utils import get_module_from_name, is_accelerate_available
 from ..base import DiffusersQuantizer
 
 
@@ -24,18 +24,17 @@ if TYPE_CHECKING:
     from ...models.modeling_utils import ModelMixin
 
 
-if is_torch_available():
-    import torch
-    import torch.nn as nn
+import torch
+import torch.nn as nn
 
-    from .utils import (
-        BFLFP8RLinear,
-        BFLNVFP4Linear,
-        BFLQuantizedParameter,
-        _dequantize_bfl_and_restore_linear,
-        _dequantize_weight,
-        _replace_with_bfl_linear,
-    )
+from .utils import (
+    BFLFP8RLinear,
+    BFLNVFP4Linear,
+    BFLQuantizedParameter,
+    _dequantize_bfl_and_restore_linear,
+    _dequantize_weight,
+    _replace_with_bfl_linear,
+)
 
 
 class BFLQuantizer(DiffusersQuantizer):

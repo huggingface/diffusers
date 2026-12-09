@@ -19,18 +19,16 @@ import collections
 import functools
 import importlib
 
+import torch
 from packaging import version
 
 from ..dependency_versions_table import deps
 from . import logging
-from .import_utils import is_peft_available, is_torch_available
+from .import_utils import is_peft_available
 from .torch_utils import empty_device_cache
 
 
 logger = logging.get_logger(__name__)
-
-if is_torch_available():
-    import torch
 
 
 def recurse_remove_peft_layers(model):
