@@ -29,7 +29,7 @@ from ...models.transformers.transformer_glm_image import GlmImageKVCache
 from ...pipelines.pipeline_utils import DiffusionPipeline
 from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import is_torch_xla_available, is_transformers_version, logging, replace_example_docstring
-from ...utils.torch_utils import randn_tensor
+from ...utils.torch_utils import TorchDeviceBackend, randn_tensor
 from .pipeline_output import GlmImagePipelineOutput
 
 
@@ -434,8 +434,8 @@ class GlmImagePipeline(DiffusionPipeline):
         if generator is not None:
             seed = generator.initial_seed()
             torch.manual_seed(seed)
-            if device is not None and device.type == "cuda":
-                torch.cuda.manual_seed(seed)
+            if device is not None:
+                TorchDeviceBackend(device).manual_seed(seed)
         outputs = self.vision_language_encoder.generate(
             **inputs,
             max_new_tokens=max_new_tokens,

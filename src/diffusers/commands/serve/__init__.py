@@ -38,6 +38,7 @@ import torch
 from huggingface_hub.cli._output import out
 
 from ...utils import BaseOutput, logging
+from ...utils.torch_utils import TorchDeviceBackend, get_device
 from .. import BaseDiffusersCLICommand
 from ..run import _add_loading_arguments, _add_optimization_arguments, _duration_to_seconds, _require_model
 from .remote import add_remote_arguments, serve_remote
@@ -314,10 +315,10 @@ class ServeCommand(BaseDiffusersCLICommand):
             raise SystemExit(
                 "--device-map does not apply with --data-parallel: each copy of the pipeline is loaded on its own GPU."
             )
-        if args.data_parallel > 1 and not args.remote and torch.cuda.device_count() < args.data_parallel:
+        if args.data_parallel > 1 and not args.remote and TorchDeviceBackend().device_count() < args.data_parallel:
             raise SystemExit(
                 f"--data-parallel {args.data_parallel} needs {args.data_parallel} GPUs, but "
-                f"{torch.cuda.device_count()} are visible."
+                f"{TorchDeviceBackend().device_count()} are visible."
             )
 
         if args.remote:
@@ -362,7 +363,7 @@ class ServeCommand(BaseDiffusersCLICommand):
             backends = []
             for index in range(args.data_parallel):
                 replica_args = copy.copy(args)
-                replica_args.device_map = f"cuda:{index}"
+                replica_args.device_map = f"{get_device()}:{index}"
                 backends.append(DiffusersBackend(replica_args, manifest))
         else:
             backends = [DiffusersBackend(args, manifest)]

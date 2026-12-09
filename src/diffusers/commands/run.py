@@ -366,11 +366,11 @@ def _resolve_device_map(raw: str | None) -> str | dict:
     `"cuda:1"`, `"cpu"`, `"mps"`). Auto-detects when `raw is None`, pinning to `cuda:$LOCAL_RANK` under torchrun.
     """
     if raw is None:
-        if torch_device == "cuda":
+        if torch_device in ("cuda", "xpu"):
             local_rank = os.environ.get("LOCAL_RANK")
             if local_rank is not None:
-                torch.cuda.set_device(int(local_rank))
-                return f"cuda:{local_rank}"
+                torch.get_device_module(torch_device).set_device(int(local_rank))
+                return f"{torch_device}:{local_rank}"
         return torch_device
 
     if raw.strip().startswith("{"):
@@ -446,7 +446,8 @@ def _enable_context_parallel(pipeline: Any) -> None:
     if not torch.distributed.is_initialized():
         # Hybrid backend: ulysses_anything's per-rank size coordination wants Gloo on CPU
         # (avoids H2D/D2H for a tiny int tensor); the main attention all-to-all stays on NCCL.
-        torch.distributed.init_process_group(backend="cpu:gloo,cuda:nccl")
+        device_backend = "xccl" if torch_device == "xpu" else "nccl"
+        torch.distributed.init_process_group(backend=f"cpu:gloo,{torch_device}:{device_backend}")
 
     transformer = getattr(pipeline, "transformer", None)
     if transformer is None or not hasattr(transformer, "enable_parallelism"):

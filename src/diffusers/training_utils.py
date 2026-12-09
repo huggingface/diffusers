@@ -74,6 +74,8 @@ def set_seed(seed: int):
     torch.manual_seed(seed)
     if is_torch_npu_available():
         torch.npu.manual_seed_all(seed)
+    elif torch.xpu.is_available():
+        torch.xpu.manual_seed_all(seed)
     else:
         torch.cuda.manual_seed_all(seed)
         # ^^ safe to call this function even if cuda is not available

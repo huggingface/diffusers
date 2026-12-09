@@ -312,6 +312,8 @@ class BnB4BitDiffusersQuantizer(DiffusersQuantizer):
             )
             if torch.xpu.is_available():
                 model.to(torch.xpu.current_device())
+            elif torch.mps.is_available():
+                model.to("mps")
             else:
                 model.to(torch.cuda.current_device())
 

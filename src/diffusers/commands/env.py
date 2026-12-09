@@ -72,12 +72,12 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
             safetensors_version = safetensors.__version__
 
         pt_version = "not installed"
-        pt_cuda_available = "NA"
+        pt_accelerator_available = "NA"
         if is_torch_available():
             import torch
 
             pt_version = torch.__version__
-            pt_cuda_available = torch.cuda.is_available()
+            pt_accelerator_available = torch.accelerator.is_available()
 
         transformers_version = "not installed"
         if is_transformers_available():
@@ -178,7 +178,7 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
             "Platform": platform_info,
             "Running on Google Colab?": is_google_colab_str,
             "Python version": platform.python_version(),
-            "PyTorch version (GPU?)": f"{pt_version} ({pt_cuda_available})",
+            "PyTorch version (GPU?)": f"{pt_version} ({pt_accelerator_available})",
             "Huggingface_hub version": hub_version,
             "Transformers version": transformers_version,
             "Accelerate version": accelerate_version,

@@ -24,7 +24,7 @@ from ...models import AutoencoderKLWan, WanAnimate2Transformer3DModel
 from ...models.transformers.transformer_wan_animate_2 import WanAnimate2KVCache
 from ...schedulers.scheduling_utils import SchedulerMixin
 from ...utils import logging
-from ...utils.torch_utils import randn_tensor
+from ...utils.torch_utils import empty_device_cache, randn_tensor
 from ..modular_pipeline import BlockState, LoopSequentialPipelineBlocks, ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
 from .encoders import encode_vae, get_i2v_mask
@@ -688,7 +688,7 @@ class WanAnimate2SegmentDecodeStep(ModularPipelineBlocks):
         block_state.kv_cache.clear()
         block_state.kv_cache = None
         block_state.latents = None
-        torch.cuda.empty_cache()
+        empty_device_cache()
 
         return components, block_state
 
