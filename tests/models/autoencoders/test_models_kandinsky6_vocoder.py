@@ -102,6 +102,12 @@ class TestMMAudioVocoderMemory(MMAudioVocoderTesterConfig, MemoryTesterMixin):
     def test_group_offloading_with_disk(self, tmp_path, record_stream, offload_type):
         super().test_group_offloading_with_disk(tmp_path, record_stream, offload_type)
 
+    @pytest.mark.parametrize(
+        "offload_type", [pytest.param("block_level", marks=NESTED_UPSAMPLER_OFFLOAD), "leaf_level"]
+    )
+    def test_group_offloading_low_cpu_mem_usage_with_stream(self, base_model_output, offload_type):
+        super().test_group_offloading_low_cpu_mem_usage_with_stream(base_model_output, offload_type)
+
 
 class TestMMAudioVocoderTorchCompile(MMAudioVocoderTesterConfig, TorchCompileTesterMixin):
     @pytest.mark.xfail(

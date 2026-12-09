@@ -287,6 +287,43 @@ class GroupOffloadTesterMixin(BaseModelOutputMixin):
         )
 
     @require_group_offload_support
+    @pytest.mark.parametrize("offload_type", ["block_level", "leaf_level"])
+    @torch.no_grad()
+    def test_group_offloading_low_cpu_mem_usage_with_stream(self, base_model_output, offload_type, atol=1e-5, rtol=0):
+        torch.manual_seed(0)
+        init_dict = self.get_init_dict()
+        inputs_dict = self.get_dummy_inputs()
+        model = self.model_class(**init_dict)
+        model.eval()
+        cpu_data_ptrs = {name: param.data_ptr() for name, param in model.named_parameters()}
+
+        group_offload_kwargs = {"num_blocks_per_group": 1} if offload_type == "block_level" else {}
+        model.enable_group_offload(
+            torch_device,
+            offload_type=offload_type,
+            use_stream=True,
+            record_stream=True,
+            low_cpu_mem_usage=True,
+            **group_offload_kwargs,
+        )
+        for _ in range(2):
+            reseed_generator_input(model, inputs_dict)
+            output = model(**inputs_dict)[0]
+            assert_tensors_close(
+                base_model_output,
+                output,
+                atol=atol,
+                rtol=rtol,
+                msg=f"Output should match with {offload_type} offloading with low_cpu_mem_usage and stream",
+            )
+
+        # Offloading must restore the original CPU tensors, not copy the weights back or pin them.
+        for name, param in model.named_parameters():
+            assert param.device.type == "cpu", f"{name} is not offloaded"
+            assert param.data_ptr() == cpu_data_ptrs[name], f"{name} no longer uses its original CPU storage"
+            assert not param.is_pinned(), f"{name} was pinned"
+
+    @require_group_offload_support
     @pytest.mark.parametrize("record_stream", [False, True])
     @pytest.mark.parametrize("offload_type", ["block_level", "leaf_level"])
     @torch.no_grad()
