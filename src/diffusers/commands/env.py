@@ -178,7 +178,7 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
             "Platform": platform_info,
             "Running on Google Colab?": is_google_colab_str,
             "Python version": platform.python_version(),
-            "PyTorch version (GPU?)": f"{pt_version} ({pt_accelerator_available})",
+            "PyTorch version (accelerator?)": f"{pt_version} ({pt_accelerator_available})",
             "Huggingface_hub version": hub_version,
             "Transformers version": transformers_version,
             "Accelerate version": accelerate_version,
@@ -187,7 +187,7 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
             "Safetensors version": safetensors_version,
             "xFormers version": xformers_version,
             "Accelerator": accelerator,
-            "Using GPU in script?": "<fill in>",
+            "Using accelerator in script?": "<fill in>",
             "Using distributed or parallel set-up in script?": "<fill in>",
         }
 

@@ -369,7 +369,7 @@ def _resolve_device_map(raw: str | None) -> str | dict:
         if torch_device in ("cuda", "xpu"):
             local_rank = os.environ.get("LOCAL_RANK")
             if local_rank is not None:
-                torch.get_device_module(torch_device).set_device(int(local_rank))
+                torch.accelerator.set_device_index(int(local_rank))
                 return f"{torch_device}:{local_rank}"
         return torch_device
 
