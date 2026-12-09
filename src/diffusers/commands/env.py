@@ -131,6 +131,22 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
                     accelerator = out_str.strip()
             except FileNotFoundError:
                 pass
+
+            if accelerator == "NA":
+                try:
+                    sp = subprocess.Popen(
+                        ["xpu-smi", "discovery", "--dump", "2,16"],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    out_str, _ = sp.communicate()
+                    # drop the CSV header line
+                    out_str = out_str.decode("utf-8").partition("\n")[2]
+
+                    if len(out_str) > 0:
+                        accelerator = out_str.strip()
+                except FileNotFoundError:
+                    pass
         elif platform.system() == "Darwin":  # Mac OS
             try:
                 sp = subprocess.Popen(
