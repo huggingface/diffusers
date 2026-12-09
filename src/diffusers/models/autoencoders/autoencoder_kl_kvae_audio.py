@@ -249,7 +249,9 @@ class KVAEAudioAttention(nn.Module, AttentionModuleMixin):
 class AutoencoderKLKVAEAudio(ModelMixin, AttentionMixin, AutoencoderMixin, ConfigMixin):
     r"""
     A 1D convolutional autoencoder for encoding raw audio waveforms into continuous latents and decoding them back into
-    waveforms. Introduced in [KVAE-Audio](https://huggingface.co/kandinskylab/KVAE-Audio).
+    waveforms. [KVAE-Audio](https://huggingface.co/kandinskylab/KVAE-Audio) is the mono checkpoint and has 64 latent
+    channels. [KVAE-Audio-Stereo](https://huggingface.co/kandinskylab/KVAE-Audio-Stereo) is the stereo checkpoint and
+    has 128 latent channels.
 
     This model inherits from [`ModelMixin`]. Check the superclass documentation for it's generic methods implemented
     for all models (such as downloading or saving).
@@ -270,7 +272,7 @@ class AutoencoderKLKVAEAudio(ModelMixin, AttentionMixin, AutoencoderMixin, Confi
         sample_rate (`int`, *optional*, defaults to 48000):
             The sampling rate, in Hz, that the model was trained on.
         num_channels (`int`, *optional*, defaults to 1):
-            Number of channels in the audio data (1 for mono).
+            Number of channels in the audio data (1 for mono, 2 for stereo).
         attn_num_heads (`int`, *optional*, defaults to 8):
             Number of heads in the self-attention block applied to the encoder output.
     """
