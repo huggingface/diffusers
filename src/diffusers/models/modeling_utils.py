@@ -1014,8 +1014,8 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
 
         > [!TIP] > To use private or [gated models](https://huggingface.co/docs/hub/models-gated#gated-models), log-in
         with `hf > auth login`. You can also activate the special >
-        ["offline-mode"](https://huggingface.co/docs/diffusers/installation#cache) to use this method in a >
-        firewalled environment.
+        ["offline-mode"](https://huggingface.co/docs/diffusers/installation#cache) to use this method in a > firewalled
+        environment.
 
         Example:
 
