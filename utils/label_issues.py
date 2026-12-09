@@ -53,8 +53,8 @@ Feature labels:
 - torchao: Related to torchao quantization backend
 - bitsandbytes: Related to bitsandbytes quantization backend
 
-Priority labels (bugs only, and never for training or documentation issues; apply one only when the issue gives \
-clear evidence for it; when the evidence does not clearly support a level, choose the lower one or none):
+Priority labels (bugs only, and never for training or documentation issues; apply one only when the evidence for \
+it is clear; when unsure, do not apply it):
 - user-facing: the reporter ran into the problem while doing a real task with the library, such as generating an \
 image or video, or loading a checkpoint or LoRA.
   Evidence for: a real checkpoint or LoRA is named; a traceback or output from an actual run; output images; a \
@@ -66,31 +66,23 @@ A checkpoint made for testing is not real, for example `hf-internal-testing/tiny
 weights.
   Note: a reproduction with random tensors or a dummy checkpoint is fine as additional information, next to a \
 failure shown with a real checkpoint. It does not replace one.
-  A user-facing bug gets exactly one of these three labels, listed from highest to lowest priority:
-  - "user-facing: official-example": the reporter ran an example we provide, without changes: a snippet from the \
-diffusers docs, a pipeline docstring example, or the usage snippet on a model card.
-  - "user-facing: common": the reporter's own code, with a setup that many users would run.
-  - "user-facing: less-common": the reporter's own code, with a setup that few users would run, such as a rarely \
-used config option or an unusual combination of components or arguments. Use your own knowledge and judgement. \
-For example, a pipeline usually comes with a recommended dtype, so running a bfloat16 model in float16 is less \
-common.
 - regression: something that worked in an earlier version no longer works. Evidence: the issue says it used to \
 work, names the version it last worked in, or names the commit or PR that changed the behavior. A failing \
-example on its own is not a regression, since it may never have worked. Use this together with a user-facing \
-label, or on its own.
+example on its own is not a regression, since it may never have worked. Use this together with user-facing, or on \
+its own.
 
 Additional rules:
 - If the issue is a bug and does not contain a Python code block (``` delimited) that reproduces the issue, include the label "needs-code-example".
 - If the issue is a bug and says the problem came up in real use, for example in a Context section, but its \
 reproduction only uses random weights, toy configs or made-up inputs, include the label "needs-real-example" and \
-do not apply a user-facing label. Describing the real run in words does not count as showing it.
+do not apply user-facing. Describing the real run in words does not count as showing it.
 
 Respond with ONLY a JSON object with two fields:
 - "labels": a list of label strings from the categories above
 - "reason": one sentence on why you applied or did not apply the priority labels.
 
 Example: {"labels": ["feature-request", "pipelines"], "reason": "Not a bug."}
-Example: {"labels": ["bug", "lora", "user-facing: common"], "reason": "Loading a named LoRA fails with a traceback \
+Example: {"labels": ["bug", "lora", "user-facing"], "reason": "Loading a named LoRA fails with a traceback \
 from a real run."}
 
 No other text."""
@@ -123,14 +115,11 @@ VALID_LABELS = {
     "needs-code-example",
     "needs-real-example",
     "needs-env-info",
-    "user-facing: official-example",
-    "user-facing: common",
-    "user-facing: less-common",
+    "user-facing",
     "regression",
 }
 
-USER_FACING_LABELS = {"user-facing: official-example", "user-facing: common", "user-facing: less-common"}
-PRIORITY_LABELS = USER_FACING_LABELS | {"regression"}
+PRIORITY_LABELS = {"user-facing", "regression"}
 
 
 def get_reporter_summary(login):
@@ -204,9 +193,9 @@ def main():
         labels = [l for l in result["labels"] if l in VALID_LABELS]
         if "bug" not in labels or "training" in labels or "documentation" in labels:
             labels = [l for l in labels if l not in PRIORITY_LABELS and l != "needs-real-example"]
-        # The priority level waits until the reporter shows the failure with a real checkpoint.
+        # The user-facing label waits until the reporter shows the failure with a real checkpoint.
         if "needs-real-example" in labels:
-            labels = [l for l in labels if l not in USER_FACING_LABELS]
+            labels = [l for l in labels if l != "user-facing"]
         print(result.get("reason"), file=sys.stderr)
 
         if "bug" in labels and "Diffusers version:" not in body:
