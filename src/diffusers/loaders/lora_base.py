@@ -46,7 +46,7 @@ from ..utils import (
     set_weights_and_activate_adapters,
 )
 from ..utils.peft_utils import _create_lora_config
-from ..utils.state_dict_utils import _load_sft_file_metadata, _load_sft_state_dict_metadata
+from ..utils.state_dict_utils import _TorchStateDict
 
 
 if is_transformers_available():
@@ -194,29 +194,21 @@ def _remove_text_encoder_monkey_patch(text_encoder):
         text_encoder._hf_peft_config_loaded = None
 
 
-def _fetch_state_dict(
-    pretrained_model_name_or_path_or_dict,
-    weight_name,
-    use_safetensors,
-    local_files_only,
-    cache_dir,
-    force_download,
-    proxies,
-    token,
-    revision,
-    subfolder,
-    user_agent,
-    allow_pickle,
-    metadata=None,
-    return_file_metadata=False,
-):
-    """
-    `metadata` is diffusers' own LoRA adapter metadata, parsed out of the file's `__metadata__`. With
-    `return_file_metadata`, that `__metadata__` is returned in full as a third element. It is `None` whenever the
-    weights did not come from a safetensors file — a state dict passed in memory, or a pickled checkpoint — since there
-    is nowhere else for a header to live.
-    """
-    file_metadata = None
+def _fetch_state_dict(pretrained_model_name_or_path_or_dict, load_kwargs):
+    weight_name = load_kwargs.get("weight_name")
+    use_safetensors = load_kwargs.get("use_safetensors")
+    allow_pickle = use_safetensors is None
+    if use_safetensors is None:
+        use_safetensors = True
+
+    local_files_only = load_kwargs.get("local_files_only")
+    cache_dir = load_kwargs.get("cache_dir")
+    force_download = load_kwargs.get("force_download", False)
+    proxies = load_kwargs.get("proxies")
+    token = load_kwargs.get("token")
+    revision = load_kwargs.get("revision")
+    subfolder = load_kwargs.get("subfolder")
+    user_agent = {"file_type": "attn_procs_weights", "framework": "pytorch"}
     model_file = None
     if not isinstance(pretrained_model_name_or_path_or_dict, dict):
         # Let's first try to load .safetensors weights
@@ -245,18 +237,13 @@ def _fetch_state_dict(
                     subfolder=subfolder,
                     user_agent=user_agent,
                 )
-                state_dict = safetensors.torch.load_file(model_file, device="cpu")
-                metadata = _load_sft_state_dict_metadata(model_file)
-                if return_file_metadata:
-                    file_metadata = _load_sft_file_metadata(model_file)
+                state_dict = load_state_dict(model_file)
 
-            except (IOError, safetensors.SafetensorError) as e:
+            except IOError as e:
                 if not allow_pickle:
                     raise e
                 # try loading non-safetensors weights
                 model_file = None
-                metadata = None
-                file_metadata = None
                 pass
 
         if model_file is None:
@@ -277,13 +264,24 @@ def _fetch_state_dict(
                 user_agent=user_agent,
             )
             state_dict = load_state_dict(model_file)
-            metadata = None
     else:
         state_dict = pretrained_model_name_or_path_or_dict
 
-    if return_file_metadata:
-        return state_dict, metadata, file_metadata
-    return state_dict, metadata
+    if not isinstance(state_dict, _TorchStateDict):
+        state_dict = _TorchStateDict(state_dict)
+
+    return state_dict
+
+
+def _get_lora_adapter_metadata(state_dict):
+    """Diffusers' own LoRA adapter metadata from the file header, or `None` if the file did not record any."""
+    raw = state_dict.metadata.get(LORA_ADAPTER_METADATA_KEY)
+    return json.loads(raw) if raw else None
+
+
+def _fetch_state_dict_and_metadata(pretrained_model_name_or_path_or_dict, load_kwargs):
+    state_dict = _fetch_state_dict(pretrained_model_name_or_path_or_dict, load_kwargs)
+    return state_dict, _get_lora_adapter_metadata(state_dict)
 
 
 def _best_guess_weight_name(

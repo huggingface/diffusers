@@ -74,6 +74,21 @@ def test_local_directory_with_local_files_only(lora_weight_path, model_info_mock
     model_info_mock.assert_not_called()
 
 
+def test_safetensors_preference_and_bin_fallback(lora_weight_path):
+    directory = lora_weight_path.parent
+    torch.save({LORA_KEY: torch.zeros(1)}, directory / lora_base.LORA_WEIGHT_NAME)
+
+    state_dict, _ = StableDiffusionLoraLoaderMixin.lora_state_dict(directory)
+    assert torch.equal(state_dict[LORA_KEY], torch.ones(1))
+
+    lora_weight_path.unlink()
+    state_dict, _ = StableDiffusionLoraLoaderMixin.lora_state_dict(directory)
+    assert torch.equal(state_dict[LORA_KEY], torch.zeros(1))
+
+    with pytest.raises(OSError, match="pytorch_lora_weights.safetensors"):
+        StableDiffusionLoraLoaderMixin.lora_state_dict(directory, use_safetensors=True)
+
+
 def test_local_file_in_offline_mode(lora_weight_path, monkeypatch, model_info_mock):
     monkeypatch.setattr(lora_base, "HF_HUB_OFFLINE", True)
 

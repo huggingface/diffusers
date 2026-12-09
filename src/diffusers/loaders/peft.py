@@ -44,7 +44,7 @@ from ..utils.peft_utils import (
     _maybe_fuse_qkv_projections_for_lokr,
     _maybe_warn_for_unhandled_keys,
 )
-from .lora_base import _fetch_state_dict, _func_optionally_disable_offloading
+from .lora_base import _fetch_state_dict, _func_optionally_disable_offloading, _get_lora_adapter_metadata
 from .unet_loader_utils import _maybe_expand_lora_scales
 
 
@@ -170,38 +170,14 @@ class PeftAdapterMixin:
             "model.",
         )
 
-        cache_dir = kwargs.pop("cache_dir", None)
-        force_download = kwargs.pop("force_download", False)
-        proxies = kwargs.pop("proxies", None)
-        local_files_only = kwargs.pop("local_files_only", None)
-        token = kwargs.pop("token", None)
-        revision = kwargs.pop("revision", None)
-        subfolder = kwargs.pop("subfolder", None)
-        weight_name = kwargs.pop("weight_name", None)
-        use_safetensors = kwargs.pop("use_safetensors", None)
         adapter_name = kwargs.pop("adapter_name", None)
         network_alphas = kwargs.pop("network_alphas", None)
         _pipeline = kwargs.pop("_pipeline", None)
         low_cpu_mem_usage = kwargs.pop("low_cpu_mem_usage", False)
         metadata = kwargs.pop("metadata", None)
-        allow_pickle = False
 
-        user_agent = {"file_type": "attn_procs_weights", "framework": "pytorch"}
-        state_dict, metadata = _fetch_state_dict(
-            pretrained_model_name_or_path_or_dict=pretrained_model_name_or_path_or_dict,
-            weight_name=weight_name,
-            use_safetensors=use_safetensors,
-            local_files_only=local_files_only,
-            cache_dir=cache_dir,
-            force_download=force_download,
-            proxies=proxies,
-            token=token,
-            revision=revision,
-            subfolder=subfolder,
-            user_agent=user_agent,
-            allow_pickle=allow_pickle,
-            metadata=metadata,
-        )
+        state_dict = _fetch_state_dict(pretrained_model_name_or_path_or_dict, kwargs)
+        metadata = metadata or _get_lora_adapter_metadata(state_dict)
         if network_alphas is not None and prefix is None:
             raise ValueError("`network_alphas` cannot be None when `prefix` is None.")
         if network_alphas and metadata:

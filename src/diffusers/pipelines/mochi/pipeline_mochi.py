@@ -26,7 +26,7 @@ from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import is_torch_xla_available, logging, replace_example_docstring
 from ...utils.torch_utils import randn_tensor
 from ...video_processor import VideoProcessor
-from ..pipeline_utils import DiffusionPipeline
+from ..pipeline_utils import DeprecatedPipelineMixin, DiffusionPipeline
 from .pipeline_output import MochiPipelineOutput
 
 
@@ -135,7 +135,7 @@ def retrieve_timesteps(
     return timesteps, num_inference_steps
 
 
-class MochiPipeline(DiffusionPipeline, Mochi1LoraLoaderMixin):
+class MochiPipeline(DeprecatedPipelineMixin, DiffusionPipeline, Mochi1LoraLoaderMixin):
     r"""
     The mochi pipeline for text-to-video generation.
 
@@ -158,6 +158,8 @@ class MochiPipeline(DiffusionPipeline, Mochi1LoraLoaderMixin):
             Second Tokenizer of class
             [T5TokenizerFast](https://huggingface.co/docs/transformers/en/model_doc/t5#transformers.T5TokenizerFast).
     """
+
+    _last_supported_version = "0.43.0"
 
     model_cpu_offload_seq = "text_encoder->transformer->vae"
     _optional_components = []
