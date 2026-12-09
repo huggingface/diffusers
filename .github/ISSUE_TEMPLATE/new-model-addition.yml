@@ -1,6 +1,6 @@
 name: "\U0001F31F New Model/Pipeline/Scheduler Addition"
 description: Submit a proposal/request to implement a new diffusion model/pipeline/scheduler
-labels: [ "New pipeline/model" ]
+labels: [ "New model/pipeline/scheduler" ]
 
 body:
   - type: textarea
