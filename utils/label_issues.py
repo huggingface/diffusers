@@ -44,8 +44,7 @@ Feature labels:
 - quantization: Related to model quantization
 - torch.compile: Related to torch.compile
 - attention-backends: Related to attention backends
-- context-parallel: Related to context parallel attention
-- tensor-parallel: Related to tensor parallelism
+- parallelism: Related to context parallelism or tensor parallelism
 - group-offloading: Related to group offloading
 - lora: Related to LoRA loading and inference
 - single-file: Related to `from_single_file` loading
@@ -104,8 +103,7 @@ VALID_LABELS = {
     "quantization",
     "torch.compile",
     "attention-backends",
-    "context-parallel",
-    "tensor-parallel",
+    "parallelism",
     "group-offloading",
     "lora",
     "single-file",
