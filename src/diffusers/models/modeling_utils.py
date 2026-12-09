@@ -1698,23 +1698,35 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         elif isinstance(config, TensorParallelConfig):
             config = ParallelConfig(tensor_parallel_config=config)
 
+        cp_config, tp_config = config.context_parallel_config, config.tensor_parallel_config
+        if config._is_combined:
+            # Validate before building the mesh, so a failed check leaves no process groups or model state behind.
+            tp_degree = tp_config.tp_degree
+            num_heads = getattr(self.config, "num_attention_heads", None)
+            divisor = tp_degree * cp_config.ulysses_degree
+            if num_heads is not None and not cp_config.ulysses_anything and num_heads % divisor != 0:
+                # Ulysses splits the heads remaining after TP.
+                raise ValueError(
+                    f"Combining tensor parallelism (`tp_degree`={tp_degree}) with Ulysses context parallelism "
+                    f"(`ulysses_degree`={cp_config.ulysses_degree}) requires the number of attention heads "
+                    f"({num_heads}) to be divisible by their product ({divisor}): TP shards the heads first, and "
+                    f"Ulysses splits what is left on each rank. Pass `ulysses_anything=True` to pad the head "
+                    f"dimension instead, or pick degrees whose product divides {num_heads}."
+                )
+
         rank = torch.distributed.get_rank()
         world_size = torch.distributed.get_world_size()
         device_type = torch._C._get_accelerator().type
         device = torch.device(device_type, rank % torch.accelerator.device_count())
 
         mesh = None
-        cp_config, tp_config = config.context_parallel_config, config.tensor_parallel_config
-        if cp_config is not None and tp_config is not None:
-            # Keep Ulysses ranks contiguous for backends that require it for all-to-all.
-            mesh = (
-                cp_config.mesh
-                or tp_config.mesh
-                or torch.distributed.device_mesh.init_device_mesh(
-                    device_type=device_type,
-                    mesh_shape=(tp_config.tp_degree, *cp_config.mesh_shape),
-                    mesh_dim_names=("tp", *cp_config.mesh_dim_names),
-                )
+        if config._is_combined:
+            # A user-supplied mesh is on both configs (see `ParallelConfig`). In the default one "tp" comes first,
+            # so Ulysses ranks stay contiguous for backends that require it for all-to-all.
+            mesh = cp_config.mesh or torch.distributed.device_mesh.init_device_mesh(
+                device_type=device_type,
+                mesh_shape=(tp_config.tp_degree, *cp_config.mesh_shape),
+                mesh_dim_names=("tp", *cp_config.mesh_dim_names),
             )
         elif cp_config is not None:
             mesh = cp_config.mesh or torch.distributed.device_mesh.init_device_mesh(
@@ -1731,22 +1743,6 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
 
         # `config.setup()` records the mesh resolved above onto the config; see `ParallelConfig.setup`.
         config.setup(rank, world_size, device, mesh=mesh)
-
-        # Validate before installing hooks so a failed setup leaves the model usable.
-        if cp_config is not None and tp_config is not None:
-            tp_degree = tp_config._tp_degree
-            num_heads = getattr(self.config, "num_attention_heads", None)
-            divisor = tp_degree * cp_config.ulysses_degree
-            if num_heads is not None and not cp_config.ulysses_anything and num_heads % divisor != 0:
-                # Ulysses splits the heads remaining after TP.
-                raise ValueError(
-                    f"Combining tensor parallelism (`tp_degree`={tp_degree}) with Ulysses context parallelism "
-                    f"(`ulysses_degree`={cp_config.ulysses_degree}) requires the number of attention heads "
-                    f"({num_heads}) to be divisible by their product ({divisor}): TP shards the heads first, and "
-                    f"Ulysses splits what is left on each rank. Pass `ulysses_anything=True` to pad the head "
-                    f"dimension instead, or pick degrees whose product divides {num_heads}."
-                )
-
         self._parallel_config = config
 
         if mesh is not None:
@@ -1776,7 +1772,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             config if isinstance(config, TensorParallelConfig) else getattr(config, "tensor_parallel_config", None)
         )
         if tp_config is not None:
-            from ..hooks.tensor_parallel import _check_tp_supported, _tp_degree, resolve_tp_shard_specs
+            from ..hooks.tensor_parallel import _check_tp_supported, resolve_tp_shard_specs
 
             # Before `_resolve_parallel_config`, which records the config on the model: a model that fails these
             # checks is left untouched.
@@ -1788,7 +1784,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 num_key_value_heads=getattr(self.config, "num_key_value_heads", None),
                 model=self,
             )
-            resolve_tp_shard_specs(self, self._tp_plan, _tp_degree(tp_config))
+            resolve_tp_shard_specs(self, self._tp_plan, tp_config.tp_degree)
             logger.warning(
                 "Sharding an in-memory model costs full checkpoint memory on every rank. Prefer "
                 "`from_pretrained(..., parallel_config=...)`, which reads only each rank's shard."

@@ -20,7 +20,16 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
+from diffusers.configuration_utils import ConfigMixin, register_to_config
+from diffusers.models import ModelMixin
 from diffusers.models._modeling_parallel import ContextParallelConfig, ParallelConfig, TensorParallelConfig
+
+
+class _HeadsModel(ModelMixin, ConfigMixin):
+    @register_to_config
+    def __init__(self, num_attention_heads: int = 6):
+        super().__init__()
+        self.proj = torch.nn.Linear(4, 4)
 
 
 def _check_combined_mesh(rank, world_size, rendezvous, include_tp):
@@ -59,6 +68,61 @@ def _check_combined_mesh(rank, world_size, rendezvous, include_tp):
         dist.destroy_process_group()
 
 
+def _check_shared_mesh(rank, world_size, rendezvous):
+    dist.init_process_group(
+        "gloo", init_method=rendezvous, rank=rank, world_size=world_size, timeout=timedelta(seconds=30)
+    )
+    try:
+        mesh = torch.distributed.device_mesh.init_device_mesh(
+            "cpu", (2, 1, 2), mesh_dim_names=("tp", "ring", "ulysses")
+        )
+
+        # The mesh may be given on either config. Both configs get it, and `tp_degree` is read from its "tp"
+        # dimension, not from the argument or from the size of the whole mesh.
+        for config in (
+            ParallelConfig(
+                context_parallel_config=ContextParallelConfig(ulysses_degree=2, mesh=mesh),
+                tensor_parallel_config=TensorParallelConfig(),
+            ),
+            ParallelConfig(
+                context_parallel_config=ContextParallelConfig(ulysses_degree=2),
+                tensor_parallel_config=TensorParallelConfig(mesh=mesh),
+            ),
+        ):
+            assert config.context_parallel_config.mesh is mesh
+            assert config.tensor_parallel_config.mesh is mesh
+            assert config.tensor_parallel_config.tp_degree == 2
+
+        # CP degrees that disagree with the mesh raise instead of being used for the checks.
+        with pytest.raises(ValueError, match="must match the sizes"):
+            ParallelConfig(
+                context_parallel_config=ContextParallelConfig(ulysses_degree=4),
+                tensor_parallel_config=TensorParallelConfig(mesh=mesh),
+            )
+
+        other = torch.distributed.device_mesh.init_device_mesh(
+            "cpu", (2, 1, 2), mesh_dim_names=("tp", "ring", "ulysses")
+        )
+        with pytest.raises(ValueError, match="one shared device mesh"):
+            ParallelConfig(
+                context_parallel_config=ContextParallelConfig(ulysses_degree=2, mesh=mesh),
+                tensor_parallel_config=TensorParallelConfig(mesh=other),
+            )
+
+        # 6 heads cannot be split by tp_degree * ulysses_degree = 4. The check runs before any mesh is built.
+        model = _HeadsModel(num_attention_heads=6)
+        config = ParallelConfig(
+            context_parallel_config=ContextParallelConfig(ulysses_degree=2),
+            tensor_parallel_config=TensorParallelConfig(tp_degree=2),
+        )
+        with pytest.raises(ValueError, match="divisible by their product"):
+            model._resolve_parallel_config(config)
+        assert config._mesh is None
+        assert model._parallel_config is None
+    finally:
+        dist.destroy_process_group()
+
+
 @pytest.mark.skipif(not dist.is_available() or not dist.is_gloo_available(), reason="test requires Gloo")
 class TestCombinedParallelConfig:
     @pytest.mark.parametrize(
@@ -67,3 +131,7 @@ class TestCombinedParallelConfig:
     def test_combined_mesh(self, tmp_path, include_tp, world_size):
         rendezvous = (tmp_path / "rendezvous").as_uri()
         mp.spawn(_check_combined_mesh, args=(world_size, rendezvous, include_tp), nprocs=world_size)
+
+    def test_shared_mesh(self, tmp_path):
+        rendezvous = (tmp_path / "rendezvous").as_uri()
+        mp.spawn(_check_shared_mesh, args=(4, rendezvous), nprocs=4)
