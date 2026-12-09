@@ -120,11 +120,11 @@ class Ideogram46TextEncoderStep(ModularPipelineBlocks):
     tokens are appended later (the encoder is causal with image after text, so they never affect the text features).
 
       Components:
-          text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired
-          with the text encoder.
+          - text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder.
+          - tokenizer (`Qwen2Tokenizer`): The tokenizer paired with the text encoder.
 
       Configs:
-          max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
+          - max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
 
       Inputs:
           prompt (`str`):
@@ -213,11 +213,11 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
     generation prompt, since the reference image tokens continue the user turn.
 
       Components:
-          text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired
-          with the text encoder.
+          - text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder.
+          - tokenizer (`Qwen2Tokenizer`): The tokenizer paired with the text encoder.
 
       Configs:
-          max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
+          - max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
 
       Inputs:
           prompt (`str`):
@@ -306,10 +306,11 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
     back by the decode step.
 
       Components:
-          vae (`AutoencoderKLFlux2`) image_processor (`VaeImageProcessor`)
+          - vae (`AutoencoderKLFlux2`)
+          - image_processor (`VaeImageProcessor`)
 
       Configs:
-          min_image_side (default: 256): The shortest image side the model supports.
+          - min_image_side (default: 256): The shortest image side the model supports.
 
       Inputs:
           reference_images (`list`):

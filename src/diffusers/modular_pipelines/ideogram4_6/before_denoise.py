@@ -224,10 +224,10 @@ class Ideogram46PrepareLatentsStep(ModularPipelineBlocks):
     denoising loop.
 
       Components:
-          transformer (`Ideogram46Transformer2DModel`)
+          - transformer (`Ideogram46Transformer2DModel`)
 
       Configs:
-          min_image_side (default: 256): The shortest image side the model supports.
+          - min_image_side (default: 256): The shortest image side the model supports.
 
       Inputs:
           latents (`Tensor`, *optional*):
@@ -374,10 +374,10 @@ class Ideogram46ImageConditionedPrepareLatentsStep(Ideogram46PrepareLatentsStep)
     edit. `height` and `width` are required: the reference image encoder provides them.
 
       Components:
-          transformer (`Ideogram46Transformer2DModel`)
+          - transformer (`Ideogram46Transformer2DModel`)
 
       Configs:
-          min_image_side (default: 256): The shortest image side the model supports.
+          - min_image_side (default: 256): The shortest image side the model supports.
 
       Inputs:
           latents (`Tensor`, *optional*):
@@ -428,11 +428,12 @@ class Ideogram46SetTimestepsStep(ModularPipelineBlocks):
     Step that sets the resolution-aware logit-normal sigma schedule on the scheduler.
 
       Components:
-          scheduler (`FlowMatchEulerDiscreteScheduler`)
+          - scheduler (`FlowMatchEulerDiscreteScheduler`)
 
       Configs:
-          mu (default: 1.25): Base mean of the logit-normal schedule. std (default: 2.25): Std of the logit-normal
-          schedule. alpha (default: 0.25): Strength of the resolution shift of the schedule mean.
+          - mu (default: 1.25): Base mean of the logit-normal schedule.
+          - std (default: 2.25): Std of the logit-normal schedule.
+          - alpha (default: 0.25): Strength of the resolution shift of the schedule mean.
 
       Inputs:
           num_inference_steps (`int`, *optional*, defaults to 12):

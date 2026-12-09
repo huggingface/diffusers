@@ -191,7 +191,8 @@ class Ideogram46DenoiseStep(LoopSequentialPipelineBlocks):
     step (no classifier-free guidance).
 
       Components:
-          scheduler (`FlowMatchEulerDiscreteScheduler`) transformer (`Ideogram46Transformer2DModel`)
+          - scheduler (`FlowMatchEulerDiscreteScheduler`)
+          - transformer (`Ideogram46Transformer2DModel`)
 
       Inputs:
           timesteps (`Tensor`):

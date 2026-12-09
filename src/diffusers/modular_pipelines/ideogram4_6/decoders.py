@@ -219,7 +219,8 @@ class Ideogram46ImageConditionedDecodeStep(ModularPipelineBlocks):
     is off the reference token grid).
 
       Components:
-          vae (`AutoencoderKLFlux2`) image_processor (`VaeImageProcessor`)
+          - vae (`AutoencoderKLFlux2`)
+          - image_processor (`VaeImageProcessor`)
 
       Inputs:
           output_type (`str`, *optional*, defaults to pil):
@@ -315,7 +316,7 @@ class Ideogram46SnapbackStep(ModularPipelineBlocks):
     reference's size (other images are left as they are). Needs `opencv-python`.
 
       Components:
-          image_processor (`VaeImageProcessor`)
+          - image_processor (`VaeImageProcessor`)
 
       Inputs:
           images (`list`):

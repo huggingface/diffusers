@@ -49,10 +49,11 @@ class Ideogram46AutoReferenceImageEncoderStep(AutoPipelineBlocks):
        - If `reference_images` is not provided, step will be skipped.
 
       Components:
-          vae (`AutoencoderKLFlux2`) image_processor (`VaeImageProcessor`)
+          - vae (`AutoencoderKLFlux2`)
+          - image_processor (`VaeImageProcessor`)
 
       Configs:
-          min_image_side (default: 256): The shortest image side the model supports.
+          - min_image_side (default: 256): The shortest image side the model supports.
 
       Inputs:
           reference_images (`list`, *optional*):
@@ -99,11 +100,11 @@ class Ideogram46AutoTextEncoderStep(AutoPipelineBlocks):
        - `Ideogram46TextEncoderStep` is used otherwise (text-to-image).
 
       Components:
-          text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired
-          with the text encoder.
+          - text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder.
+          - tokenizer (`Qwen2Tokenizer`): The tokenizer paired with the text encoder.
 
       Configs:
-          max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
+          - max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
 
       Inputs:
           prompt (`str`):
@@ -157,12 +158,14 @@ class Ideogram46CoreDenoiseStep(SequentialPipelineBlocks):
     unpatchifies the result for the decoder.
 
       Components:
-          transformer (`Ideogram46Transformer2DModel`) scheduler (`FlowMatchEulerDiscreteScheduler`)
+          - transformer (`Ideogram46Transformer2DModel`)
+          - scheduler (`FlowMatchEulerDiscreteScheduler`)
 
       Configs:
-          min_image_side (default: 256): The shortest image side the model supports. mu (default: 1.25): Base mean of
-          the logit-normal schedule. std (default: 2.25): Std of the logit-normal schedule. alpha (default: 0.25):
-          Strength of the resolution shift of the schedule mean.
+          - min_image_side (default: 256): The shortest image side the model supports.
+          - mu (default: 1.25): Base mean of the logit-normal schedule.
+          - std (default: 2.25): Std of the logit-normal schedule.
+          - alpha (default: 0.25): Strength of the resolution shift of the schedule mean.
 
       Inputs:
           num_images_per_prompt (`int`, *optional*, defaults to 1):
@@ -229,12 +232,14 @@ class Ideogram46ImageConditionedCoreDenoiseStep(SequentialPipelineBlocks):
     between the text and the image tokens.
 
       Components:
-          transformer (`Ideogram46Transformer2DModel`) scheduler (`FlowMatchEulerDiscreteScheduler`)
+          - transformer (`Ideogram46Transformer2DModel`)
+          - scheduler (`FlowMatchEulerDiscreteScheduler`)
 
       Configs:
-          min_image_side (default: 256): The shortest image side the model supports. mu (default: 1.25): Base mean of
-          the logit-normal schedule. std (default: 2.25): Std of the logit-normal schedule. alpha (default: 0.25):
-          Strength of the resolution shift of the schedule mean.
+          - min_image_side (default: 256): The shortest image side the model supports.
+          - mu (default: 1.25): Base mean of the logit-normal schedule.
+          - std (default: 2.25): Std of the logit-normal schedule.
+          - alpha (default: 0.25): Strength of the resolution shift of the schedule mean.
 
       Inputs:
           num_images_per_prompt (`int`, *optional*, defaults to 1):
@@ -290,12 +295,14 @@ class Ideogram46AutoCoreDenoiseStep(AutoPipelineBlocks):
        - `Ideogram46CoreDenoiseStep` is used otherwise (text-to-image).
 
       Components:
-          transformer (`Ideogram46Transformer2DModel`) scheduler (`FlowMatchEulerDiscreteScheduler`)
+          - transformer (`Ideogram46Transformer2DModel`)
+          - scheduler (`FlowMatchEulerDiscreteScheduler`)
 
       Configs:
-          min_image_side (default: 256): The shortest image side the model supports. mu (default: 1.25): Base mean of
-          the logit-normal schedule. std (default: 2.25): Std of the logit-normal schedule. alpha (default: 0.25):
-          Strength of the resolution shift of the schedule mean.
+          - min_image_side (default: 256): The shortest image side the model supports.
+          - mu (default: 1.25): Base mean of the logit-normal schedule.
+          - std (default: 2.25): Std of the logit-normal schedule.
+          - alpha (default: 0.25): Strength of the resolution shift of the schedule mean.
 
       Inputs:
           num_images_per_prompt (`int`, *optional*, defaults to 1):
@@ -355,7 +362,8 @@ class Ideogram46AutoDecodeStep(AutoPipelineBlocks):
        - `Ideogram46DecodeStep` is used otherwise.
 
       Components:
-          vae (`AutoencoderKLFlux2`) image_processor (`VaeImageProcessor`)
+          - vae (`AutoencoderKLFlux2`)
+          - image_processor (`VaeImageProcessor`)
 
       Inputs:
           output_type (`str`, *optional*, defaults to pil):
@@ -393,7 +401,7 @@ class Ideogram46AutoSnapbackStep(AutoPipelineBlocks):
        - If `reference_images` is not provided, step will be skipped.
 
       Components:
-          image_processor (`VaeImageProcessor`)
+          - image_processor (`VaeImageProcessor`)
 
       Inputs:
           images (`list`, *optional*):
@@ -450,15 +458,19 @@ class Ideogram46AutoBlocks(SequentialPipelineBlocks):
         - `image2image`: requires `prompt`, `reference_images`
 
       Components:
-          vae (`AutoencoderKLFlux2`) image_processor (`VaeImageProcessor`) text_encoder (`Qwen3VLModel`): The Qwen3-VL
-          text encoder. tokenizer (`Qwen2Tokenizer`): The tokenizer paired with the text encoder. transformer
-          (`Ideogram46Transformer2DModel`) scheduler (`FlowMatchEulerDiscreteScheduler`)
+          - vae (`AutoencoderKLFlux2`)
+          - image_processor (`VaeImageProcessor`)
+          - text_encoder (`Qwen3VLModel`): The Qwen3-VL text encoder.
+          - tokenizer (`Qwen2Tokenizer`): The tokenizer paired with the text encoder.
+          - transformer (`Ideogram46Transformer2DModel`)
+          - scheduler (`FlowMatchEulerDiscreteScheduler`)
 
       Configs:
-          min_image_side (default: 256): The shortest image side the model supports. max_sequence_length (default:
-          2048): Maximum number of tokens per prompt; longer prompts raise an error. mu (default: 1.25): Base mean of
-          the logit-normal schedule. std (default: 2.25): Std of the logit-normal schedule. alpha (default: 0.25):
-          Strength of the resolution shift of the schedule mean.
+          - min_image_side (default: 256): The shortest image side the model supports.
+          - max_sequence_length (default: 2048): Maximum number of tokens per prompt; longer prompts raise an error.
+          - mu (default: 1.25): Base mean of the logit-normal schedule.
+          - std (default: 2.25): Std of the logit-normal schedule.
+          - alpha (default: 0.25): Strength of the resolution shift of the schedule mean.
 
       Inputs:
           reference_images (`list`, *optional*):
