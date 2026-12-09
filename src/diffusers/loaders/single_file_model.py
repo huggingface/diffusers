@@ -240,6 +240,10 @@ SINGLE_FILE_LOADABLE_CLASSES = {
         "checkpoint_mapping_fn": convert_minimax_h3_transformer_checkpoint_to_diffusers,
         "default_subfolder": "transformer",
     },
+    "KandinskyImageSRTransformer3DModel": {
+        "checkpoint_mapping_fn": lambda checkpoint, **kwargs: checkpoint,
+        "default_subfolder": "transformer",
+    },
 }
 
 
