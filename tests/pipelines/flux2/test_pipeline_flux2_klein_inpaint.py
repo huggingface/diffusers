@@ -206,6 +206,57 @@ class TestFlux2KleinInpaintPipeline(Flux2KleinInpaintPipelineTesterConfig, Pipel
 
         assert np.array_equal(np.array(output), np.array(expected))
 
+    def test_flux2_klein_inpaint_padding_mask_crop_oversized_image(self):
+        pipe = self.get_pipeline().to(torch_device)
+        inputs = self.get_dummy_inputs()
+
+        raw_width, raw_height = 1232, 1632
+        image = PIL.Image.fromarray(
+            np.random.default_rng(0).integers(0, 256, (raw_height, raw_width, 3), dtype=np.uint8)
+        )
+        mask = np.zeros((raw_height, raw_width), dtype=np.uint8)
+        mask[300:600, 200:500] = 255
+        mask_image = PIL.Image.fromarray(mask)
+
+        inputs.pop("prompt", None)
+        inputs.update(
+            {
+                "prompt_embeds": torch.ones((1, 4, 16), device=torch_device),
+                "image": image,
+                "mask_image": mask_image,
+                "padding_mask_crop": 32,
+                "output_type": "pil",
+            }
+        )
+
+        # Avoid O(N^2) attention over >1MP tensors in the tiny 1x-downscale test VAE/transformer on CPU
+        # while exercising the real preprocessing, crop calculation, postprocessing, and apply_overlay paths.
+        def fake_encode(x):
+            b, _, h, w = x.shape
+            latents = torch.zeros((b, pipe.vae.config.latent_channels, h, w), device=x.device, dtype=x.dtype)
+            latent_dist = mock.MagicMock()
+            latent_dist.sample.return_value = latents
+            latent_dist.mode.return_value = latents
+            return mock.MagicMock(latent_dist=latent_dist)
+
+        def fake_decode(z, return_dict=False):
+            b, _, h, w = z.shape
+            return (torch.zeros((b, 3, h, w), device=z.device, dtype=z.dtype),)
+
+        def fake_transformer(hidden_states, **kwargs):
+            return (torch.zeros_like(hidden_states),)
+
+        with (
+            mock.patch.object(pipe.vae, "encode", side_effect=fake_encode),
+            mock.patch.object(pipe.vae, "decode", side_effect=fake_decode),
+            mock.patch.object(pipe.transformer, "forward", side_effect=fake_transformer),
+        ):
+            output = pipe(**inputs).images[0]
+
+        scale = (1024 * 1024 / (raw_height * raw_width)) ** 0.5
+        expected_size = (int(raw_width * scale), int(raw_height * scale))
+        assert output.size == expected_size
+
     @pytest.mark.skip("Needs to be revisited")
     def test_encode_prompt_works_in_isolation(self):
         pass
