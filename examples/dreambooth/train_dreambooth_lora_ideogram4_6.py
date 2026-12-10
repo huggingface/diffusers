@@ -52,7 +52,7 @@ import transformers
 from accelerate import Accelerator
 from accelerate.logging import get_logger
 from accelerate.utils import AutocastKwargs, DistributedDataParallelKwargs, ProjectConfiguration, set_seed
-from huggingface_hub import create_repo, upload_folder
+from huggingface_hub import create_repo, hf_hub_download, upload_folder
 from huggingface_hub.utils import insecure_hashlib
 from peft import LoraConfig, prepare_model_for_kbit_training, set_peft_model_state_dict
 from peft.tuners.tuners_utils import cast_adapter_dtype
@@ -418,6 +418,15 @@ def parse_args(input_args=None):
         type=str,
         default=None,
         help="The column of the dataset containing the instance prompt for each image",
+    )
+    parser.add_argument(
+        "--training_adapter_path",
+        type=str,
+        default=None,
+        help=(
+            "A LoRA fused into the frozen transformer for training only, such as a de-distillation training adapter. "
+            "A local file or `repo_id/filename` on the Hub. It is not saved with the trained LoRA."
+        ),
     )
     parser.add_argument(
         "--upsample_prompt",
@@ -1514,6 +1523,20 @@ def main(args):
     # Captured before accelerate wraps the transformer: the width of the reference-latent stream, all zeros
     # in text-to-image training.
     ref_in_channels = transformer.config.ref_in_channels
+    if args.training_adapter_path is not None:
+        # The trained LoRA learns on top of the fused adapter, and inference runs on the original model without it.
+        if quantization_config is not None or getattr(transformer, "is_quantized", False):
+            raise ValueError("`--training_adapter_path` needs a non-quantized base.")
+        adapter_path = args.training_adapter_path
+        if not os.path.isfile(adapter_path):
+            repo_id, filename = adapter_path.rsplit("/", 1)
+            adapter_path = hf_hub_download(repo_id, filename)
+        adapter_state_dict = Ideogram46ModularPipeline.lora_state_dict(adapter_path)
+        Ideogram46ModularPipeline.load_lora_into_transformer(
+            adapter_state_dict, transformer=transformer, adapter_name="training_adapter"
+        )
+        transformer.fuse_lora(adapter_names=["training_adapter"])
+        transformer.unload_lora()
     if args.do_fp8_training and fp8_is_sdnq:
         # Train the SDNQ checkpoint directly in fp8 (no dequantize-to-bf16): fp8 scaled matmul on the
         # forward and backward pass, keeping the fp8 weights (lower VRAM than a bf16 base).

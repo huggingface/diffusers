@@ -134,6 +134,18 @@ To track training with Weights & Biases add `--report_to="wandb"`, and to add pe
 > [!NOTE]
 > By default the LoRA weights are saved locally to `--output_dir`. To upload them to the Hub, add `--push_to_hub` (and `--hub_model_id`). Keep private datasets/LoRAs in private repos.
 
+### Training with a de-distillation adapter
+
+Ideogram 4.6 dev is distilled: it samples in 12 steps without classifier-free guidance. Training a LoRA directly on these weights can undo part of the distillation. [Ostris](https://huggingface.co/ostris) released a [training adapter](https://huggingface.co/ostris/ideogram_4_training_adapter) for this, a LoRA meant to be used only while training. Pass it with `--training_adapter_path`: the adapter is fused into the frozen transformer before your LoRA is added, only your LoRA is saved, and inference runs on the original model as usual.
+
+```bash
+accelerate launch train_dreambooth_lora_ideogram4_6.py \
+  --training_adapter_path="ostris/ideogram_4_training_adapter/ideogram46_training_adapter_v1.safetensors" \
+  ...
+```
+
+Add the flag to the training command above. The adapter needs a non-quantized base. Validation images generated during training include the adapter, while the final validation and inference run without it.
+
 ## Memory optimizations
 
 Many of these can be combined:
