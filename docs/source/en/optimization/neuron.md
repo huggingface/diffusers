@@ -116,18 +116,25 @@ Launch one process per NeuronCore. Set `--nproc_per_node` to the number of Neuro
 torchrun --nproc_per_node=8 tensor_parallel_neuron.py
 ```
 
-
-## Serving with vLLM-Omni
+## Serve pipelines with vLLM-Omni
 
 [vllm-omni-neuron](https://github.com/aws-neuron/vllm-omni-neuron) serves Diffusers pipelines on Neuron through
 vLLM-Omni. Diffusers runs the pipeline, and the plugin handles device placement and compilation.
 
-Neuron compiles static shapes, so declare the resolutions to serve up front. The server compiles them at startup and
-rejects any other resolution. The number of inference steps isn't restricted.
+Neuron [compiles static shapes](#compiled-mode), so declare the resolutions to serve up front. The server compiles them at startup and
+rejects any other resolution. If you don't set it, the server compiles only 256x256. The number of inference steps isn't restricted.
 
 ```bash
 export VLLM_OMNI_NEURON_DIFFUSERS_RESOLUTIONS=256x256,512x512
 vllm serve black-forest-labs/FLUX.2-klein-4B --omni --diffusion-load-format diffusers --dtype bfloat16
 ```
 
-See the vllm-omni-neuron repository for installation and supported pipelines.
+Send a request to the OpenAI-compatible images endpoint. The `size` must be one of the declared resolutions.
+
+```bash
+curl http://localhost:8000/v1/images/generations \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "a photo of a cat", "size": "512x512", "num_inference_steps": 4, "response_format": "b64_json"}'
+```
+
+The server is ready once all declared resolutions have compiled. For installation steps and supported pipelines, see the [vllm-omni-neuron](https://github.com/aws-neuron/vllm-omni-neuron) repository.
