@@ -17,6 +17,8 @@ import torch
 
 from diffusers import RFD4ProteinaScheduler
 
+from ..testing_utils import require_torch_accelerator, torch_device
+
 
 def scheduler(schedule_mode="log", noise_mode="1/t", stochastic=False):
     """A tiny backbone-style scheduler. With `stochastic=False`, `t_lim_ode_below=1` keeps every interval on the
@@ -53,21 +55,12 @@ def test_schedule_and_config_round_trip(tmp_path):
     assert loaded.step_index == 0
 
 
-@pytest.mark.parametrize(
-    "device",
-    [
-        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")),
-        pytest.param(
-            "xpu",
-            marks=pytest.mark.skipif(not (hasattr(torch, "xpu") and torch.xpu.is_available()), reason="requires XPU"),
-        ),
-    ],
-)
-def test_accelerator_schedule_keeps_coefficients_on_cpu(device):
+@require_torch_accelerator
+def test_accelerator_schedule_keeps_coefficients_on_cpu():
     wrapper = scheduler(stochastic=True)
-    wrapper.set_timesteps(2, device=device)
+    wrapper.set_timesteps(2, device=torch_device)
 
-    assert wrapper.timesteps.device.type == device
+    assert wrapper.timesteps.device.type == torch.device(torch_device).type
     assert wrapper._times.device.type == "cpu"
     assert wrapper._noise.device.type == "cpu"
 
