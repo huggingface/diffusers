@@ -14,7 +14,11 @@
 # limitations under the License.
 
 import contextlib
+import datetime
 import os
+import sys
+import tempfile
+import traceback
 import types
 
 import pytest
@@ -193,6 +197,187 @@ class TestContextParallelAttentionBackward:
             assert rel < GRAD_RTOL, (
                 f"{attention_backend} {cp_type} gradient `{name}` rel_err={rel:.3e} "
                 f"exceeds tol={GRAD_RTOL:.1e}: {rel_errs}"
+            )
+
+
+def _sdpa_with_lse_forward_op(
+    ctx,
+    query,
+    key,
+    value,
+    attn_mask=None,
+    dropout_p=0.0,
+    is_causal=False,
+    scale=None,
+    enable_gqa=False,
+    return_lse=False,
+    _save_ctx=True,
+    _parallel_config=None,
+):
+    out = attention_dispatch._native_attention_forward_op(
+        ctx,
+        query,
+        key,
+        value,
+        attn_mask=attn_mask,
+        dropout_p=dropout_p,
+        is_causal=is_causal,
+        scale=scale,
+        enable_gqa=enable_gqa,
+        return_lse=False,
+        _save_ctx=_save_ctx,
+        _parallel_config=_parallel_config,
+    )
+    if not return_lse:
+        return out
+
+    q_t = query.permute(0, 2, 1, 3)
+    k_t = key.permute(0, 2, 1, 3)
+    scale_factor = (query.shape[-1] ** -0.5) if scale is None else scale
+    lse = (
+        torch.logsumexp(torch.matmul(q_t, k_t.transpose(-2, -1)) * scale_factor, dim=-1).permute(0, 2, 1).contiguous()
+    )
+    return out, lse
+
+
+def _ulysses_cross_attention_backward_worker(
+    rank, world_size, store_path, seq_len_q, seq_len_kv, return_lse, return_dict
+):
+    """2-rank CPU/gloo worker verifying `TemplatedUlyssesAttention` forward + backward for `S_Q != S_KV`."""
+    try:
+        if "GLOO_SOCKET_IFNAME" not in os.environ:
+            if sys.platform == "darwin":
+                os.environ["GLOO_SOCKET_IFNAME"] = "lo0"
+            elif sys.platform.startswith("linux"):
+                os.environ["GLOO_SOCKET_IFNAME"] = "lo"
+
+        store = dist.FileStore(store_path, world_size)
+        dist.init_process_group(
+            backend="gloo",
+            store=store,
+            rank=rank,
+            world_size=world_size,
+            timeout=datetime.timedelta(seconds=30),
+        )
+        device = torch.device("cpu")
+
+        B, H, D = 2, 4, 16
+        torch.manual_seed(1234)
+        q = torch.randn(B, seq_len_q, H, D, device=device, dtype=torch.float32)
+        k = torch.randn(B, seq_len_kv, H, D, device=device, dtype=torch.float32)
+        v = torch.randn(B, seq_len_kv, H, D, device=device, dtype=torch.float32)
+        grad_out = torch.randn(B, seq_len_q, H, D, device=device, dtype=torch.float32)
+
+        # Single-process full-sequence fp32 reference.
+        q_ref, k_ref, v_ref = (t.clone().requires_grad_(True) for t in (q, k, v))
+        ref_out = F.scaled_dot_product_attention(
+            q_ref.transpose(1, 2), k_ref.transpose(1, 2), v_ref.transpose(1, 2)
+        ).transpose(1, 2)
+        ref_dq, ref_dk, ref_dv = torch.autograd.grad(ref_out, (q_ref, k_ref, v_ref), grad_out)
+        ref_lse = (
+            torch.logsumexp(
+                torch.matmul(q_ref.transpose(1, 2), k_ref.transpose(1, 2).transpose(-2, -1)) * (D**-0.5),
+                dim=-1,
+            )
+            .transpose(1, 2)
+            .contiguous()
+        )
+
+        mesh = dist.device_mesh.init_device_mesh(
+            "cpu",
+            (1, world_size),
+            mesh_dim_names=("ring", "ulysses"),
+        )
+        cp_config = ContextParallelConfig(ulysses_degree=world_size)
+        cp_config.setup(rank, world_size, device, mesh)
+        parallel_config = ParallelConfig(context_parallel_config=cp_config)
+
+        q_shard = slice(rank * seq_len_q // world_size, (rank + 1) * seq_len_q // world_size)
+        kv_shard = slice(rank * seq_len_kv // world_size, (rank + 1) * seq_len_kv // world_size)
+
+        qs = q[:, q_shard].detach().clone().requires_grad_(True)
+        ks = k[:, kv_shard].detach().clone().requires_grad_(True)
+        vs = v[:, kv_shard].detach().clone().requires_grad_(True)
+
+        if return_lse:
+            out, lse = attention_dispatch.TemplatedUlyssesAttention.apply(
+                qs,
+                ks,
+                vs,
+                None,
+                0.0,
+                False,
+                None,
+                False,
+                True,
+                _sdpa_with_lse_forward_op,
+                attention_dispatch._native_attention_backward_op,
+                parallel_config,
+            )
+        else:
+            out = dispatch_attention_fn(
+                qs,
+                ks,
+                vs,
+                backend=AttentionBackendName.NATIVE,
+                parallel_config=parallel_config,
+            )
+            lse = None
+
+        out.backward(grad_out[:, q_shard])
+
+        torch.testing.assert_close(out, ref_out[:, q_shard], atol=1e-5, rtol=1e-5)
+        if return_lse:
+            torch.testing.assert_close(lse, ref_lse[:, q_shard], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(qs.grad, ref_dq[:, q_shard], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(ks.grad, ref_dk[:, kv_shard], atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(vs.grad, ref_dv[:, kv_shard], atol=1e-5, rtol=1e-5)
+
+        return_dict[rank] = {
+            "status": "success",
+            "max_abs_diff": {
+                "out": (out - ref_out[:, q_shard]).abs().max().item(),
+                "dq": (qs.grad - ref_dq[:, q_shard]).abs().max().item(),
+                "dk": (ks.grad - ref_dk[:, kv_shard]).abs().max().item(),
+                "dv": (vs.grad - ref_dv[:, kv_shard]).abs().max().item(),
+            },
+        }
+    except Exception:
+        return_dict[rank] = {"status": "error", "error": traceback.format_exc()}
+    finally:
+        if dist.is_initialized():
+            dist.destroy_process_group()
+
+
+@is_attention
+@is_context_parallel
+class TestUlyssesCrossAttentionBackward:
+    """CPU/gloo distributed tests for `TemplatedUlyssesAttention` backward with `S_Q != S_KV`."""
+
+    @pytest.mark.parametrize("seq_len_q,seq_len_kv", [(16, 6), (6, 16)], ids=["sq_gt_skv", "sq_lt_skv"])
+    @pytest.mark.parametrize("return_lse", [False, True], ids=["no_lse", "with_lse"])
+    def test_ulysses_cross_attention_backward(self, seq_len_q, seq_len_kv, return_lse):
+        if not torch.distributed.is_available():
+            pytest.skip("torch.distributed is not available.")
+
+        world_size = 2
+        manager = mp.Manager()
+        return_dict = manager.dict()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store_path = os.path.join(tmpdir, "filestore")
+            mp.spawn(
+                _ulysses_cross_attention_backward_worker,
+                args=(world_size, store_path, seq_len_q, seq_len_kv, return_lse, return_dict),
+                nprocs=world_size,
+                join=True,
+            )
+
+        for rank in range(world_size):
+            result = return_dict.get(rank, {})
+            assert result.get("status") == "success", (
+                f"Rank {rank} failed for seq_len_q={seq_len_q}, seq_len_kv={seq_len_kv}, "
+                f"return_lse={return_lse}:\n{result.get('error', 'Unknown error')}"
             )
 
 
