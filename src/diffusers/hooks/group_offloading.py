@@ -14,6 +14,7 @@
 
 import hashlib
 import os
+import weakref
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -35,6 +36,10 @@ if is_accelerate_available():
 
 
 logger = get_logger(__name__)  # pylint: disable=invalid-name
+
+_STREAM_PINNED_STAGING: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# Slices of the staging buffer start at multiples of this, so every dtype can view its slice.
+_STAGING_ALIGNMENT_BYTES = 16
 
 
 def _apply_to_inner_tensors(tensor: torch.Tensor, fn) -> torch.Tensor:
@@ -75,6 +80,15 @@ def _pin_memory(tensor: torch.Tensor) -> torch.Tensor:
     if is_traceable_wrapper_subclass(tensor):
         return _apply_to_inner_tensors(tensor, _pin_memory)
     return tensor if tensor.is_pinned() else tensor.pin_memory()
+
+
+def _can_stage(tensor: torch.Tensor) -> bool:
+    return not is_traceable_wrapper_subclass(tensor) and not tensor.is_pinned() and tensor.is_contiguous()
+
+
+def _staging_nbytes(tensor: torch.Tensor) -> int:
+    nbytes = tensor.numel() * tensor.element_size()
+    return -(-nbytes // _STAGING_ALIGNMENT_BYTES) * _STAGING_ALIGNMENT_BYTES
 
 
 def _record_stream_wrapper_tensor(param: torch.Tensor, stream) -> None:
@@ -147,6 +161,9 @@ class ModuleGroup:
         self.record_stream = record_stream
         self.onload_self = onload_self
         self.low_cpu_mem_usage = low_cpu_mem_usage
+        # Streamed groups copy from CPU tensors kept here; low_cpu_mem_usage groups keep them to restore the
+        # original (e.g. memory-mapped) storage on offload instead of copying the weights back.
+        self.keep_cpu_copies = stream is not None or low_cpu_mem_usage
 
         self.offload_to_disk_path = offload_to_disk_path
         self._is_offloaded_to_disk = False
@@ -188,7 +205,7 @@ class ModuleGroup:
 
     def _init_cpu_param_dict(self):
         cpu_param_dict = {}
-        if self.stream is None:
+        if not self.keep_cpu_copies:
             return cpu_param_dict
 
         for module in self.modules:
@@ -208,7 +225,33 @@ class ModuleGroup:
     @contextmanager
     def _pinned_memory_tensors(self):
         try:
-            pinned_dict = {param: _pin_memory(tensor) for param, tensor in self.cpu_param_dict.items()}
+            if self.stream is not None and self.low_cpu_mem_usage:
+                staging_bytes = sum(
+                    _staging_nbytes(tensor) for tensor in self.cpu_param_dict.values() if _can_stage(tensor)
+                )
+                staging = None
+                if staging_bytes > 0:
+                    # One buffer per stream is enough: `_onload_from_memory` synchronizes the stream before
+                    # refilling it, so the previous transfer out of it has finished.
+                    staging = _STREAM_PINNED_STAGING.get(self.stream)
+                    if staging is None or staging.numel() < staging_bytes:
+                        # A byte buffer: tensors of different dtypes share it, each viewing its own slice.
+                        staging = torch.empty(staging_bytes, dtype=torch.uint8, pin_memory=True)
+                        _STREAM_PINNED_STAGING[self.stream] = staging
+
+                offset = 0
+                pinned_dict = {}
+                for param, tensor in self.cpu_param_dict.items():
+                    if staging is not None and _can_stage(tensor):
+                        nbytes = tensor.numel() * tensor.element_size()
+                        view = staging[offset : offset + nbytes].view(tensor.dtype).reshape(tensor.shape)
+                        view.copy_(tensor)
+                        pinned_dict[param] = view
+                        offset += _staging_nbytes(tensor)
+                    else:
+                        pinned_dict[param] = _pin_memory(tensor)
+            else:
+                pinned_dict = {param: _pin_memory(tensor) for param, tensor in self.cpu_param_dict.items()}
             yield pinned_dict
         finally:
             pinned_dict = None
@@ -326,8 +369,8 @@ class ModuleGroup:
                 tensor_obj.data = torch.empty_like(tensor_obj.data, device=self.offload_device)
 
     def _offload_to_memory(self):
-        if self.stream is not None:
-            if not self.record_stream:
+        if self.keep_cpu_copies:
+            if self.stream is not None and not self.record_stream:
                 self._torch_accelerator_module.current_stream().synchronize()
 
             for group_module in self.modules:
@@ -825,6 +868,7 @@ def _apply_group_offloading_block_level(module: torch.nn.Module, config: GroupOf
             non_blocking=False,
             stream=None,
             record_stream=False,
+            low_cpu_mem_usage=config.low_cpu_mem_usage,
             onload_self=True,
             group_id=f"{config.module_prefix}{module.__class__.__name__}_unmatched_group",
         )

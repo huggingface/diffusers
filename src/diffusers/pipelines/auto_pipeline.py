@@ -61,6 +61,7 @@ from .glm_image import GlmImagePipeline
 from .helios import HeliosPipeline, HeliosPyramidPipeline
 from .hunyuandit import HunyuanDiTPipeline
 from .ideogram4 import Ideogram4Pipeline
+from .ideogram4_6 import Ideogram46Pipeline
 from .kandinsky import (
     KandinskyCombinedPipeline,
     KandinskyImg2ImgCombinedPipeline,
@@ -182,6 +183,7 @@ AUTO_TEXT2IMAGE_PIPELINES_MAPPING = OrderedDict(
         ("flux2-klein", Flux2KleinPipeline),
         ("flux2", Flux2Pipeline),
         ("ideogram4", Ideogram4Pipeline),
+        ("ideogram4_6", Ideogram46Pipeline),
         ("krea2", Krea2Pipeline),
         ("lumina", LuminaPipeline),
         ("lumina2", Lumina2Pipeline),
