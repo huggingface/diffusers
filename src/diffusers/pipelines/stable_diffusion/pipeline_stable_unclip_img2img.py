@@ -232,18 +232,14 @@ class StableUnCLIPImg2ImgPipeline(
             image = image.to(device=device, dtype=dtype)
             image_embeds = self.image_encoder(image).image_embeds
 
+        # duplicate image embeddings for each generation per prompt before adding noise
+        image_embeds = image_embeds.repeat_interleave(repeat_by, dim=0)
+
         image_embeds = self.noise_image_embeddings(
             image_embeds=image_embeds,
             noise_level=noise_level,
             generator=generator,
         )
-
-        # duplicate image embeddings for each generation per prompt, using mps friendly method
-        image_embeds = image_embeds.unsqueeze(1)
-        bs_embed, seq_len, _ = image_embeds.shape
-        image_embeds = image_embeds.repeat(1, repeat_by, 1)
-        image_embeds = image_embeds.view(bs_embed * repeat_by, seq_len, -1)
-        image_embeds = image_embeds.squeeze(1)
 
         if do_classifier_free_guidance:
             negative_prompt_embeds = torch.zeros_like(image_embeds)
