@@ -127,7 +127,7 @@ rejects any other resolution. The number of inference steps isn't restricted.
 
 ```bash
 export VLLM_OMNI_NEURON_DIFFUSERS_RESOLUTIONS=256x256,512x512
-vllm serve <model-id> --omni --diffusion-load-format diffusers --dtype bfloat16
+vllm serve black-forest-labs/FLUX.2-klein-4B --omni --diffusion-load-format diffusers --dtype bfloat16
 ```
 
 See the vllm-omni-neuron repository for installation and supported pipelines.
