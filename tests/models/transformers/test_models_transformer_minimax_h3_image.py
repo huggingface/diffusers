@@ -15,6 +15,7 @@
 
 import pytest
 import torch
+import torch.nn.functional as F
 
 from diffusers import MiniMaxH3ImageTransformer2DModel
 from diffusers.models.modeling_outputs import Transformer2DModelOutput
@@ -152,6 +153,31 @@ class TestMiniMaxH3ImageTransformer(MiniMaxH3ImageTransformerTesterConfig, Model
         assert isinstance(output, Transformer2DModelOutput)
         assert output.sample.shape == (2, *self.output_shape)
         torch.testing.assert_close(output.sample, output_tuple[0])
+
+    @pytest.mark.parametrize("gradient_checkpointing", [False, True])
+    def test_padded_attention_mask_preserves_outputs(self, gradient_checkpointing):
+        model = self.model_class(**self.get_init_dict()).to(torch_device)
+        if gradient_checkpointing:
+            model.enable_gradient_checkpointing()
+
+        inputs = self.get_dummy_inputs(batch_size=1)
+        sequence_length = inputs["position_ids"].shape[0]
+        padded_inputs = {
+            **inputs,
+            "position_ids": F.pad(inputs["position_ids"], (0, 0, 0, 2)),
+            "token_tags": F.pad(inputs["token_tags"], (0, 2), value=1),
+            "timestep_indices": F.pad(inputs["timestep_indices"], (0, 2)),
+        }
+        attention_mask = torch.arange(sequence_length + 2, device=torch_device) < sequence_length
+        attention_kwargs = {"attention_mask": attention_mask[None, None, None, :]}
+
+        with torch.no_grad():
+            expected = model(**inputs).sample
+            unmasked = model(**padded_inputs).sample
+        actual = model(**padded_inputs, attention_kwargs=attention_kwargs).sample
+        torch.testing.assert_close(actual, expected)
+        assert (unmasked - expected).abs().max() > 1e-4
+        actual.square().mean().backward()
 
     def test_pdd_step_selects_its_head(self):
         model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
