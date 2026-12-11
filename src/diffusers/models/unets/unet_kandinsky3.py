@@ -449,7 +449,11 @@ class Kandinsky3AttentionPooling(nn.Module):
 
     def forward(self, x, context, context_mask=None) -> torch.Tensor:
         context_mask = context_mask.to(dtype=context.dtype)
-        context = self.attention(context.mean(dim=1, keepdim=True), context, context_mask)
+        # `context_mask` is additive: 0 for real tokens and a large negative value for padding. Average only
+        # the real tokens so the pooling query of a prompt does not depend on the padded batch length.
+        valid = (context_mask == 0).to(dtype=context.dtype).transpose(1, 2)
+        query = (context * valid).sum(dim=1, keepdim=True) / valid.sum(dim=1, keepdim=True).clamp(min=1)
+        context = self.attention(query, context, context_mask)
         return x + context.squeeze(1)
 
 
