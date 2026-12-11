@@ -377,6 +377,9 @@ class Cosmos3ActionPrepareLatentsStep(ModularPipelineBlocks):
                 )
                 raw_actions = torch.cat([raw_actions, action_padding], dim=-1)
             x0_tokens_action = raw_actions
+        elif action.mode == "policy_droid":
+            x0_tokens_action = torch.zeros(action_chunk_size + 1, action_dim, device=device, dtype=sampling_dtype)
+            x0_tokens_action[0, : action.raw_action_dim] = action.current_state
         else:
             x0_tokens_action = torch.zeros(action_chunk_size, action_dim, device=device, dtype=sampling_dtype)
 
@@ -407,6 +410,12 @@ class Cosmos3ActionPrepareLatentsStep(ModularPipelineBlocks):
                 block_state.action_latents[:, block_state.raw_action_dim_resolved :] = 0
         else:
             block_state.action_latents = block_state.action_latents.to(device=device, dtype=sampling_dtype)
+            if action.mode == "policy_droid":
+                if block_state.action_latents.shape != x0_tokens_action.shape:
+                    raise ValueError(f"Expected policy_droid action_latents shape {tuple(x0_tokens_action.shape)}.")
+                block_state.action_latents = block_state.action_latents.clone()
+                block_state.action_latents[0] = x0_tokens_action[0]
+                block_state.action_latents[:, block_state.raw_action_dim_resolved :] = 0
 
         block_state.action_scheduler = copy.deepcopy(components.scheduler)
 
@@ -605,6 +614,7 @@ class Cosmos3ActionPackSequenceStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
+            InputParam(name="action_mode", type_hint=str, default=None, description="Action-generation mode."),
             InputParam(
                 name="cond_text_segment", type_hint=dict, required=True, description="Conditional text segment."
             ),
@@ -675,6 +685,7 @@ class Cosmos3ActionPackSequenceStep(ModularPipelineBlocks):
             condition_frame_indexes=block_state.action_condition_frame_indexes,
             mrope_offset=block_state.cond_text_segment["vision_start_temporal_offset"],
             action_fps=block_state.fps_vision,
+            start_frame_offset=0 if block_state.action_mode == "policy_droid" else 1,
             curr=block_state.cond_sequence_length,
             device=device,
         )
@@ -683,6 +694,7 @@ class Cosmos3ActionPackSequenceStep(ModularPipelineBlocks):
             condition_frame_indexes=block_state.action_condition_frame_indexes,
             mrope_offset=block_state.uncond_text_segment["vision_start_temporal_offset"],
             action_fps=block_state.fps_vision,
+            start_frame_offset=0 if block_state.action_mode == "policy_droid" else 1,
             curr=block_state.uncond_sequence_length,
             device=device,
         )

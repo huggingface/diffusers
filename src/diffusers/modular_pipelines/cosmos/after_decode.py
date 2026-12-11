@@ -43,8 +43,15 @@ class Cosmos3ActionOutputStep(ModularPipelineBlocks):
     ) -> tuple[Cosmos3OmniModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
         action_output = None
-        if block_state.action_mode in {"inverse_dynamics", "policy"} and block_state.action_latents is not None:
-            action_output = block_state.action_latents
+        if (
+            block_state.action_mode in {"inverse_dynamics", "policy", "policy_droid"}
+            and block_state.action_latents is not None
+        ):
+            action_output = (
+                block_state.action_latents[1:]
+                if block_state.action_mode == "policy_droid"
+                else block_state.action_latents
+            )
             if block_state.raw_action_dim_resolved is not None:
                 action_output = action_output[:, : block_state.raw_action_dim_resolved]
             action_output = [action_output.detach().cpu()]
