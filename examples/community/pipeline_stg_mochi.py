@@ -78,8 +78,10 @@ def forward_with_stg(
     encoder_attention_mask: torch.Tensor,
     image_rotary_emb: Optional[torch.Tensor] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    hidden_states_ptb = hidden_states[2:]
-    encoder_hidden_states_ptb = encoder_hidden_states[2:]
+    # The batch is [unconditional, conditional, perturbed], each group with the same number of rows.
+    ptb_start = 2 * hidden_states.shape[0] // 3
+    hidden_states_ptb = hidden_states[ptb_start:]
+    encoder_hidden_states_ptb = encoder_hidden_states[ptb_start:]
     norm_hidden_states, gate_msa, scale_mlp, gate_mlp = self.norm1(hidden_states, temb)
 
     if not self.context_pre_only:
@@ -113,8 +115,8 @@ def forward_with_stg(
             context_ff_output, torch.tanh(enc_gate_mlp).unsqueeze(1)
         )
 
-        hidden_states[2:] = hidden_states_ptb
-        encoder_hidden_states[2:] = encoder_hidden_states_ptb
+        hidden_states[ptb_start:] = hidden_states_ptb
+        encoder_hidden_states[ptb_start:] = encoder_hidden_states_ptb
 
     return hidden_states, encoder_hidden_states
 
@@ -308,7 +310,7 @@ class MochiSTGPipeline(DiffusionPipeline, Mochi1LoraLoaderMixin):
         prompt_embeds = prompt_embeds.view(batch_size * num_videos_per_prompt, seq_len, -1)
 
         prompt_attention_mask = prompt_attention_mask.view(batch_size, -1)
-        prompt_attention_mask = prompt_attention_mask.repeat(num_videos_per_prompt, 1)
+        prompt_attention_mask = prompt_attention_mask.repeat_interleave(num_videos_per_prompt, dim=0)
 
         return prompt_embeds, prompt_attention_mask
 
