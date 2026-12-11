@@ -831,6 +831,7 @@ class StableDiffusion3ControlNetInpaintingPipeline(
         dtype,
         do_classifier_free_guidance=False,
         guess_mode=False,
+        generator=None,
     ):
         if isinstance(image, torch.Tensor):
             pass
@@ -863,7 +864,7 @@ class StableDiffusion3ControlNetInpaintingPipeline(
         masked_image[(mask > 0.5).repeat(1, 3, 1, 1)] = -1
 
         # Encode to latents
-        image_latents = self.vae.encode(masked_image).latent_dist.sample()
+        image_latents = self.vae.encode(masked_image).latent_dist.sample(generator=generator)
         image_latents = (image_latents - self.vae.config.shift_factor) * self.vae.config.scaling_factor
         image_latents = image_latents.to(dtype)
 
@@ -1239,6 +1240,7 @@ class StableDiffusion3ControlNetInpaintingPipeline(
                 dtype=dtype,
                 do_classifier_free_guidance=self.do_classifier_free_guidance,
                 guess_mode=False,
+                generator=generator,
             )
             latent_height, latent_width = control_image.shape[-2:]
 
@@ -1260,6 +1262,7 @@ class StableDiffusion3ControlNetInpaintingPipeline(
                     dtype=dtype,
                     do_classifier_free_guidance=self.do_classifier_free_guidance,
                     guess_mode=False,
+                    generator=generator,
                 )
                 control_images.append(control_image_)
 

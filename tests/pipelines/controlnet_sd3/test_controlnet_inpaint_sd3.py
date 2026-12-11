@@ -190,10 +190,23 @@ class TestStableDiffusion3ControlNetInpaintingPipeline(
 
         image_slice = image[0, -1, -3:, -3:]
         # fmt: off
-        expected_slice = torch.tensor([0.4627, 0.3686, 0.3741, 0.5855, 0.6071, 0.4046, 0.1916, 0.3938, 0.4953])
+        expected_slice = torch.tensor([0.3598, 0.4773, 0.3860, 0.6529, 0.3523, 0.6389, 0.4784, 0.4173, 0.5472])
         # fmt: on
 
         assert_tensors_close(image_slice.flatten().cpu(), expected_slice, atol=1e-2)
+
+    def test_controlnet_inpaint_sd3_generator_determinism(self):
+        pipe = self.get_pipeline().to(torch_device, dtype=torch.float32)
+
+        base_inputs = self.get_dummy_inputs()
+        base_inputs.pop("generator")
+
+        torch.manual_seed(0)
+        image_1 = pipe(**base_inputs, generator=self.get_generator(0)).images
+        torch.manual_seed(1)
+        image_2 = pipe(**base_inputs, generator=self.get_generator(0)).images
+
+        assert_tensors_close(image_1, image_2, atol=1e-6)
 
 
 class TestStableDiffusion3ControlNetInpaintingPipelineMemory(

@@ -611,7 +611,7 @@ class CogView4ControlPipeline(DiffusionPipeline):
 
         vae_shift_factor = 0
 
-        control_image = self.vae.encode(control_image).latent_dist.sample()
+        control_image = self.vae.encode(control_image).latent_dist.sample(generator=generator)
         control_image = (control_image - vae_shift_factor) * self.vae.config.scaling_factor
 
         latents = self.prepare_latents(

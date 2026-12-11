@@ -584,6 +584,7 @@ class AceStepPipeline(DiffusionPipeline, AceStepLoraLoaderMixin):
         batch_size: int,
         device: torch.device,
         dtype: torch.dtype,
+        generator: Optional[Union[torch.Generator, List[torch.Generator]]] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Process reference audio into acoustic latents for the timbre encoder.
@@ -597,6 +598,7 @@ class AceStepPipeline(DiffusionPipeline, AceStepLoraLoaderMixin):
             batch_size (`int`): Batch size.
             device (`torch.device`): Target device.
             dtype (`torch.dtype`): Target dtype.
+            generator (`torch.Generator` or `List[torch.Generator]`, *optional*): Random generator for VAE sampling.
 
         Returns:
             Tuple of `(refer_audio_acoustic, refer_audio_order_mask)`.
@@ -622,7 +624,7 @@ class AceStepPipeline(DiffusionPipeline, AceStepLoraLoaderMixin):
         reference_audio = torch.cat([front_audio, middle_audio, back_audio], dim=-1)
 
         ref_audio_input = reference_audio.unsqueeze(0).to(device=device, dtype=self.vae.dtype)
-        ref_latents = self.vae.encode(ref_audio_input).latent_dist.sample()
+        ref_latents = self.vae.encode(ref_audio_input).latent_dist.sample(generator=generator)
         # [1, D, T] -> [1, T, D]
         ref_latents = ref_latents.transpose(1, 2).to(dtype=dtype)
 
@@ -640,6 +642,7 @@ class AceStepPipeline(DiffusionPipeline, AceStepLoraLoaderMixin):
         audio_codes: Optional[Union[str, List[str]]] = None,
         latent_length: Optional[int] = None,
         task_type: str = "text2music",
+        generator: Optional[Union[torch.Generator, List[torch.Generator]]] = None,
     ) -> Tuple[torch.Tensor, int]:
         """
         Prepare source latents for text-to-music and audio-to-audio tasks.
@@ -653,6 +656,7 @@ class AceStepPipeline(DiffusionPipeline, AceStepLoraLoaderMixin):
             dtype (`torch.dtype`): Target dtype.
             batch_size (`int`): Batch size.
             task_type (`str`): Current task type.
+            generator (`torch.Generator` or `List[torch.Generator]`, *optional*): Random generator for VAE sampling.
 
         Returns:
             Tuple of `(src_latents, latent_length)` where `src_latents` has shape `[batch, T, D]`.
@@ -690,7 +694,9 @@ class AceStepPipeline(DiffusionPipeline, AceStepLoraLoaderMixin):
         if src_audio is not None:
             src_audio = src_audio.unsqueeze(0) if src_audio.dim() == 2 else src_audio
             src_audio = src_audio.to(device=device, dtype=self.vae.dtype)
-            src_latents = self.vae.encode(src_audio).latent_dist.sample().transpose(1, 2).to(dtype=dtype)
+            src_latents = (
+                self.vae.encode(src_audio).latent_dist.sample(generator=generator).transpose(1, 2).to(dtype=dtype)
+            )
             if src_latents.shape[0] == 1:
                 src_latents = src_latents.expand(batch_size, -1, -1)
             latent_length = src_latents.shape[1]
@@ -1038,12 +1044,17 @@ class AceStepPipeline(DiffusionPipeline, AceStepLoraLoaderMixin):
             audio_codes=audio_codes if has_audio_codes else None,
             latent_length=latent_length,
             task_type=task_type,
+            generator=generator,
         )
 
         # 3. Prepare reference audio for timbre encoder
         if reference_audio is not None:
             refer_audio_acoustic, refer_audio_order_mask = self.prepare_reference_audio_latents(
-                reference_audio=reference_audio, batch_size=batch_size, device=device, dtype=dtype
+                reference_audio=reference_audio,
+                batch_size=batch_size,
+                device=device,
+                dtype=dtype,
+                generator=generator,
             )
         else:
             # No reference audio: use the learned silence_latent that ships with the

@@ -18,6 +18,7 @@ from transformers import Qwen2_5_VLConfig, Qwen2_5_VLForConditionalGeneration, Q
 from diffusers import (
     AutoencoderKLQwenImage,
     FlowMatchEulerDiscreteScheduler,
+    QwenImageControlNetInpaintPipeline,
     QwenImageControlNetModel,
     QwenImageControlNetPipeline,
     QwenImageMultiControlNetModel,
@@ -255,6 +256,45 @@ class TestQwenImageControlNetPipeline(QwenImageControlNetPipelineTesterConfig, P
 
         image = pipe(**inputs).images
         assert image is not None
+
+    def test_qwen_controlnet_inpaint_generator_determinism(self):
+        components = self.get_dummy_components()
+        torch.manual_seed(0)
+        components["controlnet"] = QwenImageControlNetModel(
+            patch_size=2,
+            in_channels=16,
+            out_channels=4,
+            num_layers=2,
+            attention_head_dim=16,
+            num_attention_heads=3,
+            joint_attention_dim=16,
+            axes_dims_rope=(8, 4, 4),
+            extra_condition_channels=4,
+        )
+        pipe = QwenImageControlNetInpaintPipeline(**components).to(torch_device)
+        pipe.set_progress_bar_config(disable=None)
+
+        control_image = randn_tensor(
+            (1, 3, 32, 32), generator=self.get_generator(0), device=torch.device(torch_device), dtype=torch.float32
+        )
+        control_mask = torch.ones((1, 1, 32, 32), device=torch.device(torch_device), dtype=torch.float32)
+
+        def run(global_seed):
+            torch.manual_seed(global_seed)
+            return pipe(
+                prompt="a cat",
+                negative_prompt="bad",
+                control_image=control_image,
+                control_mask=control_mask,
+                height=32,
+                width=32,
+                num_inference_steps=2,
+                max_sequence_length=16,
+                generator=self.get_generator(0),
+                output_type="pt",
+            ).images
+
+        assert_tensors_close(run(0), run(1), atol=1e-6)
 
 
 class TestQwenImageControlNetPipelineMemory(QwenImageControlNetPipelineTesterConfig, MemoryTesterMixin):
