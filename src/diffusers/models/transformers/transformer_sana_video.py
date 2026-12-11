@@ -154,14 +154,16 @@ class SanaLinearAttnProcessor3_0:
         key_rotate = key_rotate.permute(0, 2, 3, 1)
         value = value.permute(0, 2, 3, 1)
 
-        query_rotate, key_rotate, value = query_rotate.float(), key_rotate.float(), value.float()
+        with torch.autocast(device_type=query.device.type, enabled=False):
+            query, key = query.float(), key.float()
+            query_rotate, key_rotate, value = query_rotate.float(), key_rotate.float(), value.float()
 
-        z = 1 / (key.sum(dim=-1, keepdim=True).transpose(-2, -1) @ query + 1e-15)
+            z = 1 / (key.sum(dim=-1, keepdim=True).transpose(-2, -1) @ query + 1e-15)
 
-        scores = torch.matmul(value, key_rotate.transpose(-1, -2))
-        hidden_states = torch.matmul(scores, query_rotate)
+            scores = torch.matmul(value, key_rotate.transpose(-1, -2))
+            hidden_states = torch.matmul(scores, query_rotate)
 
-        hidden_states = hidden_states * z
+            hidden_states = hidden_states * z
         # B,H,C,N
         hidden_states = hidden_states.flatten(1, 2).transpose(1, 2)
         hidden_states = hidden_states.to(original_dtype)
