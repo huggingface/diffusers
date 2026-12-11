@@ -154,7 +154,7 @@ class SanaWMLTX2AudioVideoAttnProcessor:
 
         if attention_mask is not None:
             attention_mask = attn.prepare_attention_mask(attention_mask, sequence_length, batch_size)
-            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])
+            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])[:, :1]
 
         if encoder_hidden_states is None:
             encoder_hidden_states = hidden_states
@@ -180,9 +180,9 @@ class SanaWMLTX2AudioVideoAttnProcessor:
                 query = apply_split_rotary_emb(query, query_rotary_emb)
                 key = apply_split_rotary_emb(key, key_rotary_emb if key_rotary_emb is not None else query_rotary_emb)
 
-        query = query.unflatten(2, (attn.heads, -1))
-        key = key.unflatten(2, (attn.heads, -1))
-        value = value.unflatten(2, (attn.heads, -1))
+        query = query.unflatten(2, (-1, attn.head_dim))
+        key = key.unflatten(2, (-1, attn.head_dim))
+        value = value.unflatten(2, (-1, attn.head_dim))
 
         hidden_states = dispatch_attention_fn(
             query,
@@ -198,7 +198,7 @@ class SanaWMLTX2AudioVideoAttnProcessor:
         hidden_states = hidden_states.to(query.dtype)
 
         if attn.to_gate_logits is not None:
-            hidden_states = hidden_states.unflatten(2, (attn.heads, -1))  # [B, T, H, D]
+            hidden_states = hidden_states.unflatten(2, (-1, attn.head_dim))  # [B, T, H, D]
             # The factor of 2.0 is so that if the gates logits are zero-initialized the initial gates are all 1
             gates = 2.0 * torch.sigmoid(gate_logits)  # [B, T, H]
             hidden_states = hidden_states * gates.unsqueeze(-1)
@@ -235,7 +235,7 @@ class SanaWMLTX2PerturbedAttnProcessor:
 
         if attention_mask is not None:
             attention_mask = attn.prepare_attention_mask(attention_mask, sequence_length, batch_size)
-            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])
+            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])[:, :1]
 
         if encoder_hidden_states is None:
             encoder_hidden_states = hidden_states
@@ -270,9 +270,9 @@ class SanaWMLTX2PerturbedAttnProcessor:
                         key, key_rotary_emb if key_rotary_emb is not None else query_rotary_emb
                     )
 
-            query = query.unflatten(2, (attn.heads, -1))
-            key = key.unflatten(2, (attn.heads, -1))
-            value = value.unflatten(2, (attn.heads, -1))
+            query = query.unflatten(2, (-1, attn.head_dim))
+            key = key.unflatten(2, (-1, attn.head_dim))
+            value = value.unflatten(2, (-1, attn.head_dim))
 
             hidden_states = dispatch_attention_fn(
                 query,
@@ -292,7 +292,7 @@ class SanaWMLTX2PerturbedAttnProcessor:
                 hidden_states = torch.lerp(value, hidden_states, perturbation_mask)
 
         if attn.to_gate_logits is not None:
-            hidden_states = hidden_states.unflatten(2, (attn.heads, -1))  # [B, T, H, D]
+            hidden_states = hidden_states.unflatten(2, (-1, attn.head_dim))  # [B, T, H, D]
             # The factor of 2.0 is so that if the gates logits are zero-initialized the initial gates are all 1
             gates = 2.0 * torch.sigmoid(gate_logits)  # [B, T, H]
             hidden_states = hidden_states * gates.unsqueeze(-1)
@@ -424,6 +424,8 @@ class SanaWMLTX2AudioVideoRotaryPosEmbed(nn.Module):
         if rope_type not in ["interleaved", "split"]:
             raise ValueError(f"{rope_type=} not supported. Choose between 'interleaved' and 'split'.")
         self.rope_type = rope_type
+        # The dim of the cos/sin outputs that spans the attention heads, which tensor parallelism shards.
+        self._tp_output_shard_dim = -1 if rope_type == "interleaved" else 1
 
         self.base_num_frames = base_num_frames
         self.num_attention_heads = num_attention_heads
