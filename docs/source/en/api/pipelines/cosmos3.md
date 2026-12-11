@@ -586,7 +586,7 @@ encode_video(
 
 ## Action-conditioned generation
 
-Action runs group every action-specific input into a [`CosmosActionCondition`] passed via the `action` argument instead of the top-level `image` / `video` / `height` / `width` arguments. Set `resolution_tier` (`256`/`480`/`704`/`720`) close to the input video's native resolution; it selects the conditioning canvas. Cosmos 3 supports three action modes — `policy`, `forward_dynamics`, and `inverse_dynamics`. `policy` and `forward_dynamics` condition only on the first frame (so an `image` or a `video` both work), while `inverse_dynamics` requires a `video`. The conditioning video for an action run is set on `action.video` (or `action.image`), not on the pipeline's top-level `video` argument.
+Action runs group every action-specific input into a [`CosmosActionCondition`] passed via the `action` argument instead of the top-level `image` / `video` / `height` / `width` arguments. Set `resolution_tier` (`256`/`480`/`704`/`720`) close to the input video's native resolution; it selects the conditioning canvas. The base checkpoint supports `policy`, `forward_dynamics`, and `inverse_dynamics`. The post-trained DROID checkpoint uses [`policy_droid`](#droid-joint-position-policy). `policy` and `forward_dynamics` condition only on the first frame (so an `image` or a `video` both work), while `inverse_dynamics` requires a `video`. The conditioning video for an action run is set on `action.video` (or `action.image`), not on the pipeline's top-level `video` argument.
 
 Pass a plain task description as `prompt` and pick the camera with `action.view_point` (default `"ego_view"`; also `"third_person_view"`, `"wrist_view"`, `"concat_view"`). The pipeline turns these into the structured JSON caption the model was trained on, so action prompts should not be LLM-upsampled.
 
@@ -1287,3 +1287,31 @@ export_to_video(videos, "cosmos3_distilled_i2v.mp4", fps=24, macro_block_size=1)
 ## Cosmos3OmniPipelineOutput
 
 [[autodoc]] pipelines.cosmos.pipeline_cosmos3_omni.Cosmos3OmniPipelineOutput
+
+## DROID joint-position policy
+
+Use `mode="policy_droid"` with the fine-tuned `nvidia/Cosmos3-Nano-Policy-DROID` and
+`nvidia/Cosmos3-Edge-Policy-DROID` checkpoints. Both predict 32 steps of absolute joint positions and gripper commands.
+For the base `nvidia/Cosmos3-Nano` checkpoint, use `mode="policy"` as shown in [Action policy](#action-policy).
+
+Pack the full 640×360 wrist frame above two bilinearly downsampled 320×180 exterior frames from the same observation.
+Pass the 640×540 RGB composite and the measured joint state together. RoboLab uses the opposite gripper convention,
+so convert the gripper on both input and output.
+
+```python
+import torch
+from diffusers import Cosmos3OmniPipeline, CosmosActionCondition, UniPCMultistepScheduler
+
+pipe = Cosmos3OmniPipeline.from_pretrained(
+    "nvidia/Cosmos3-Nano-Policy-DROID", torch_dtype=torch.bfloat16, use_native_flow_schedule=True
+).to("cuda")
+pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=5.0, use_karras_sigmas=False)
+state = torch.tensor([*joint_positions, 1.0 - robolab_gripper], dtype=torch.float32)
+condition = CosmosActionCondition("policy_droid", 32, "droid_lerobot", image=composite, current_state=state)
+result = pipe(prompt=instruction, action=condition, fps=15, num_inference_steps=4, guidance_scale=3.0, use_system_prompt=False)
+actions = result.action[0].clone()  # (32, 8), seven joint angles and one gripper per step
+actions[:, -1] = 1.0 - actions[:, -1]
+```
+
+For `nvidia/Cosmos3-Edge-Policy-DROID`, use the same inputs and pass `guidance_interval=(960, 1001)` to the pipeline
+to match the Edge RoboLab server's four-step sampling configuration.

@@ -222,6 +222,11 @@ _ACTION_VIEWPOINT_TEMPLATES = {
     "third_person_view": "This video is captured from a third-person perspective looking towards the agent from the front.",
     "wrist_view": "This video is captured from a wrist-mounted camera.",
     "concat_view": "This video contains concatenated views from multiple camera perspectives.",
+    "droid_concat_view": (
+        "This video contains concatenated views from multiple camera perspectives. The top row is from the "
+        "wrist-mounted camera. The bottom row contains two horizontally concatenated third-person perspective "
+        "views of the scene from opposite sides, with the robot visible."
+    ),
 }
 
 _EMBODIMENT_TO_DOMAIN_ID = {
@@ -308,21 +313,25 @@ class CosmosActionCondition:
     Attributes:
         mode (`str`):
             The action task. One of `"forward_dynamics"` (roll out future video from a first frame and a given
-            `raw_actions` sequence), `"inverse_dynamics"` (infer the actions connecting the conditioning frames), or
-            `"policy"` (jointly roll out future video and actions from the first frame).
+            `raw_actions` sequence), `"inverse_dynamics"` (infer the actions connecting the conditioning frames),
+            `"policy"` (jointly roll out future video and actions from the first frame), or `"policy_droid"` (use the
+            DROID policy checkpoint with a three-camera observation and the current joint state).
         chunk_size (`int`):
             Number of action transition steps in the chunk. The paired conditioning video spans `chunk_size + 1`
             frames.
         domain_name (`str`):
             Embodiment domain selecting the domain-aware action projection weights. Must be one of the registered
-            Cosmos 3 embodiment domains. It also fixes the unpadded action width used to slice predicted actions,
-            resolved internally from this name (see `_EMBODIMENT_TO_RAW_ACTION_DIM`).
+            Cosmos 3 embodiment domains. The base checkpoint uses the domain's action width. The DROID policy
+            checkpoint uses eight joint-position and gripper channels for `"droid_lerobot"`.
         resolution_tier (`int`, defaults to `480`):
             Action conditioning resolution *tier* (one of `256`, `480`, `704`, `720`). The tier picks a predefined
             canvas whose aspect ratio is closest to the input; the input is downscaled (never upscaled) and padded into
             it for conditioning. This is not the output frame size, which tracks the input content. Match the tier to
             the input's native resolution: a lower tier discards detail, while a higher tier adds no resolution (no
             upscaling), wastes compute on padding, and is a train/inference mismatch that can hurt quality.
+        current_state (`torch.Tensor`, *optional*):
+            For `"policy_droid"`, seven joint angles and the gripper value in model convention, shape `(8,)`. The
+            returned chunk contains only future joint and gripper predictions in the same units.
         raw_actions (`torch.Tensor`, *optional*):
             Raw domain action vectors of shape `[T, raw_action_dim]` driving `"forward_dynamics"`. Sequences shorter
             than `chunk_size` repeat the last action; longer ones are truncated. Channels beyond the model's
@@ -330,16 +339,16 @@ class CosmosActionCondition:
         image (`PIL.Image.Image`, `np.ndarray`, or `torch.Tensor`, *optional*):
             Conditioning frame for `"policy"` / `"forward_dynamics"`. Mutually exclusive with `video`.
         video (`list`, `np.ndarray`, or `torch.Tensor`, *optional*):
-            Conditioning video, required for `"inverse_dynamics"`. For `"policy"` / `"forward_dynamics"` only its first
+            Conditioning video, required for `"inverse_dynamics"`. For policy and forward dynamics modes only its first
             frame is used. Mutually exclusive with `image`.
         view_point (`str`, defaults to `"ego_view"`):
             Camera perspective label used to populate the action caption's `cinematography.framing` field. One of
             `"ego_view"`, `"third_person_view"`, `"wrist_view"`, or `"concat_view"`. The action model was trained on
             structured JSON captions that carry this viewpoint sentence; an unrecognized label drops the framing field
-            (with a warning).
+            (with a warning). The DROID policy uses its three-camera framing description automatically.
     """
 
-    mode: Literal["policy", "forward_dynamics", "inverse_dynamics"]
+    mode: Literal["policy", "policy_droid", "forward_dynamics", "inverse_dynamics"]
     chunk_size: int
     domain_name: str
     resolution_tier: int = 480
@@ -347,12 +356,13 @@ class CosmosActionCondition:
     image: Image.Image | np.ndarray | torch.Tensor | None = None
     video: list | np.ndarray | torch.Tensor | None = None
     view_point: str = "ego_view"
+    current_state: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         """Validate self-contained action fields at construction time."""
-        if self.mode not in ["policy", "forward_dynamics", "inverse_dynamics"]:
+        if self.mode not in ["policy", "policy_droid", "forward_dynamics", "inverse_dynamics"]:
             raise ValueError(
-                f"Unsupported action mode={self.mode!r}; expected one of ['forward_dynamics', 'inverse_dynamics', 'policy']."
+                f"Unsupported action mode={self.mode!r}; expected one of ['forward_dynamics', 'inverse_dynamics', 'policy', 'policy_droid']."
             )
         if self.chunk_size < 1:
             raise ValueError(f"action `chunk_size` must be >= 1, got {self.chunk_size}.")
@@ -372,8 +382,7 @@ class CosmosActionCondition:
             raise ValueError("`image` and `video` cannot both be None")
         if self.mode == "inverse_dynamics" and self.video is None:
             raise ValueError("action mode='inverse_dynamics' requires `video` conditioning.")
-        # Resolve the unpadded action width from the embodiment: the width is fixed per embodiment and looked up from
-        # the table. Domains absent from the table are unsupported for action inference in all modes.
+        # Base checkpoint action widths follow the embodiment. The post-trained DROID policy uses joint positions.
         # TODO: support the configuration-dependent domains (libero, hand_pose), whose width is set per-dataset.
         if self.domain_name not in _EMBODIMENT_TO_RAW_ACTION_DIM:
             raise ValueError(
@@ -381,6 +390,14 @@ class CosmosActionCondition:
                 f"width. Supported domains: {sorted(_EMBODIMENT_TO_RAW_ACTION_DIM)}."
             )
         self.raw_action_dim = _EMBODIMENT_TO_RAW_ACTION_DIM[self.domain_name]
+        if self.mode == "policy_droid":
+            if self.domain_name != "droid_lerobot":
+                raise ValueError("policy_droid requires domain_name='droid_lerobot'.")
+            if not isinstance(self.current_state, torch.Tensor) or self.current_state.shape != (8,):
+                raise ValueError("policy_droid requires current_state with shape (8,) (seven joints and a gripper).")
+            self.raw_action_dim = 8
+        elif self.current_state is not None:
+            raise ValueError("current_state is only supported for policy_droid.")
         if self.mode == "forward_dynamics":
             if self.raw_actions is None:
                 raise ValueError("action mode='forward_dynamics' requires `raw_actions`.")
@@ -394,6 +411,12 @@ class CosmosActionCondition:
                     f"`raw_actions` width ({self.raw_actions.shape[1]}) does not match the expected action width "
                     f"({self.raw_action_dim}) for domain_name={self.domain_name!r}."
                 )
+
+    def _preprocess_video(self, processor: VideoProcessor) -> torch.Tensor:
+        clip = [self.image] if self.image is not None else self.video
+        if self.mode == "policy_droid":
+            processor = VideoProcessor.from_config(processor.config, do_resize=False)
+        return processor.preprocess_video(clip)
 
 
 # Copied from diffusers.pipelines.stable_diffusion.pipeline_stable_diffusion_img2img.retrieve_latents
@@ -667,6 +690,7 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
         action_fps: float | None,
         curr: int,
         device: torch.device | str,
+        start_frame_offset: int = 1,
     ) -> dict[str, Any]:
         """Build the static action segment; per-step tokens/timesteps are spliced in the denoising loop."""
         config = self.transformer.config
@@ -687,7 +711,7 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
             base_fps=float(config.base_fps),
             temporal_compression_factor=1,
             base_temporal_compression_factor=self.vae_scale_factor_temporal,
-            start_frame_offset=1,
+            start_frame_offset=start_frame_offset,
         )
 
         sequence_indexes = torch.arange(curr, curr + action_len, dtype=torch.long, device=device)
@@ -703,25 +727,26 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
 
     def _prepare_action_video_conditioning(
         self,
-        conditioning_clip: Any,
-        resolution_tier: int,
+        action: CosmosActionCondition,
         num_frames: int,
         device: torch.device | str,
         dtype: torch.dtype,
     ) -> tuple[torch.Tensor, torch.Tensor, int, int]:
-        frames = self.video_processor.preprocess_video(conditioning_clip).to(device=device, dtype=dtype)
+        frames = action._preprocess_video(self.video_processor).to(device=device, dtype=dtype)
         source_h, source_w = frames.shape[-2:]
-        resolution_key = str(resolution_tier)
+        resolution_key = str(action.resolution_tier)
         if resolution_key not in _ACTION_RESOLUTION_BINS:
             raise ValueError(
-                f"Unsupported action resolution_tier={resolution_tier!r}; "
+                f"Unsupported action resolution_tier={action.resolution_tier!r}; "
                 f"expected one of {sorted(int(k) for k in _ACTION_RESOLUTION_BINS)}."
             )
         target_h, target_w = VideoProcessor.classify_height_width_bin(
             source_h, source_w, ratios=_ACTION_RESOLUTION_BINS[resolution_key]
         )
 
-        if frames.shape[2] < num_frames:
+        if action.mode == "policy_droid":
+            frames = F.pad(frames[:, :, :1], (0, 0, 0, 0, 0, num_frames - 1), value=-1)
+        elif frames.shape[2] < num_frames:
             frames = torch.cat([frames, frames[:, :, -1:].expand(-1, -1, num_frames - frames.shape[2], -1, -1)], dim=2)
         else:
             frames = frames[:, :, :num_frames]
@@ -839,22 +864,22 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
         # Build the vision conditioning tensor (always [1, 3, T, H, W], in [-1, 1], on device).
         if action is not None:
             target_frames = action.chunk_size + 1
-            conditioning_clip = [action.image] if action.image is not None else action.video
             vision_tensor, action_image_size, height, width = self._prepare_action_video_conditioning(
-                conditioning_clip, action.resolution_tier, target_frames, device=device, dtype=dtype
+                action, target_frames, device=device, dtype=dtype
             )
             if action_mode == "forward_dynamics":
                 vision_condition_frames = [0]
                 action_condition_frames = list(range(action.chunk_size))
-            elif action_mode == "policy":
+            elif action_mode in {"policy", "policy_droid"}:
                 vision_condition_frames = [0]
+                action_condition_frames = [0] if action_mode == "policy_droid" else []
             elif action_mode == "inverse_dynamics":
                 latent_frames = (target_frames - 1) // self.vae.config.scale_factor_temporal + 1
                 vision_condition_frames = list(range(latent_frames))
             else:
                 raise ValueError(
                     f"Unsupported action_mode={action_mode!r}; expected one of "
-                    "['forward_dynamics', 'inverse_dynamics', 'policy']."
+                    "['forward_dynamics', 'inverse_dynamics', 'policy', 'policy_droid']."
                 )
             action_condition_frame_indexes = action_condition_frames
         elif is_image:
@@ -925,6 +950,9 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
                     )
                     raw_actions = torch.cat([raw_actions, action_padding], dim=-1)
                 x0_tokens_action = raw_actions
+            elif action_mode == "policy_droid":
+                x0_tokens_action = torch.zeros(action_chunk_size + 1, action_dim, device=device, dtype=dtype)
+                x0_tokens_action[0, : action.raw_action_dim] = action.current_state
             else:
                 x0_tokens_action = torch.zeros(action_chunk_size, action_dim, device=device, dtype=dtype)
             if action.domain_name not in _EMBODIMENT_TO_DOMAIN_ID:
@@ -986,6 +1014,14 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
                     action_latents[:, raw_action_dim_resolved:] = 0
             else:
                 action_latents = action_latents.to(device=device, dtype=dtype)
+                if action_mode == "policy_droid":
+                    if action_latents.shape != x0_tokens_action.shape:
+                        raise ValueError(
+                            f"Expected policy_droid action_latents shape {tuple(x0_tokens_action.shape)}."
+                        )
+                    action_latents = action_latents.clone()
+                    action_latents[0] = x0_tokens_action[0]
+                    action_latents[:, raw_action_dim_resolved:] = 0
 
         return (
             latents,
@@ -1206,6 +1242,8 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
             ]
 
         if action_mode is not None:
+            if action_mode == "policy_droid":
+                action_view_point = "droid_concat_view"
             cond_text = self._build_action_json_prompt(
                 prompt, view_point=action_view_point, num_frames=num_frames, fps=fps, height=height, width=width
             )
@@ -1350,6 +1388,7 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
         mixed_precision_first_steps: int | None = None,
         mixed_precision_last_steps: int | None = None,
         mixed_precision_reasoner_policy: str | None = None,
+        guidance_interval: tuple[float, float] | None = None,
     ) -> Cosmos3OmniPipelineOutput | tuple:
         r"""
         Run the Cosmos 3 omni pipeline end-to-end: encode the (optional) conditioning image/video, denoise vision and
@@ -1398,6 +1437,9 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
                 template.
             num_inference_steps (`int`, *optional*, defaults to `35`):
                 Number of denoising steps. More steps usually improve quality at the cost of inference time.
+            guidance_interval (`tuple[float, float]`, *optional*):
+                Apply classifier-free guidance only between these diffusion timesteps (inclusive). By default, guidance
+                applies at every step. The Edge DROID RoboLab policy uses `(960, 1001)`.
             guidance_scale (`float`, *optional*, defaults to `6.0`):
                 Classifier-free guidance scale: higher values push the output toward the prompt at the cost of
                 diversity.
@@ -1413,7 +1455,9 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
                 `None`, fresh Gaussian noise is sampled.
             action_latents (`torch.Tensor`, *optional*):
                 Pre-generated action latents to start the action stream's denoising from. Only consulted when an action
-                run is configured via `action`; when `None`, fresh Gaussian noise is sampled for the action tokens.
+                run is configured via `action`; when `None`, fresh Gaussian noise is sampled for the action tokens. For
+                `"policy_droid"`, use shape `(chunk_size + 1, transformer.config.action_dim)`. The pipeline conditions
+                the first row on `current_state`.
             action (`CosmosActionCondition`, *optional*):
                 Bundles every input for an action-conditioned run (mode, chunk size, embodiment domain, resolution
                 tier, raw actions, and the conditioning image/video), and requires a transformer trained with
@@ -1497,8 +1541,7 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
             num_frames = action.chunk_size + 1
             # Resolve the padded conditioning canvas from the tier + input aspect *before* tokenization, so the
             # resolution prompt template matches the canvas the model is actually conditioned on.
-            conditioning_clip = [action.image] if action.image is not None else action.video
-            probe = self.video_processor.preprocess_video(conditioning_clip)
+            probe = action._preprocess_video(self.video_processor)
             source_h, source_w = int(probe.shape[-2]), int(probe.shape[-1])
             resolution_key = str(action.resolution_tier)
             height, width = VideoProcessor.classify_height_width_bin(
@@ -1614,6 +1657,7 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
             cond_action_segment = self._prepare_action_segment(
                 input_action_tokens=action_latents,
                 condition_frame_indexes=action_condition_frame_indexes,
+                start_frame_offset=0 if action_mode == "policy_droid" else 1,
                 mrope_offset=cond_text_segment["vision_start_temporal_offset"],
                 action_fps=fps_vision,
                 curr=cond_text_segment["und_len"]
@@ -1661,6 +1705,7 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
             uncond_action_segment = self._prepare_action_segment(
                 input_action_tokens=action_latents,
                 condition_frame_indexes=action_condition_frame_indexes,
+                start_frame_offset=0 if action_mode == "policy_droid" else 1,
                 mrope_offset=uncond_text_segment["vision_start_temporal_offset"],
                 action_fps=fps_vision,
                 curr=uncond_text_segment["und_len"]
@@ -1792,7 +1837,10 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
 
                     # --- Unconditional pass (Skip if not using CFG) ---
                     uncond_v_vision = uncond_v_sound = uncond_v_action = None
-                    if self.do_classifier_free_guidance:
+                    do_cfg = self.do_classifier_free_guidance and (
+                        guidance_interval is None or guidance_interval[0] <= timestep <= guidance_interval[1]
+                    )
+                    if do_cfg:
                         with self.transformer.cache_context(
                             "uncond", step_index=i, timestep=t, sigma=sigma, num_inference_steps=self._num_timesteps
                         ):
@@ -1847,7 +1895,7 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
                     # to carry a batch dim; per-modality latents have no batch axis, so wrap for the step.
 
                     # Skip CFG for 1.0 guidance scale
-                    if self.do_classifier_free_guidance:
+                    if do_cfg:
                         velocity_vision = uncond_v_vision + guidance_scale * (cond_v_vision - uncond_v_vision)
                     else:
                         velocity_vision = cond_v_vision
@@ -1858,7 +1906,7 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
 
                     if sound_scheduler is not None and cond_v_sound is not None:
                         # Skip CFG for 1.0 guidance scale
-                        if self.do_classifier_free_guidance:
+                        if do_cfg:
                             velocity_sound = uncond_v_sound + guidance_scale * (cond_v_sound - uncond_v_sound)
                         else:
                             velocity_sound = cond_v_sound
@@ -1871,7 +1919,7 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
                         and action_condition_mask.sum() < action_condition_mask.numel()
                     )
                     if action_scheduler is not None and has_noisy_action and cond_v_action is not None:
-                        if self.do_classifier_free_guidance:
+                        if do_cfg:
                             velocity_action = uncond_v_action + guidance_scale * (cond_v_action - uncond_v_action)
                         else:
                             velocity_action = cond_v_action
@@ -1898,8 +1946,8 @@ class Cosmos3OmniPipeline(DiffusionPipeline):
         # 8. Postprocess + decode
         sound = self.decode_sound(sound_latents) if sound_latents is not None else None
         action_output = None
-        if action_mode in {"inverse_dynamics", "policy"} and action_latents is not None:
-            action_output = action_latents
+        if action_mode in {"inverse_dynamics", "policy", "policy_droid"} and action_latents is not None:
+            action_output = action_latents[1:] if action_mode == "policy_droid" else action_latents
             if raw_action_dim_resolved is not None:
                 action_output = action_output[:, :raw_action_dim_resolved]
             action_output = [action_output.detach().cpu()]
