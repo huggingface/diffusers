@@ -555,7 +555,17 @@ class StableAudio3AudioToAudioPipeline(DiffusionPipeline):
         timesteps, num_inference_steps = retrieve_timesteps(self.scheduler, sigmas=sigmas, device=device)
         self._num_timesteps = len(timesteps)
 
-        # 7. Denoising loop
+        # 7. Build zero local-additive conditioning so trained `to_local_embed` biases remain
+        #    active in every DiT block when denoising without an inpaint mask.
+        local_add_cond = None
+        if self.transformer.config.patch_size == 1:
+            local_add_cond = latents.new_zeros(
+                latents.shape[0],
+                self.transformer.config.local_add_cond_dim,
+                latent_length,
+            )
+
+        # 8. Denoising loop
         with self.progress_bar(total=num_inference_steps) as progress_bar:
             for i, t in enumerate(timesteps):
                 velocity = self.transformer(
@@ -564,6 +574,7 @@ class StableAudio3AudioToAudioPipeline(DiffusionPipeline):
                     encoder_hidden_states=prompt_embeds,
                     global_hidden_states=global_hidden_states,
                     encoder_attention_mask=encoder_attention_mask,
+                    local_add_cond=local_add_cond,
                     return_dict=False,
                 )[0]
 
