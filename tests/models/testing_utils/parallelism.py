@@ -44,8 +44,9 @@ from ...testing_utils import (
     require_torch_tpu,
     torch_device,
 )
+from .attention import _NON_DETERMINISTIC_BACKENDS
 from .common import calculate_expected_num_shards, compute_module_persistent_sizes
-from .utils import _maybe_cast_to_bf16
+from .utils import _BF16_REQUIRED_BACKENDS, _maybe_cast_to_bf16, run_nondeterministic
 
 
 # Device configuration mapping
@@ -225,6 +226,9 @@ def _context_parallel_backward_worker(
         model.to(device)
         model.train()
 
+        # Cast as needed.
+        model, inputs_dict = _maybe_cast_to_bf16(None, model, inputs_dict)
+
         # Move inputs to device
         inputs_on_device = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in inputs_dict.items()}
 
@@ -288,6 +292,9 @@ def _custom_mesh_worker(
         model = model_class(**init_dict)
         model.to(device)
         model.eval()
+
+        # Cast as needed.
+        model, inputs_dict = _maybe_cast_to_bf16(None, model, inputs_dict)
 
         inputs_on_device = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in inputs_dict.items()}
 
@@ -521,6 +528,10 @@ def _parallel_rng_sync_worker(
             model.enable_parallelism(config=config)
         model.eval()
 
+        if parallelism == "context_parallel":
+            # Cast as needed.
+            model, inputs_dict = _maybe_cast_to_bf16(None, model, inputs_dict)
+
         inputs_on_device = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in inputs_dict.items()}
         for k, v in inputs_on_device.items():
             if isinstance(v, list):
@@ -637,8 +648,19 @@ def _check_parallel_rng_sync(
         for values, sample in zip(return_dict["noise"], main_input)
     ]
     reference_inputs = {**inputs_dict, main_input_name: noise if is_list else noise[0]}
-    with torch.no_grad():
-        reference = model.to(reference_device)(**reference_inputs, return_dict=False)[0]
+    model.to(reference_device)
+    active_backend, _ = _AttentionBackendRegistry.get_active_backend()
+    if parallelism == "context_parallel":
+        model, reference_inputs = _maybe_cast_to_bf16(active_backend, model, reference_inputs)
+
+    @torch.no_grad()
+    def run_reference():
+        return model(**reference_inputs, return_dict=False)[0]
+
+    if parallelism == "context_parallel" and active_backend in _NON_DETERMINISTIC_BACKENDS:
+        reference = run_nondeterministic(run_reference)
+    else:
+        reference = run_reference()
     if isinstance(reference, (list, tuple)):
         reference = torch.cat([sample.flatten() for sample in reference])
     torch.testing.assert_close(reference.float().cpu(), torch.tensor(return_dict["output"]), atol=atol, rtol=rtol)
@@ -953,10 +975,9 @@ class ContextParallelTesterMixin:
         if not hasattr(self.model_class, "_cp_plan") or self.model_class._cp_plan is None:
             pytest.skip("Model does not have a _cp_plan defined for context parallel inference.")
 
-        if cp_type == "ring_degree":
-            active_backend, _ = _AttentionBackendRegistry.get_active_backend()
-            if active_backend == AttentionBackendName.NATIVE:
-                pytest.skip("Ring attention is not supported with the native attention backend.")
+        active_backend, _ = _AttentionBackendRegistry.get_active_backend()
+        if cp_type == "ring_degree" and active_backend == AttentionBackendName.NATIVE:
+            pytest.skip("Ring attention is not supported with the native attention backend.")
 
         world_size = 2
         init_dict = self.get_init_dict()
@@ -965,8 +986,16 @@ class ContextParallelTesterMixin:
         # Single-GPU reference
         model = self.model_class(**init_dict).eval().to(torch_device)
         state_dict = {k: v.cpu() for k, v in model.state_dict().items()}
-        with torch.no_grad():
-            ref_output = model(**inputs_dict, return_dict=False)[0].cpu()
+        model, ref_inputs = _maybe_cast_to_bf16(active_backend, model, inputs_dict)
+
+        @torch.no_grad()
+        def run_reference():
+            return model(**ref_inputs, return_dict=False)[0].cpu()
+
+        if active_backend in _NON_DETERMINISTIC_BACKENDS:
+            ref_output = run_nondeterministic(run_reference)
+        else:
+            ref_output = run_reference()
 
         # Move all tensors to CPU for multiprocessing
         inputs_dict = {k: v.cpu() if isinstance(v, torch.Tensor) else v for k, v in inputs_dict.items()}
@@ -1001,8 +1030,9 @@ class ContextParallelTesterMixin:
             f"Context parallel inference failed: {return_dict.get('error', 'Unknown error')}"
         )
 
-        cp_output = torch.tensor(return_dict["output"])
-        torch.testing.assert_close(ref_output, cp_output, atol=1e-4, rtol=1e-4)
+        cp_output = torch.tensor(return_dict["output"], dtype=ref_output.dtype)
+        tol = 1e-2 if active_backend in _BF16_REQUIRED_BACKENDS else 1e-4
+        torch.testing.assert_close(ref_output, cp_output, atol=tol, rtol=tol)
 
     @pytest.mark.parametrize("cp_type", ["ulysses_degree", "ring_degree"], ids=["ulysses", "ring"])
     def test_context_parallel_batch_inputs(self, cp_type):
@@ -1106,8 +1136,10 @@ class ContextParallelTesterMixin:
     @pytest.mark.parametrize("loading", ["enable_parallelism", "from_pretrained"])
     def test_context_parallel_rng_sync(self, tmp_path, loading):
         """Loading with a CP config gives every rank of the CP mesh the same default RNG."""
+        active_backend, _ = _AttentionBackendRegistry.get_active_backend()
+        tol = 1e-2 if active_backend in _BF16_REQUIRED_BACKENDS else 1e-4
         _check_parallel_rng_sync(
-            self, self.get_dummy_inputs(), tmp_path, "context_parallel", loading, atol=1e-4, rtol=1e-4
+            self, self.get_dummy_inputs(), tmp_path, "context_parallel", loading, atol=tol, rtol=tol
         )
 
 
