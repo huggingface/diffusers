@@ -382,11 +382,6 @@ def _hooks_only_styles(relative_plan: dict) -> dict:
     return resolved
 
 
-def _tp_degree(tp_config) -> int:
-    """The TP degree, read the same way `_resolve_parallel_config` will, for checks run before the mesh is built."""
-    return tp_config.mesh.size() if tp_config.mesh is not None else tp_config.tp_degree
-
-
 def _is_tensor_parallel(module: torch.nn.Module) -> bool:
     """Whether `module` has been sharded with tensor parallelism."""
     parallel_config = getattr(module, "_parallel_config", None)
@@ -446,7 +441,7 @@ def _check_tp_supported(
             f"`_tp_plan` must be set on the model class to use tensor parallelism. '{model_name}' does not define one."
         )
 
-    tp_degree = _tp_degree(tp_config)
+    tp_degree = tp_config.tp_degree
     if num_heads is not None and num_heads % tp_degree != 0:
         raise ValueError(f"`tp_degree` ({tp_degree}) must divide the number of attention heads ({num_heads}).")
     if num_key_value_heads is not None and num_key_value_heads % tp_degree != 0:

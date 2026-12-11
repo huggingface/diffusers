@@ -125,6 +125,25 @@ class ContextParallelConfig:
                 raise ValueError("ring_anything cannot be enabled when ulysses_degree > 1.")
         if self.ulysses_anything and self.ring_anything:
             raise ValueError("ulysses_anything and ring_anything cannot both be enabled.")
+        if self.mesh is not None:
+            self._set_mesh(self.mesh)
+
+    def _set_mesh(self, mesh: torch.distributed.device_mesh.DeviceMesh):
+        """Use `mesh`, whose "ring" and "ulysses" dimensions must match `ring_degree` and `ulysses_degree`."""
+        dim_names = mesh.mesh_dim_names or ()
+        missing = [d for d in ("ring", "ulysses") if d not in dim_names]
+        if missing:
+            raise ValueError(
+                f"A context parallel mesh needs 'ring' and 'ulysses' dimensions, but {missing} "
+                f"{'is' if len(missing) == 1 else 'are'} missing (got {mesh.mesh_dim_names})."
+            )
+        mesh_degrees = (mesh["ring"].size(), mesh["ulysses"].size())
+        if mesh_degrees != self.mesh_shape:
+            raise ValueError(
+                f"`ring_degree` ({self.ring_degree}) and `ulysses_degree` ({self.ulysses_degree}) must match the "
+                f"sizes of the mesh's 'ring' and 'ulysses' dimensions {mesh_degrees}."
+            )
+        self.mesh = mesh
 
     @property
     def mesh_shape(self) -> tuple[int, int]:
@@ -168,8 +187,8 @@ class TensorParallelConfig:
             Number of devices to shard across. Must be a divisor of the number of attention heads (and FFN hidden
             dimensions) of the model being parallelised.
         mesh (`torch.distributed.device_mesh.DeviceMesh`, *optional*):
-            A custom device mesh to use. If provided, `tp_degree` is inferred from `mesh.size()` and the argument is
-            ignored. Useful when combining TP with other parallelism strategies (e.g. CP) that share the same mesh.
+            A custom device mesh to use. If provided, `tp_degree` is read from the mesh and the argument is ignored:
+            the size of a one-dimensional mesh, else the size of its "tp" dimension (e.g. a mesh shared with CP).
     """
 
     tp_degree: int = 1
@@ -179,26 +198,42 @@ class TensorParallelConfig:
     _world_size: int = None
     _device: torch.device = None
     _mesh: torch.distributed.device_mesh.DeviceMesh = None
-    _tp_degree: int = None
 
     def __post_init__(self):
+        if self.mesh is not None:
+            self._set_mesh(self.mesh)
         if self.tp_degree < 1:
             raise ValueError("`tp_degree` must be >= 1.")
 
+    def _set_mesh(self, mesh: torch.distributed.device_mesh.DeviceMesh):
+        """Use `mesh` and read `tp_degree` from it: all of a one-dimensional mesh, else its "tp" dimension."""
+        if mesh.ndim > 1:
+            if "tp" not in (mesh.mesh_dim_names or ()):
+                raise ValueError(
+                    f"A tensor parallel mesh with several dimensions needs a 'tp' dimension (got {mesh.mesh_dim_names})."
+                )
+            self.tp_degree = mesh["tp"].size()
+        else:
+            self.tp_degree = mesh.size()
+        self.mesh = mesh
+
     def setup(self, rank: int, world_size: int, device: torch.device, mesh: torch.distributed.device_mesh.DeviceMesh):
+        # Like CP, select this config's own dimension of a mesh shared with other parallelism strategies.
+        if mesh.ndim > 1:
+            mesh = mesh["tp"]
         if mesh.size() > world_size:
             raise ValueError(f"Tensor parallel degree ({mesh.size()}) cannot exceed the world size ({world_size}).")
         self._rank = rank
         self._world_size = world_size
         self._device = device
         self._mesh = mesh
-        self._tp_degree = mesh.size()
 
 
 @dataclass
 class ParallelConfig:
     """
-    Configuration for applying different parallelisms.
+    Both `enable_parallelism` and `from_pretrained(..., parallel_config=...)` can combine tensor and context
+    parallelism. Each uses its own process groups on a shared `("tp", "ring", "ulysses")` device mesh.
 
     Args:
         context_parallel_config (`ContextParallelConfig`, *optional*):
@@ -216,11 +251,48 @@ class ParallelConfig:
     _mesh: torch.distributed.device_mesh.DeviceMesh = None
 
     def __post_init__(self):
-        if self.context_parallel_config is not None and self.tensor_parallel_config is not None:
+        if self.context_parallel_config is None and self.tensor_parallel_config is None:
             raise ValueError(
-                "Combining context parallelism and tensor parallelism in a single `ParallelConfig` is not supported. "
-                "Please specify only one of `context_parallel_config` or `tensor_parallel_config`."
+                "A `ParallelConfig` must specify at least one of `context_parallel_config` or "
+                "`tensor_parallel_config`."
             )
+
+        if self._is_combined:
+            cp_config, tp_config = self.context_parallel_config, self.tensor_parallel_config
+            if cp_config.mesh is not None and tp_config.mesh is not None and cp_config.mesh is not tp_config.mesh:
+                raise ValueError(
+                    "Combining context and tensor parallelism requires one shared device mesh, but "
+                    "`context_parallel_config.mesh` and `tensor_parallel_config.mesh` are different meshes."
+                )
+            mesh = cp_config.mesh or tp_config.mesh
+            if mesh is not None:
+                dim_names = mesh.mesh_dim_names
+                missing = [d for d in ("ring", "ulysses", "tp") if dim_names is None or d not in dim_names]
+                if missing:
+                    raise ValueError(
+                        f"Combining context and tensor parallelism requires a device mesh with 'ring', 'ulysses' and "
+                        f"'tp' dimensions, but {missing} {'is' if len(missing) == 1 else 'are'} missing (got "
+                        f"{dim_names}). Leave `mesh` unset to have it built from `ring_degree`/`ulysses_degree`/"
+                        f"`tp_degree`."
+                    )
+                # The mesh may be given on either config. Give it to both, so each checks or reads its degrees from it.
+                cp_config._set_mesh(mesh)
+                tp_config._set_mesh(mesh)
+            elif dist.is_available() and dist.is_initialized():
+                # Without a process group the world size is unknown, and `init_device_mesh` raises later instead.
+                world_size = dist.get_world_size()
+                requested = cp_config.ring_degree * cp_config.ulysses_degree * tp_config.tp_degree
+                if requested > world_size:
+                    raise ValueError(
+                        f"Combining context and tensor parallelism needs `ring_degree` ({cp_config.ring_degree}) * "
+                        f"`ulysses_degree` ({cp_config.ulysses_degree}) * `tp_degree` ({tp_config.tp_degree}) = "
+                        f"{requested} devices, which exceeds the world size ({world_size})."
+                    )
+
+    @property
+    def _is_combined(self) -> bool:
+        """Whether both context and tensor parallelism are requested, i.e. they must share one mesh."""
+        return self.context_parallel_config is not None and self.tensor_parallel_config is not None
 
     def setup(
         self,
@@ -234,6 +306,8 @@ class ParallelConfig:
         self._world_size = world_size
         self._device = device
         self._mesh = mesh
+
+        # Each config selects its own dimensions of the shared mesh.
         if self.context_parallel_config is not None:
             self.context_parallel_config.setup(rank, world_size, device, mesh)
         if self.tensor_parallel_config is not None:
