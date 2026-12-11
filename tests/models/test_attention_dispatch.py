@@ -82,6 +82,8 @@ def _attention_backward_parity_worker(
         device = torch.device(f"{device_type}:{rank}")
 
         # Identical inputs on every rank so each rank can compute the same full-sequence reference.
+        # B=1 is deliberate: gather_dim=-1 broke all_gather on padded QwenImage with torch 2.12
+        # at batch size 1 (see https://github.com/huggingface/diffusers/issues/15496).
         B, S, H, D = 1, 128, 4, 64
         torch.manual_seed(777)
         q = torch.randn(B, S, H, D, device=device, dtype=torch.bfloat16)
