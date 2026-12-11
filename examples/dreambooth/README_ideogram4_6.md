@@ -112,19 +112,27 @@ accelerate launch train_dreambooth_lora_ideogram4_6.py \
   --dataset_name="Norod78/Yarn-art-style" \
   --output_dir=$OUTPUT_DIR \
   --instance_prompt="$INSTANCE_PROMPT" \
-  --resolution=1024 \
+  --training_adapter_path="ostris/ideogram_4_training_adapter/ideogram46_training_adapter_v1.safetensors" \
+  --rank=32 \
+  --lora_alpha=32 \
+  --lora_layers="to_q,to_k,to_v,to_out.0,w1,w2,w3,adaln_modulation" \
+  --aspect_ratio_buckets="1024,1024;832,1248;1248,832;880,1168;1168,880" \
   --train_batch_size=1 \
-  --gradient_accumulation_steps=4 \
-  --rank=16 \
-  --optimizer="adamw" \
+  --gradient_accumulation_steps=1 \
+  --gradient_checkpointing \
+  --use_8bit_adam \
   --learning_rate=1e-4 \
+  --adam_weight_decay=1e-4 \
   --lr_scheduler="constant" \
-  --lr_warmup_steps=0 \
-  --max_train_steps=500 \
+  --weighting_scheme="none" \
+  --caption_dropout_prob=0.05 \
+  --max_train_steps=3000 \
   --mixed_precision="bf16" \
   --disable_training_autocast \
   --seed="0"
 ```
+
+These settings follow [ai-toolkit](https://github.com/ostris/ai-toolkit)'s defaults for Ideogram 4.6, and train with a de-distillation adapter (see [below](#training-with-a-de-distillation-adapter)). [linoyts/ideogram-4.6-yarn-art-lora](https://huggingface.co/linoyts/ideogram-4.6-yarn-art-lora) is a LoRA trained this way.
 
 > [!IMPORTANT]
 > Pass `--disable_training_autocast` when training Ideogram 4.6 dev. Its forward is sensitive to mixed-precision autocast (bf16 → gray/noisy, fp16 → NaN), so training under accelerate's autocast makes the LoRA learn against corrupted predictions and produce fried outputs at inference. The flag disables the autocast wrapper and casts the transformer inputs to the weight dtype explicitly, matching the (autocast-free) inference path.
@@ -136,15 +144,9 @@ To track training with Weights & Biases add `--report_to="wandb"`, and to add pe
 
 ### Training with a de-distillation adapter
 
-Ideogram 4.6 dev is distilled: it samples in 12 steps without classifier-free guidance. Training a LoRA directly on these weights can undo part of the distillation. [Ostris](https://huggingface.co/ostris) released a [training adapter](https://huggingface.co/ostris/ideogram_4_training_adapter) for this, a LoRA meant to be used only while training. Pass it with `--training_adapter_path`: the adapter is fused into the frozen transformer before your LoRA is added, only your LoRA is saved, and inference runs on the original model as usual.
+Ideogram 4.6 dev is distilled: it samples in 12 steps without classifier-free guidance. Training a LoRA directly on these weights can undo part of the distillation. [Ostris](https://huggingface.co/ostris) released a [training adapter](https://huggingface.co/ostris/ideogram_4_training_adapter) for this, a LoRA meant to be used only while training. The training example above passes it with `--training_adapter_path`: the adapter is fused into the frozen transformer before your LoRA is added, only your LoRA is saved, and inference runs on the original model as usual.
 
-```bash
-accelerate launch train_dreambooth_lora_ideogram4_6.py \
-  --training_adapter_path="ostris/ideogram_4_training_adapter/ideogram46_training_adapter_v1.safetensors" \
-  ...
-```
-
-Add the flag to the training command above. The adapter needs a non-quantized base. Validation images generated during training include the adapter, while the final validation and inference run without it.
+The adapter needs a non-quantized base. Validation images generated during training include the adapter, while the final validation and inference run without it.
 
 ## Memory optimizations
 
