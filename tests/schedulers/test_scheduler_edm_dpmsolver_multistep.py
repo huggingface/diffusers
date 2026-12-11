@@ -257,6 +257,11 @@ class EDMDPMSolverMultistepSchedulerTest(SchedulerCommonTest):
             scheduler.set_timesteps(scheduler.config.num_train_timesteps)
             assert len(scheduler.timesteps) == scheduler.num_inference_steps
 
+    def test_invalid_sigma_schedule_raises(self):
+        config = self.get_scheduler_config(sigma_schedule="Karras")
+        with self.assertRaises(ValueError):
+            self.scheduler_classes[0](**config)
+
     @unittest.skip("Test not supported.")
     def test_trained_betas(self):
         pass
