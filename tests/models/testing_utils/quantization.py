@@ -14,6 +14,7 @@
 # limitations under the License.
 
 import gc
+import json
 import re
 import tempfile
 
@@ -2131,22 +2132,101 @@ class BFLCompileTesterMixin(BFLConfigMixin, QuantizationCompileTesterMixin):
 
 
 class ComfyConfigMixin:
+    """
+    Base mixin providing Comfy quantization config and model creation.
+
+    The quantized model is the small test model, not a real checkpoint: the safetensors header of `comfy_filename`
+    says which linears the exporter quantized, and the tests quantize those same linears of the small test model to
+    INT8 with Comfy-Kitchen and load the result through [`~FromOriginalModelMixin.from_single_file`].
+
+    Expected class attributes:
+        - model_class: The model class to test
+
+    Expected methods to be implemented by subclasses:
+        - get_init_dict(): Returns the init kwargs of the small test model
+        - get_dummy_inputs(): Returns dict of inputs to pass to the model forward pass
+
+    Required properties (must be implemented by subclasses):
+        - comfy_filename: URL or path of the single-file checkpoint
+    """
+
+    COMFY_CONVROT_GROUPSIZE = 4
+
     @property
     def comfy_filename(self):
         raise NotImplementedError("Subclasses must implement the `comfy_filename` property.")
+
+    def _comfy_quantized_linears(self, model) -> set[str]:
+        """The checkpoint's quantized linears that the small model has, read from the safetensors header."""
+        metadata = fetch_checkpoint_metadata(self.comfy_filename)
+        if metadata is None:
+            pytest.skip(f"{self.comfy_filename} is not a safetensors checkpoint")
+
+        checkpoint = {}
+        for name in sorted(metadata.tensors):
+            if not name.endswith(".comfy_quant"):
+                continue
+            weight_name = f"{name.removesuffix('.comfy_quant')}.weight"
+            checkpoint[weight_name] = torch.empty(tuple(metadata.tensors[weight_name].shape), device="meta")
+        mapping_fn = SINGLE_FILE_LOADABLE_CLASSES[_get_single_file_loadable_mapping_class(self.model_class)][
+            "checkpoint_mapping_fn"
+        ]
+        converted = mapping_fn(checkpoint=checkpoint, config=None)
+        quantized_modules = {name.removesuffix(".weight") for name in converted}
+        linears = {name for name, module in model.named_modules() if isinstance(module, torch.nn.Linear)}
+        return quantized_modules & linears
+
+    @torch.no_grad()
+    def _comfy_quantized_state_dict(self, model):
+        from comfy_kitchen.tensor import QuantizedTensor
+
+        quantized_modules = self._comfy_quantized_linears(model)
+        assert quantized_modules, "the small model has none of the linears the checkpoint quantizes"
+
+        state_dict = {}
+        for name, tensor in model.state_dict().items():
+            module_name = name.removesuffix(".weight")
+            if not name.endswith(".weight") or module_name not in quantized_modules:
+                state_dict[name] = tensor
+                continue
+            # ConvRot rotates groups of input features, so linears whose width the group does not divide stay unrotated
+            convrot = tensor.shape[1] % self.COMFY_CONVROT_GROUPSIZE == 0
+            quantized = QuantizedTensor.from_float(
+                tensor,
+                "TensorWiseINT8Layout",
+                per_channel=True,
+                convrot=convrot,
+                convrot_groupsize=self.COMFY_CONVROT_GROUPSIZE,
+            )
+            marker = {
+                "format": "int8_tensorwise",
+                "convrot": convrot,
+                "convrot_groupsize": self.COMFY_CONVROT_GROUPSIZE,
+            }
+            state_dict[name] = quantized._qdata
+            state_dict[f"{module_name}.weight_scale"] = quantized.params.scale
+            state_dict[f"{module_name}.comfy_quant"] = torch.tensor(
+                list(json.dumps(marker).encode()), dtype=torch.uint8
+            )
+        return state_dict
 
     def _create_quantized_model(self, config_kwargs=None, **extra_kwargs):
         if config_kwargs is None:
             config_kwargs = {"compute_dtype": torch.bfloat16}
 
         config = ComfyQuantizationConfig(**config_kwargs)
+        torch.manual_seed(0)
+        model = self.model_class(**self.get_init_dict()).eval()
+        state_dict = self._comfy_quantized_state_dict(model)
         kwargs = {
             "quantization_config": config,
             "torch_dtype": config.compute_dtype,
             "device_map": str(torch_device),
         }
         kwargs.update(extra_kwargs)
-        return self.model_class.from_single_file(self.comfy_filename, **kwargs)
+        with tempfile.TemporaryDirectory() as config_dir:
+            model.save_config(config_dir)
+            return self.model_class.from_single_file(state_dict, config=config_dir, **kwargs)
 
     def _verify_if_layer_quantized(self, name, module, config_kwargs=None):
         from diffusers.quantizers.comfy.utils import ComfyLinear, ComfyQuantizedTensor
@@ -2178,6 +2258,33 @@ class ComfyTesterMixin(ComfyConfigMixin, QuantizationTesterMixin):
 
     def test_comfy_dequantize(self):
         self._test_dequantize({"compute_dtype": torch.bfloat16})
+
+    @torch.no_grad()
+    def test_comfy_group_offload(self):
+        model = self._create_quantized_model()
+        model.enable_group_offload(
+            onload_device=torch.device(torch_device), offload_device=torch.device("cpu"), offload_type="leaf_level"
+        )
+
+        inputs = self.get_dummy_inputs()
+        output = model(**inputs, return_dict=False)[0]
+        assert output is not None, "Model output is None"
+        assert not torch.isnan(output).any(), "Model output contains NaN"
+
+    @torch.no_grad()
+    def test_comfy_model_cpu_offload(self):
+        from accelerate import cpu_offload_with_hook
+
+        model = self._create_quantized_model(device_map="cpu")
+        _, hook = cpu_offload_with_hook(model, torch_device)
+
+        inputs = self.get_dummy_inputs()
+        output = model(**inputs, return_dict=False)[0]
+        assert output is not None, "Model output is None"
+        assert not torch.isnan(output).any(), "Model output contains NaN"
+
+        hook.offload()
+        assert model.device == torch.device("cpu"), f"Model should be on CPU after offload, but is on {model.device}"
 
 
 class EntroPackConfigMixin:

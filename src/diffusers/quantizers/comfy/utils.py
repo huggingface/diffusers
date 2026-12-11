@@ -87,6 +87,28 @@ if is_comfy_kitchen_available():
                 self.rows_rearranged,
             )
 
+        def __tensor_flatten__(self):
+            inner_tensors, ctx = super().__tensor_flatten__()
+            for name in ("input_scale", "pre_quant_scale"):
+                if getattr(self, name) is not None:
+                    inner_tensors.append(name)
+            ctx.update(comfy_quant=self.comfy_quant, rows_rearranged=self.rows_rearranged)
+            return inner_tensors, ctx
+
+        @staticmethod
+        def __tensor_unflatten__(inner_tensors, ctx, outer_size, outer_stride):
+            tensor = QuantizedTensor.__tensor_unflatten__(inner_tensors, ctx, outer_size, outer_stride)
+            return ComfyQuantizedTensor(
+                tensor._qdata,
+                tensor._layout_cls,
+                tensor._params,
+                ctx["comfy_quant"],
+                inner_tensors.get("input_scale"),
+                inner_tensors.get("pre_quant_scale"),
+                tuple(outer_size),
+                ctx["rows_rearranged"],
+            )
+
         def dequantize(self):
             return super().dequantize().reshape(self.shape)
 
