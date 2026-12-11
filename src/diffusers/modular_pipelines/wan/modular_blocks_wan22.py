@@ -88,7 +88,7 @@ class Wan22CoreDenoiseStep(SequentialPipelineBlocks):
               Denoised latents.
     """
 
-    model_name = "wan"
+    model_name = "wan22"
     block_classes = [
         WanTextInputStep,
         WanSetTimestepsStep,
@@ -168,7 +168,7 @@ class Wan22Blocks(SequentialPipelineBlocks):
               The generated videos.
     """
 
-    model_name = "wan"
+    model_name = "wan22"
     block_classes = [
         WanTextEncoderStep,
         Wan22CoreDenoiseStep,
