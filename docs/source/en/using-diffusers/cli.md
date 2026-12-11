@@ -21,6 +21,7 @@ specific language governing permissions and limitations under the License.
 | [`env`](#env) | Print environment info for bug reports. |
 | [`schema`](#schema) | Inspect a pipeline's `__call__` signature without downloading weights. |
 | [`run`](#run) | Run a pipeline locally or in a Hugging Face Sandbox. |
+| [`serve`](#serve) | Serve a pipeline over HTTP with the [Generative Media Spec](./gms) API. |
 | [`custom_blocks`](#customblocks) | Package a local `ModularPipelineBlocks` subclass for the Hub. |
 | [`fp16_safetensors`](#fp16safetensors) | Convert a checkpoint to fp16 `.safetensors`. |
 | [`skills`](#skills) | Install pre-authored skill bundles into your AI coding agent. |
@@ -234,7 +235,7 @@ not suppress local file creation.
 `--format` shapes the stdout metadata (paths, timing, sandbox info). It does not change the file format of
 the media itself. Written images are always PNG, videos MP4, audio WAV.
 
-### Remote execution (`--remote`)
+### Remote execution (`--remote`)[[remote-execution]]
 
 Run the same call inside a [Hugging Face Sandbox](https://huggingface.co/docs/huggingface_hub/en/guides/sandbox)
 — an isolated cloud VM the CLI drives over HTTP: it uploads inputs, runs the pipeline, downloads outputs, then
@@ -285,6 +286,20 @@ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \
 
 # Stop it when done (or let it timeout).
 hf sandbox kill <id>
+```
+
+## `serve`
+
+Serve a pipeline over HTTP with the [Generative Media Spec](./gms) API. See [Serving](./serve) for the full guide.
+
+```bash
+pip install "diffusers[serve]"
+diffusers serve black-forest-labs/FLUX.2-klein-4B
+```
+
+```text
+url=http://127.0.0.1:8000 model=black-forest-labs/FLUX.2-klein-4B pipeline_class=Flux2KleinPipeline tasks=['text_to_image', 'image_to_image'] ...
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
 ```
 
 ## `custom_blocks`

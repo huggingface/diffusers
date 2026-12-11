@@ -79,6 +79,7 @@ from .import_utils import (
     is_bitsandbytes_version,
     is_bs4_available,
     is_comfy_kitchen_available,
+    is_comfy_kitchen_version,
     is_cosmos_guardrail_available,
     is_entropack_available,
     is_flash_attn_3_available,
@@ -179,7 +180,7 @@ def check_min_version(min_version):
         if "dev" in min_version:
             error_message = (
                 "This example requires a source install from HuggingFace diffusers (see "
-                "`https://huggingface.co/docs/diffusers/installation#install-from-source`),"
+                "`https://huggingface.co/docs/diffusers/installation`),"
             )
         else:
             error_message = f"This example requires a minimum version of {min_version},"

@@ -149,6 +149,12 @@ class TestMMAudioVAEMemory(MMAudioVAETesterConfig, MemoryTesterMixin):
     def test_group_offloading_with_disk(self, tmp_path, record_stream, offload_type):
         super().test_group_offloading_with_disk(tmp_path, record_stream, offload_type)
 
+    @pytest.mark.parametrize(
+        "offload_type", ["block_level", pytest.param("leaf_level", marks=NORMALIZATION_BUFFER_OFFLOAD)]
+    )
+    def test_group_offloading_low_cpu_mem_usage_with_stream(self, base_model_output, offload_type):
+        super().test_group_offloading_low_cpu_mem_usage_with_stream(base_model_output, offload_type)
+
     @INCOMPLETE_DEVICE_MAP
     def test_cpu_offload(self, base_model_output, tmp_path):
         super().test_cpu_offload(base_model_output, tmp_path)

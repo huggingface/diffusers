@@ -25,7 +25,7 @@ jobs:
       contents: read
     name: Setup Torch Pipelines XPU Slow Tests Matrix
     runs-on:
-      group: hfc-intel-b60
+      group: hfc-intel-b60-1gpu
     container:
       image: huggingface/xpu_ci
       options: >-
@@ -67,7 +67,7 @@ jobs:
       matrix:
         module: ${{ fromJson(needs.setup_torch_xpu_pipeline_matrix.outputs.pipeline_test_matrix) }}
     runs-on:
-      group: hfc-intel-b60
+      group: hfc-intel-b60-1gpu
     container:
       image: huggingface/xpu_ci
       options: >-
@@ -111,7 +111,7 @@ jobs:
       id-token: write
     name: Nightly Torch XPU Tests
     runs-on:
-      group: hfc-intel-b60
+      group: hfc-intel-b60-1gpu
     container:
       image: huggingface/xpu_ci
       options: >-
@@ -179,7 +179,7 @@ jobs:
     name: PyTorch Compile XPU tests
 
     runs-on:
-      group: hfc-intel-b60
+      group: hfc-intel-b60-1gpu
 
     container:
       image: huggingface/xpu_ci

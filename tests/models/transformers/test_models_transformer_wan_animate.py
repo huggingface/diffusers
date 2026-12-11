@@ -18,7 +18,7 @@ import torch
 from diffusers import WanAnimateTransformer3DModel
 from diffusers.utils.torch_utils import randn_tensor
 
-from ...testing_utils import enable_full_determinism, torch_device
+from ...testing_utils import enable_full_determinism, require_big_accelerator, torch_device
 from ..testing_utils import (
     AttentionTesterMixin,
     BaseModelTesterConfig,
@@ -270,6 +270,10 @@ class TestWanAnimateTransformer3DGGUF(WanAnimateTransformer3DTesterConfig, GGUFT
             ),
             "timestep": torch.tensor([1.0]).to(torch_device, self.torch_dtype),
         }
+
+    @require_big_accelerator
+    def test_gguf_dequantize(self):
+        super().test_gguf_dequantize()
 
 
 class TestWanAnimateTransformer3DGGUFCompile(WanAnimateTransformer3DTesterConfig, GGUFCompileTesterMixin):
