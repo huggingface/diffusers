@@ -17,6 +17,8 @@ import torch
 
 from diffusers import RFD4ProteinaScheduler
 
+from ..testing_utils import require_torch_accelerator, torch_device
+
 
 def scheduler(schedule_mode="log", noise_mode="1/t", stochastic=False):
     """A tiny backbone-style scheduler. With `stochastic=False`, `t_lim_ode_below=1` keeps every interval on the
@@ -53,12 +55,12 @@ def test_schedule_and_config_round_trip(tmp_path):
     assert loaded.step_index == 0
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA scalar-placement coverage")
-def test_cuda_schedule_keeps_coefficients_on_cpu():
+@require_torch_accelerator
+def test_accelerator_schedule_keeps_coefficients_on_cpu():
     wrapper = scheduler(stochastic=True)
-    wrapper.set_timesteps(2, device="cuda")
+    wrapper.set_timesteps(2, device=torch_device)
 
-    assert wrapper.timesteps.device.type == "cuda"
+    assert wrapper.timesteps.device.type == torch.device(torch_device).type
     assert wrapper._times.device.type == "cpu"
     assert wrapper._noise.device.type == "cpu"
 
@@ -125,7 +127,14 @@ def test_step_order_and_generator_validation():
 
 @pytest.mark.parametrize(
     "device",
-    ["cpu", pytest.param("cuda:0", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA"))],
+    [
+        "cpu",
+        pytest.param("cuda:0", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")),
+        pytest.param(
+            "xpu:0",
+            marks=pytest.mark.skipif(not (hasattr(torch, "xpu") and torch.xpu.is_available()), reason="requires XPU"),
+        ),
+    ],
 )
 def test_stochastic_step_default_generator_matches_explicit_stream(device):
     explicit, implicit = scheduler(stochastic=True), scheduler(stochastic=True)
@@ -134,10 +143,12 @@ def test_stochastic_step_default_generator_matches_explicit_stream(device):
     sample, mask, velocity = (value.to(device) for value in inputs())
     generator = torch.Generator(device=device).manual_seed(71)
     initial_rng = generator.get_state().clone()
-    devices = [torch.device(device)] if device.startswith("cuda") else []
-    with torch.random.fork_rng(devices=devices):
-        if devices:
-            torch.cuda.set_rng_state(initial_rng, device)
+    device_type = torch.device(device).type
+    device_module = getattr(torch, device_type) if device_type in {"cuda", "xpu"} else None
+    devices = [torch.device(device).index or 0] if device_module is not None else []
+    with torch.random.fork_rng(devices=devices, device_type=device_type if device_module is not None else "cuda"):
+        if device_module is not None:
+            device_module.set_rng_state(initial_rng, device)
         else:
             torch.set_rng_state(initial_rng)
         left, right = sample, sample
@@ -145,7 +156,7 @@ def test_stochastic_step_default_generator_matches_explicit_stream(device):
             left = explicit.step(velocity, timestep, left, mask, generator=generator).prev_sample
             right = implicit.step(velocity, timestep, right, mask).prev_sample
             torch.testing.assert_close(left, right, rtol=0, atol=0)
-        endpoint = torch.cuda.get_rng_state(device) if devices else torch.get_rng_state()
+        endpoint = device_module.get_rng_state(device) if device_module is not None else torch.get_rng_state()
         assert torch.equal(endpoint, generator.get_state())
         assert not torch.equal(endpoint, initial_rng), "The test must exercise a stochastic interval."
 
