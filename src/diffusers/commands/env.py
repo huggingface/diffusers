@@ -72,12 +72,12 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
             safetensors_version = safetensors.__version__
 
         pt_version = "not installed"
-        pt_cuda_available = "NA"
+        pt_accelerator_available = "NA"
         if is_torch_available():
             import torch
 
             pt_version = torch.__version__
-            pt_cuda_available = torch.cuda.is_available()
+            pt_accelerator_available = torch.accelerator.is_available()
 
         transformers_version = "not installed"
         if is_transformers_available():
@@ -131,6 +131,22 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
                     accelerator = out_str.strip()
             except FileNotFoundError:
                 pass
+
+            if accelerator == "NA":
+                try:
+                    sp = subprocess.Popen(
+                        ["xpu-smi", "discovery", "--dump", "2,16"],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    out_str, _ = sp.communicate()
+                    # drop the CSV header line
+                    out_str = out_str.decode("utf-8").partition("\n")[2]
+
+                    if len(out_str) > 0:
+                        accelerator = out_str.strip()
+                except FileNotFoundError:
+                    pass
         elif platform.system() == "Darwin":  # Mac OS
             try:
                 sp = subprocess.Popen(
@@ -162,7 +178,7 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
             "Platform": platform_info,
             "Running on Google Colab?": is_google_colab_str,
             "Python version": platform.python_version(),
-            "PyTorch version (GPU?)": f"{pt_version} ({pt_cuda_available})",
+            "PyTorch version (accelerator?)": f"{pt_version} ({pt_accelerator_available})",
             "Huggingface_hub version": hub_version,
             "Transformers version": transformers_version,
             "Accelerate version": accelerate_version,
@@ -171,7 +187,7 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
             "Safetensors version": safetensors_version,
             "xFormers version": xformers_version,
             "Accelerator": accelerator,
-            "Using GPU in script?": "<fill in>",
+            "Using accelerator in script?": "<fill in>",
             "Using distributed or parallel set-up in script?": "<fill in>",
         }
 

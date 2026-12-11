@@ -23,7 +23,7 @@ The defaults are the values Qwen recommends: 40 steps and no guidance. Pass a `n
 import torch
 from diffusers import QwenImage21Pipeline
 
-pipe = QwenImage21Pipeline.from_pretrained("Qwen/Qwen-Image-2.1", dtype=torch.bfloat16).to("cuda")
+pipe = QwenImage21Pipeline.from_pretrained("Qwen/Qwen-Image-2.1", dtype=torch.bfloat16).to("cuda")  # or "mps", "xpu", "cpu"
 
 # Text-to-image
 image = pipe("A capybara wearing a wizard hat, oil painting").images[0]
@@ -73,7 +73,7 @@ transformer = QwenImage21Transformer2DModel.from_single_file(
     dtype=torch.bfloat16,
 )
 pipe = QwenImage21Pipeline.from_pretrained("Qwen/Qwen-Image-2.1", transformer=transformer, dtype=torch.bfloat16).to(
-    "cuda"
+    "cuda"  # or "mps", "xpu", "cpu"
 )
 ```
 
@@ -110,7 +110,7 @@ from diffusers import ClassifierFreeGuidance, ModularPipeline
 
 pipe = ModularPipeline.from_pretrained("Qwen/Qwen-Image-2.1")
 pipe.load_components(dtype=torch.bfloat16)
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 
 image = pipe(prompt="A capybara wearing a wizard hat, oil painting").images[0]
 
@@ -129,7 +129,7 @@ from diffusers import ModularPipeline
 
 pipe = ModularPipeline.from_pretrained("Qwen/Qwen-Image-2.1-Turbo")
 pipe.load_components(dtype=torch.bfloat16)
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 
 image = pipe(prompt="A capybara wearing a wizard hat, oil painting").images[0]
 ```

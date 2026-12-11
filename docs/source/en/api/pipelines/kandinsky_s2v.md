@@ -58,7 +58,7 @@ from diffusers.utils import encode_video, load_image
 
 pipe = ModularPipeline.from_pretrained("kandinskylab/Kandinsky-S2V-1.0-Lite-distill-Diffusers")
 pipe.load_components(dtype=torch.bfloat16)
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 
 image = load_image("reference.png")
 audio, _ = librosa.load("speech.wav", sr=16000)  # a mono waveform at 16 kHz, for the model
@@ -86,7 +86,7 @@ from diffusers.utils import encode_video, load_image
 manager = ComponentsManager()
 pipe = ModularPipeline.from_pretrained("kandinskylab/Kandinsky-S2V-1.0-Pro-Diffusers", components_manager=manager)
 pipe.load_components(dtype=torch.bfloat16)
-manager.enable_auto_cpu_offload(device="cuda", memory_reserve_margin="40GiB")
+manager.enable_auto_cpu_offload(device="cuda", memory_reserve_margin="40GiB")  # or "mps", "xpu", "cpu"
 
 image = load_image("reference.png")
 audio, _ = librosa.load("speech.wav", sr=16000)

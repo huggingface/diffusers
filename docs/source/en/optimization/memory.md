@@ -311,7 +311,7 @@ from diffusers import CogVideoXPipeline
 from diffusers.hooks import apply_group_offloading
 from diffusers.utils import export_to_video
 
-onload_device = torch.device("cuda")
+onload_device = torch.device("cuda")  # or "mps", "xpu", "cpu"
 offload_device = torch.device("cpu")
 
 pipeline = CogVideoXPipeline.from_pretrained("THUDM/CogVideoX-5b", dtype=torch.bfloat16)
@@ -346,7 +346,7 @@ from diffusers import CogVideoXPipeline
 from diffusers.hooks import apply_group_offloading
 from diffusers.utils import export_to_video
 
-onload_device = torch.device("cuda")
+onload_device = torch.device("cuda")  # or "mps", "xpu", "cpu"
 offload_device = torch.device("cpu")
 pipeline = CogVideoXPipeline.from_pretrained("THUDM/CogVideoX-5b", dtype=torch.bfloat16)
 

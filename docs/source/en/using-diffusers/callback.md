@@ -150,7 +150,7 @@ from diffusers.modular_pipelines import insert_step_callback
 pipe = ModularPipeline.from_pretrained("stabilityai/stable-diffusion-xl-base-1.0")
 insert_step_callback(pipe)
 pipe.load_components(dtype=torch.float16)
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 ```
 
 `callback_on_step_end` is now an input of the pipeline, and a callback written for a `DiffusionPipeline`, such as `decode_tensors` above, works as is:

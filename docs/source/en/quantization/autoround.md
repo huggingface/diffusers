@@ -71,7 +71,7 @@ pipe = ZImagePipeline.from_pretrained(
     model_id,
     transformer=transformer,
     dtype=torch.bfloat16,
-    device_map="cuda",
+    device_map="cuda",  # or "mps", "xpu", "cpu"
 )
 
 image = pipe("a cat holding a sign that says hello").images[0]

@@ -62,7 +62,7 @@ from diffusers import Cosmos3OmniPipeline
 pipe = Cosmos3OmniPipeline.from_pretrained(
     "nvidia/Cosmos3-Nano-FP8",
     dtype=torch.bfloat16,
-    device_map="cuda",
+    device_map="cuda",  # or "mps", "xpu", "cpu"
 )
 result = pipe(prompt="...", num_inference_steps=35)
 ```
@@ -703,7 +703,7 @@ import torch
 from diffusers import Cosmos3OmniPipeline, SeaCacheConfig
 
 pipe = Cosmos3OmniPipeline.from_pretrained(
-    "nvidia/Cosmos3-Nano", dtype=torch.bfloat16, device_map="cuda"
+    "nvidia/Cosmos3-Nano", dtype=torch.bfloat16, device_map="cuda"  # or "mps", "xpu", "cpu"
 )
 
 pipe.transformer.enable_cache(SeaCacheConfig(threshold=0.2, max_consecutive_cached=2))
@@ -1252,7 +1252,7 @@ json_prompt_i2v = json.load(open("assets/example_i2v_prompt.json"))
 repo_i2v = "nvidia/Cosmos3-Super-Image2Video-4Step"
 pipe = Cosmos3DistilledModularPipeline.from_pretrained(repo_i2v, dtype=torch.bfloat16)
 pipe.load_components(dtype=torch.bfloat16)
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 
 image = load_image(
     "https://github.com/nvidia-cosmos/cosmos-dependencies/raw/refs/heads/assets/cosmos3/inputs/vision/robot_153.jpg"

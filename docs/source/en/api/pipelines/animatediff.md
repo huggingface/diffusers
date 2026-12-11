@@ -136,7 +136,7 @@ pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config, beta_schedule="
 pipe.load_lora_weights("wangfuyun/AnimateLCM", weight_name="AnimateLCM_sd15_t2v_lora.safetensors", adapter_name="lcm-lora")
 pipe.set_adapters(["lcm-lora"], [0.8])
 
-depth_detector = ZoeDetector.from_pretrained("lllyasviel/Annotators").to("cuda")
+depth_detector = ZoeDetector.from_pretrained("lllyasviel/Annotators").to("cuda")  # or "mps", "xpu", "cpu"
 video = load_video("https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/animatediff-vid2vid-input-1.gif")
 conditioning_frames = []
 
@@ -563,7 +563,7 @@ prompt = "astronaut in space, dancing"
 negative_prompt = "bad quality, worst quality, jpeg artifacts, ugly"
 
 # Create controlnet preprocessor
-open_pose = OpenposeDetector.from_pretrained("lllyasviel/Annotators").to("cuda")
+open_pose = OpenposeDetector.from_pretrained("lllyasviel/Annotators").to("cuda")  # or "mps", "xpu", "cpu"
 
 # Preprocess controlnet images
 conditioning_frames = []

@@ -24,7 +24,7 @@ from diffusers import ModularPipeline
 
 pipe = ModularPipeline.from_pretrained("black-forest-labs/flux-3-image-klein-base")
 pipe.load_components(dtype={"vae": torch.float32, "default": torch.bfloat16})
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 
 image = pipe(
     prompt="A red fox in a snow-covered forest clearing at golden hour",
@@ -93,12 +93,12 @@ pup_block = blocks.sub_blocks.pop("prompt_upsampler")
 
 pup = pup_block.init_pipeline("black-forest-labs/flux-3-image-klein-base")
 pup.load_components(dtype=torch.bfloat16)
-pup.to("cuda")
+pup.to("cuda")  # or "mps", "xpu", "cpu"
 caption = pup(prompt="A red fox in a snow-covered forest clearing at golden hour", output="prompt")
 
 pipe = blocks.init_pipeline("black-forest-labs/flux-3-image-klein-base")
 pipe.load_components(dtype={"vae": torch.float32, "default": torch.bfloat16})
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 image = pipe(prompt=caption, generator=torch.Generator().manual_seed(0), output="images")[0]
 ```
 
@@ -172,7 +172,7 @@ The step-distilled checkpoint generates in 16 steps without classifier-free guid
 ```python
 pipe = ModularPipeline.from_pretrained("black-forest-labs/flux-3-image-klein")
 pipe.load_components(dtype=torch.bfloat16)
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 
 image = pipe(prompt=prompt, generator=torch.Generator().manual_seed(0), output="images")[0]
 ```
@@ -231,7 +231,7 @@ from diffusers import ComponentsManager, ModularPipeline
 manager = ComponentsManager()
 pipe = ModularPipeline.from_pretrained("black-forest-labs/flux-3-image-klein-base", components_manager=manager)
 pipe.load_components(dtype={"vae": torch.float32, "default": torch.bfloat16})
-manager.enable_auto_cpu_offload(device="cuda")
+manager.enable_auto_cpu_offload(device="cuda")  # or "mps", "xpu", "cpu"
 ```
 
 ## Single-file loading
@@ -252,7 +252,7 @@ transformer = Flux3Transformer2DModel.from_single_file(
 pipe = ModularPipeline.from_pretrained("black-forest-labs/flux-3-image-klein-base")
 pipe.load_components(dtype={"vae": torch.float32, "default": torch.bfloat16})
 pipe.update_components(transformer=transformer)
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 ```
 
 Load the other components by name first: [`~ModularPipeline.load_components`] without `names` would also load the transformer from the pipeline repo.

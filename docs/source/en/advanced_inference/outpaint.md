@@ -120,7 +120,7 @@ controlnets = [
 vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", dtype=torch.float16).to("cuda")  # or "mps", "xpu", "cpu"
 pipeline = StableDiffusionXLControlNetPipeline.from_pretrained(
     "SG161222/RealVisXL_V4.0", dtype=torch.float16, variant="fp16", controlnet=controlnets, vae=vae
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 
 def generate_image(prompt, negative_prompt, inpaint_image, zoe_image, seed: int = None):
     if seed is None:

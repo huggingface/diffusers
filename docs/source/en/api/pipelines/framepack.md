@@ -166,7 +166,7 @@ pipe = HunyuanVideoFramepackPipeline.from_pretrained(
 )
 
 # Enable group offloading
-onload_device = torch.device("cuda")
+onload_device = torch.device("cuda")  # or "xpu"
 offload_device = torch.device("cpu")
 list(map(
     lambda x: apply_group_offloading(x, onload_device, offload_device, offload_type="leaf_level", use_stream=True, low_cpu_mem_usage=True),

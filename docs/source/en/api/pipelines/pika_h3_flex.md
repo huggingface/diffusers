@@ -57,7 +57,7 @@ from diffusers import ComponentsManager, ModularPipeline
 
 dtype = {"vae": torch.float32, "audio_vae": torch.float32, "default": torch.bfloat16}
 manager = ComponentsManager()
-manager.enable_auto_cpu_offload(device="cuda")
+manager.enable_auto_cpu_offload(device="cuda")  # or "mps", "xpu", "cpu"
 
 # The MiniMax-H3 pipeline already in use, with every workflow loaded. `collection` registers its components in the
 # manager under that name, so they can be fetched by it later.
@@ -225,7 +225,7 @@ pipe.load_lora_weights("Pika-Labs/Pika-H3-Flex", weight_name="ref2va/adapter.saf
 
 # Keep the transformer in CPU memory and bring in one block at a time while it runs.
 pipe.transformer_ref.enable_group_offload(
-    onload_device=torch.device("cuda"),
+    onload_device=torch.device("cuda"),  # or "xpu"
     offload_device=torch.device("cpu"),
     offload_type="block_level",
     num_blocks_per_group=1,

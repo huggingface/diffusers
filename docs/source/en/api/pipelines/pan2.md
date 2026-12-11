@@ -27,7 +27,7 @@ from diffusers.utils import export_to_video, load_image
 
 pipe = ModularPipeline.from_pretrained("IFM/PAN2")
 pipe.load_components(dtype=torch.bfloat16)
-pipe.to("cuda")
+pipe.to("cuda")  # or "mps", "xpu", "cpu"
 
 prompt = "A red fox trots through fresh snow in a pine forest at dawn."
 

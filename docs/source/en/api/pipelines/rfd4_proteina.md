@@ -36,7 +36,7 @@ from huggingface_hub import hf_hub_download
 from diffusers import RFD4ProteinaPipeline
 from rfd4_proteina_prep import prepare_cif, write_cif
 
-pipe = RFD4ProteinaPipeline.from_pretrained("nvidia/RFD4-Proteina-Diffusers", dtype=torch.bfloat16).to("cuda")
+pipe = RFD4ProteinaPipeline.from_pretrained("nvidia/RFD4-Proteina-Diffusers", dtype=torch.bfloat16).to("cuda")  # or "mps", "xpu", "cpu"
 
 # An annotated CIF specifies what to hold fixed and what to design: here a PD-L1 target and a 50-120 residue binder.
 input_cif = hf_hub_download("nvidia/RFD4-Proteina-Diffusers", "examples/protein_binder/input.cif")
@@ -108,7 +108,7 @@ are on the `pretrain-base` revision of the model repository, and the pipeline lo
 ```py
 pipe = RFD4ProteinaPipeline.from_pretrained(
     "nvidia/RFD4-Proteina-Diffusers", revision="pretrain-base", dtype=torch.bfloat16
-).to("cuda")
+).to("cuda")  # or "mps", "xpu", "cpu"
 pipe.load_lora_weights(
     "nvidia/RFD4-Proteina-Diffusers",
     revision="pretrain-base",

@@ -71,7 +71,7 @@ vae = AutoModel.from_pretrained("Wan-AI/Wan2.1-T2V-14B-Diffusers", subfolder="va
 transformer = AutoModel.from_pretrained("Wan-AI/Wan2.1-T2V-14B-Diffusers", subfolder="transformer", dtype=torch.bfloat16)
 
 # group-offloading
-onload_device = torch.device("cuda")
+onload_device = torch.device("cuda")  # or "mps", "xpu", "cpu"
 offload_device = torch.device("cpu")
 apply_group_offloading(text_encoder,
     onload_device=onload_device,

@@ -67,7 +67,7 @@ To render `prompt` as given, pop the step from the blocks. The popped block also
 
 ```py
 manager = ComponentsManager()
-manager.enable_auto_cpu_offload(device="cuda")
+manager.enable_auto_cpu_offload(device="cuda")  # or "mps", "xpu", "cpu"
 
 blocks = ModularPipeline.from_pretrained("PrunaAI/P-Image-OSS").blocks
 upsampler_block = blocks.sub_blocks.pop("prompt_upsampler")

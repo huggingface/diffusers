@@ -30,14 +30,14 @@ pipe.load_components(dtype=torch.bfloat16)
 # card at the default resolution, so stream the transformer's blocks. Compiling the blocks is
 # required as the in-context attention runs on the flex backend
 pipe.transformer.enable_group_offload(
-    onload_device=torch.device("cuda"),
+    onload_device=torch.device("cuda"),  # or "xpu"
     offload_device=torch.device("cpu"),
     offload_type="block_level",
     use_stream=True,
 )
 pipe.text_encoder.to("cuda")  # or "mps", "xpu", "cpu"
-pipe.image_encoder.to("cuda")
-pipe.vae.to("cuda")
+pipe.image_encoder.to("cuda")  # or "mps", "xpu", "cpu"
+pipe.vae.to("cuda")  # or "mps", "xpu", "cpu"
 pipe.transformer.compile_repeated_blocks(fullgraph=False)
 
 # The first demo from the official repository: https://github.com/Wan-Video/Wan-Animate-2

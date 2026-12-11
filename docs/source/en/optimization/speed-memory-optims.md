@@ -151,7 +151,7 @@ pipeline = DiffusionPipeline.from_pretrained(
 ).to("cuda")  # or "mps", "xpu", "cpu"
 
 # group offloading
-onload_device = torch.device("cuda")
+onload_device = torch.device("cuda")  # or "mps", "xpu", "cpu"
 offload_device = torch.device("cpu")
 
 pipeline.transformer.enable_group_offload(

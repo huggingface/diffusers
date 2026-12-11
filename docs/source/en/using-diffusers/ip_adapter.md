@@ -294,7 +294,7 @@ image = torch.from_numpy(faces[0].normed_embedding)
 ref_images_embeds.append(image.unsqueeze(0))
 ref_images_embeds = torch.stack(ref_images_embeds, dim=0).unsqueeze(0)
 neg_ref_images_embeds = torch.zeros_like(ref_images_embeds)
-id_embeds = torch.cat([neg_ref_images_embeds, ref_images_embeds]).to(dtype=torch.float16, device="cuda")
+id_embeds = torch.cat([neg_ref_images_embeds, ref_images_embeds]).to(dtype=torch.float16, device="cuda")  # or "mps", "xpu", "cpu"
 
 pipeline(
     prompt="A photo of a girl",
@@ -339,7 +339,7 @@ num_images = 1
 clip_embeds = pipeline.prepare_ip_adapter_image_embeds(
     ip_adapter_image=[ip_adapter_images],
     ip_adapter_image_embeds=None,
-    device=torch.device("cuda"),
+    device=torch.device("cuda"),  # or "mps", "xpu", "cpu"
     num_images_per_prompt=num_images,
     do_classifier_free_guidance=True,
 )[0]
@@ -375,7 +375,7 @@ image = load_image("https://huggingface.co/datasets/huggingface/documentation-im
 image_embeds = pipeline.prepare_ip_adapter_image_embeds(
     ip_adapter_image=image,
     ip_adapter_image_embeds=None,
-    device="cuda",
+    device="cuda",  # or "mps", "xpu", "cpu"
     num_images_per_prompt=1,
     do_classifier_free_guidance=True,
 )
