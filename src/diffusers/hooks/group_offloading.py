@@ -319,7 +319,7 @@ class ModuleGroup:
             else:
                 # Load directly to the target device
                 onload_device = (
-                    self.onload_device.type if isinstance(self.onload_device, torch.device) else self.onload_device
+                    str(self.onload_device) if isinstance(self.onload_device, torch.device) else self.onload_device
                 )
                 loaded_tensors = safetensors.torch.load_file(self.safetensors_file_path, device=onload_device)
                 for key, tensor_obj in self.key_to_tensor.items():
@@ -379,6 +379,11 @@ class ModuleGroup:
                         _swap_wrapper_tensor(param, _apply_to_inner_tensors(self.cpu_param_dict[param], lambda t: t))
                     else:
                         param.data = self.cpu_param_dict[param]
+                for buffer in group_module.buffers():
+                    if is_traceable_wrapper_subclass(buffer):
+                        _swap_wrapper_tensor(buffer, _apply_to_inner_tensors(self.cpu_param_dict[buffer], lambda t: t))
+                    else:
+                        buffer.data = self.cpu_param_dict[buffer]
             for param in self.parameters:
                 if is_traceable_wrapper_subclass(param):
                     _swap_wrapper_tensor(param, _apply_to_inner_tensors(self.cpu_param_dict[param], lambda t: t))

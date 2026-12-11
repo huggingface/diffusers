@@ -834,3 +834,123 @@ class TestDirectBufferAccessGroupOffload:
                 assert torch.equal(model.bn.running_mean.cpu(), running_mean)
                 assert torch.equal(model.bn.running_var.cpu(), running_var)
                 assert torch.allclose(out_ref, out, atol=1e-5), "Outputs do not match with and without offloading."
+
+
+class DummyBlockWithBuffer(torch.nn.Module):
+    def __init__(self, features: int) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(features, features)
+        self.register_buffer("scale", torch.full((features,), 2.0))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.linear(x) * self.scale
+
+
+class DummyModelWithBlockBuffer(ModelMixin):
+    def __init__(self, features: int = 16, num_layers: int = 2) -> None:
+        super().__init__()
+        self.blocks = torch.nn.ModuleList([DummyBlockWithBuffer(features) for _ in range(num_layers)])
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        for block in self.blocks:
+            x = block(x)
+        return x
+
+
+class TestGroupOffloadBufferAndDiskDevice:
+    def teardown_method(self):
+        gc.collect()
+        backend_empty_cache(torch_device)
+
+    def test_stream_offloading_offloads_submodule_buffers_unit(self):
+        from unittest.mock import patch
+
+        from diffusers.hooks.group_offloading import ModuleGroup
+
+        class _DummyStream:
+            def synchronize(self):
+                pass
+
+        class _DummyBackend:
+            def current_stream(self):
+                return _DummyStream()
+
+            def stream(self, _stream):
+                return contextlib.nullcontext()
+
+        block = DummyBlockWithBuffer(8)
+        with patch("diffusers.hooks.group_offloading._pin_memory", side_effect=lambda t: t):
+            group = ModuleGroup(
+                modules=[block],
+                offload_device=torch.device("cpu"),
+                onload_device=torch.device("cpu"),
+                offload_leader=block,
+                stream=_DummyStream(),
+                record_stream=False,
+            )
+        group._torch_accelerator_module = _DummyBackend()
+
+        # Simulate onloaded parameters and buffers pointing to transient storages distinct from cpu_param_dict.
+        onloaded_weight = torch.zeros_like(block.linear.weight)
+        onloaded_bias = torch.zeros_like(block.linear.bias)
+        onloaded_scale = torch.zeros_like(block.scale)
+        block.linear.weight.data = onloaded_weight
+        block.linear.bias.data = onloaded_bias
+        block.scale.data = onloaded_scale
+
+        group._offload_to_memory()
+
+        assert block.linear.weight.data_ptr() == group.cpu_param_dict[block.linear.weight].data_ptr()
+        assert block.linear.bias.data_ptr() == group.cpu_param_dict[block.linear.bias].data_ptr()
+        assert block.scale.data_ptr() == group.cpu_param_dict[block.scale].data_ptr()
+        assert torch.equal(block.scale, torch.full((8,), 2.0))
+
+    @require_torch_accelerator
+    def test_block_level_stream_offloading_offloads_submodule_buffers(self):
+        if torch.device(torch_device).type not in ["cuda", "xpu"]:
+            pytest.skip("Test requires a CUDA or XPU device for streams.")
+
+        model = DummyModelWithBlockBuffer(features=16, num_layers=2)
+        model.enable_group_offload(
+            torch_device,
+            offload_type="block_level",
+            num_blocks_per_group=1,
+            use_stream=True,
+        )
+
+        x = torch.randn(2, 16, device=torch_device)
+        with torch.no_grad():
+            for _ in range(2):
+                _ = model(x)
+
+        for name, param in model.named_parameters():
+            assert param.device.type == "cpu", f"Parameter {name} remained on {param.device} after offload."
+        for name, buf in model.named_buffers():
+            assert buf.device.type == "cpu", f"Buffer {name} remained on {buf.device} after offload."
+
+    def test_disk_onload_preserves_device_index(self, tmp_path):
+        from unittest.mock import patch
+
+        from diffusers.hooks.group_offloading import ModuleGroup
+
+        block = DummyBlockWithBuffer(8)
+        group = ModuleGroup(
+            modules=[block],
+            offload_device=torch.device("cpu"),
+            onload_device=torch.device("cuda:1"),
+            offload_leader=block,
+            offload_to_disk_path=str(tmp_path),
+            group_id="disk_device_index_test",
+        )
+        group._offload_to_disk()
+
+        captured = {}
+
+        def _fake_load_file(path, device=None):
+            captured["device"] = device
+            return {key: torch.zeros_like(tensor.data) for key, tensor in group.key_to_tensor.items()}
+
+        with patch("safetensors.torch.load_file", side_effect=_fake_load_file):
+            group._onload_from_disk()
+
+        assert captured["device"] == "cuda:1"
