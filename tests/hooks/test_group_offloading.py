@@ -17,11 +17,12 @@ import gc
 import logging
 
 import pytest
+import safetensors.torch
 import torch
 
 from diffusers import AutoencoderKL
 from diffusers.hooks import HookRegistry, ModelHook
-from diffusers.hooks.group_offloading import _STREAM_PINNED_STAGING
+from diffusers.hooks.group_offloading import _HOST_REGISTERED_RANGES, _STREAM_PINNED_STAGING
 from diffusers.models import ModelMixin
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from diffusers.utils import logging as diffusers_logging
@@ -834,3 +835,129 @@ class TestDirectBufferAccessGroupOffload:
                 assert torch.equal(model.bn.running_mean.cpu(), running_mean)
                 assert torch.equal(model.bn.running_var.cpu(), running_var)
                 assert torch.allclose(out_ref, out, atol=1e-5), "Outputs do not match with and without offloading."
+
+
+@require_torch_accelerator
+class TestGroupOffloadingPinCpuMemoryInPlace:
+    def test_pin_in_place_skips_staging_and_matches_reference(self, tmp_path):
+        model = DummyModel(16, 32, 16, num_layers=3).eval()
+        ckpt = tmp_path / "dummy.safetensors"
+        safetensors.torch.save_file(model.state_dict(), str(ckpt))
+        model.load_state_dict(safetensors.torch.load_file(str(ckpt), device="cpu"), assign=True)
+        orig_ptrs = {name: param.data_ptr() for name, param in model.named_parameters()}
+
+        model_ref = DummyModel(16, 32, 16, num_layers=3).eval()
+        model_ref.load_state_dict(model.state_dict(), strict=True)
+        model_ref.to(torch_device)
+
+        model.enable_group_offload(
+            torch_device,
+            offload_type="block_level",
+            num_blocks_per_group=1,
+            use_stream=True,
+            record_stream=True,
+            low_cpu_mem_usage=True,
+            pin_cpu_memory_in_place=True,
+        )
+        for name, param in model.named_parameters():
+            assert param.device.type == "cpu"
+            assert param.data_ptr() == orig_ptrs[name]
+            assert param.is_pinned(), name
+
+        x = torch.randn(4, 16, device=torch_device)
+        with torch.no_grad():
+            for _ in range(3):
+                assert torch.allclose(model(x), model_ref(x), atol=1e-5)
+
+        block_hook = model.blocks[0]._diffusers_hook.get_hook("group_offloading")
+        assert _STREAM_PINNED_STAGING.get(block_hook.group.stream) is None
+        for name, param in model.named_parameters():
+            assert param.data_ptr() == orig_ptrs[name]
+
+    def test_pin_in_place_requires_streamed_low_cpu_mem_usage(self):
+        model = DummyModel(16, 32, 16, num_layers=1)
+        with pytest.raises(ValueError, match="pin_cpu_memory_in_place"):
+            model.enable_group_offload(
+                torch_device, offload_type="block_level", num_blocks_per_group=1, pin_cpu_memory_in_place=True
+            )
+
+    def test_pin_in_place_shared_pages_stay_registered_until_last_owner(self, tmp_path):
+        # Both models view the same mmap, so their page ranges overlap.
+        ckpt = tmp_path / "dummy.safetensors"
+        safetensors.torch.save_file(DummyModel(16, 32, 16, num_layers=2).state_dict(), str(ckpt))
+        shared = safetensors.torch.load_file(str(ckpt), device="cpu")
+        first, second = DummyModel(16, 32, 16, num_layers=2).eval(), DummyModel(16, 32, 16, num_layers=2).eval()
+        for model in (first, second):
+            model.load_state_dict(shared, assign=True)
+        del model, shared
+        kwargs = {
+            "offload_type": "block_level",
+            "num_blocks_per_group": 1,
+            "use_stream": True,
+            "low_cpu_mem_usage": True,
+            "pin_cpu_memory_in_place": True,
+        }
+        gc.collect()
+        before = len(_HOST_REGISTERED_RANGES)
+        first.enable_group_offload(torch_device, **kwargs)
+        second.enable_group_offload(torch_device, **kwargs)
+        x = torch.randn(4, 16, device=torch_device)
+        with torch.no_grad():
+            expected = second(x)
+
+        del first
+        gc.collect()
+        assert all(param.is_pinned() for param in second.parameters())
+        with torch.no_grad():
+            assert torch.equal(second(x), expected)
+
+        del second
+        gc.collect()
+        assert len(_HOST_REGISTERED_RANGES) == before
+
+    def test_pin_in_place_never_partially_covers_a_tensor(self, tmp_path):
+        # Odd sizes: the last weight shares a page with "zzz_other", which safetensors stores after it and which
+        # extends past that page.
+        model = DummyModel(15, 33, 17, num_layers=2).eval()
+        ckpt = tmp_path / "dummy.safetensors"
+        safetensors.torch.save_file({**model.state_dict(), "zzz_other": torch.randn(64, 32)}, str(ckpt))
+        loaded = safetensors.torch.load_file(str(ckpt), device="cpu")
+        other = loaded.pop("zzz_other")
+        model.load_state_dict(loaded, assign=True)
+        model.enable_group_offload(
+            torch_device,
+            offload_type="block_level",
+            num_blocks_per_group=1,
+            use_stream=True,
+            low_cpu_mem_usage=True,
+            pin_cpu_memory_in_place=True,
+        )
+        assert all(param.is_pinned() for param in model.parameters())
+
+        for tensor in [other, *loaded.values()]:
+            begin = tensor.untyped_storage().data_ptr()
+            end = begin + tensor.untyped_storage().nbytes()
+            overlapping = [(s, e) for s, e in _HOST_REGISTERED_RANGES if s < end and begin < e]
+            assert len(overlapping) == 1 and overlapping[0][0] <= begin and end <= overlapping[0][1]
+        assert torch.equal(other.to(torch_device).cpu(), other)
+
+    def test_pin_in_place_leaves_tensors_not_in_a_file_to_staging(self):
+        model = DummyModel(16, 32, 16, num_layers=2).eval()
+        model_ref = DummyModel(16, 32, 16, num_layers=2).eval()
+        model_ref.load_state_dict(model.state_dict())
+        model_ref.to(torch_device)
+        gc.collect()
+        before = len(_HOST_REGISTERED_RANGES)
+        model.enable_group_offload(
+            torch_device,
+            offload_type="block_level",
+            num_blocks_per_group=1,
+            use_stream=True,
+            low_cpu_mem_usage=True,
+            pin_cpu_memory_in_place=True,
+        )
+        assert len(_HOST_REGISTERED_RANGES) == before
+        assert not any(param.is_pinned() for param in model.parameters())
+        x = torch.randn(4, 16, device=torch_device)
+        with torch.no_grad():
+            assert torch.equal(model(x), model_ref(x))
