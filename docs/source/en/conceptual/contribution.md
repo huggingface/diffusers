@@ -103,7 +103,7 @@ This means in more detail:
 - Narrow the bug down as much as you can, **do not just dump your whole code file**.
 - Format your code.
 - Do not include any external libraries except for Diffusers depending on them.
-- **Always** provide all necessary information about your environment; for this, you can run: `diffusers-cli env` in your shell and copy-paste the displayed information to the issue.
+- **Always** provide all necessary information about your environment; for this, you can run: `diffusers env` in your shell and copy-paste the displayed information to the issue.
 - Explain the issue. If the reader doesn't know what the issue is and why it is an issue, (s)he cannot solve it.
 - **Always** make sure the reader can reproduce your issue with as little effort as possible. If your code snippet cannot be run because of missing libraries or undefined variables, the reader cannot help you. Make sure your reproducible code snippet is as minimal as possible and can be copy-pasted into a simple Python shell.
 - Keep it a real use case. Minimal means removing what is unrelated, not replacing the real thing with a contrived example. Whenever possible, the snippet should run end to end, with a real checkpoint, real inputs, and the output you got. See [what counts as a reproduction](https://github.com/huggingface/diffusers/blob/main/.ai/references/reporting.md#bug-reports) for an example.
@@ -542,7 +542,7 @@ The repository keeps AI-agent configuration in [`.ai/`](https://github.com/huggi
   - `custom-blocks` — packaging a `ModularPipelineBlocks` subclass for the Hub
 
 Whichever route you take, ask your agent to confirm its own setup before you start — `python utils/check_ai.py`
-checks that the guides and skills are consistent, and `diffusers-cli skills list` shows which skills it actually has.
+checks that the guides and skills are consistent, and `diffusers skills list` shows which skills it actually has.
 
 ### AI-assisted and agentic contributions
 

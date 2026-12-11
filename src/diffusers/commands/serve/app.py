@@ -57,7 +57,7 @@ def create_app(
     # A proxy may or may not strip the path it publishes the server under before forwarding a request.
     # With that path as the root path, routing accepts both forms.
     root_path = urlparse(public_url).path.rstrip("/") if public_url is not None else ""
-    app = FastAPI(title="diffusers-cli serve", docs_url=None, redoc_url=None, openapi_url=None, root_path=root_path)
+    app = FastAPI(title="diffusers serve", docs_url=None, redoc_url=None, openapi_url=None, root_path=root_path)
     app.state.last_request = time.monotonic()
 
     def format_job_response(job: GenerationJob, request: Request) -> dict[str, Any]:

@@ -40,7 +40,7 @@ jobs:
         uv pip install -e ".[quality]"
     - name: Environment
       run: |
-        diffusers-cli env
+        diffusers env
         echo $(git --version)
     - name: Fetch Tests
       # The checkout step only marks the workspace safe in a temporary git config, so git processes the
@@ -104,7 +104,7 @@ jobs:
 
     - name: Environment
       run: |
-        diffusers-cli env
+        diffusers env
 
     - name: Run all selected tests on CPU
       # The gated single-file checkpoints need a Hub token, obtained through OIDC like the nightly and release
@@ -166,7 +166,7 @@ jobs:
 
     - name: Environment
       run: |
-        diffusers-cli env
+        diffusers env
 
     - name: Run Hub tests for models, schedulers, and pipelines on a staging env
       if: ${{ matrix.config.framework == 'hub_tests_pytorch' }}

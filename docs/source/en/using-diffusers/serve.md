@@ -28,7 +28,7 @@ INFO:     Application startup complete.
 INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
 ```
 
-`serve` takes the same loading and optimization flags as [`diffusers-cli run`](./cli#run). The server listens on
+`serve` takes the same loading and optimization flags as [`diffusers run`](./cli#run). The server listens on
 `127.0.0.1:8000` and has no authentication, so keep it on a trusted network. Run `diffusers serve --help` for every
 option. To run the server on Hugging Face hardware instead, see [Remote serving](#remote-serving).
 
@@ -240,7 +240,7 @@ Save the code as `block.py` in an empty folder, and run the next steps from that
 This writes a `modular_config.json` that points to `block.py`, so loading the folder runs these blocks:
 
 ```bash
-diffusers-cli custom_blocks --block_class_name LTX2ConditionServeBlocks
+diffusers custom_blocks --block_class_name LTX2ConditionServeBlocks
 ```
 
 The blocks don't say where the weights are. Bind them to the base model and save the result. This writes a

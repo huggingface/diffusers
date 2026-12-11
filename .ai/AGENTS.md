@@ -6,23 +6,23 @@ We recommend developing in a virtual environment managed by [uv](https://docs.as
 
 ```bash
 uv venv && source .venv/bin/activate
-uv pip install -e .                       # provides diffusers-cli
+uv pip install -e .                       # provides the diffusers CLI
 ```
 
 List the available skills, and what each one is for, with:
 
 ```bash
-diffusers-cli skills list
+diffusers skills list
 ```
 
 Install them with:
 
 ```bash
-diffusers-cli skills add <skill name>      # install one, or --all for every skill
-                                          # --claude / --codex / --cursor to pick one target
+diffusers skills add <skill name>          # install one, or --all for every skill
+                                              # --claude / --codex / --cursor to pick one target
 ```
 
-`diffusers-cli skills update` refreshes what you installed.
+`diffusers skills update` refreshes what you installed.
 
 Skills used to be installed through the `Makefile`, which symlinked the project-level `.claude/skills` and
 `.agents/skills` at `.ai/skills` in this repo. Remove those links if they exist — otherwise the install writes through
@@ -36,7 +36,7 @@ At the start of a session, confirm the setup and tell the user what you find:
 
 ```bash
 python utils/check_ai.py                  # guides and skills are consistent
-diffusers-cli skills list                 # which skills are installed
+diffusers skills list                     # which skills are installed
 ```
 
 Claude Code and Codex can also install via plugins
