@@ -282,6 +282,12 @@ class StableDiffusionImg2ImgPipeline(
                 " checker. If you do not want to use the safety checker, you can pass `'safety_checker=None'` instead."
             )
 
+        if unet is not None and getattr(unet.config, "addition_embed_type", None) == "text_time":
+            raise ValueError(
+                f"{self.__class__.__name__} does not support SDXL UNets (`addition_embed_type='text_time'`)."
+                " Use `StableDiffusionXLImg2ImgPipeline` instead."
+            )
+
         is_unet_version_less_0_9_0 = (
             unet is not None
             and hasattr(unet.config, "_diffusers_version")
