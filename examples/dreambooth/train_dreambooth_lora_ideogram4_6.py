@@ -1292,11 +1292,6 @@ def main(args):
             " Please use `hf auth login` to authenticate with the Hub."
         )
 
-    if torch.backends.mps.is_available() and args.mixed_precision == "bf16":
-        # due to pytorch#99272, MPS does not yet support bfloat16.
-        raise ValueError(
-            "Mixed precision training with bfloat16 is not supported on MPS. Please use fp16 (recommended) or fp32 instead."
-        )
     # Detect an SDNQ-quantized base (fp8 or 4bit); its backend must be imported before the checkpoint can
     # load. With --do_fp8_training we train it in-place in fp8, otherwise we dequantize it to bf16 (below).
     _transformer_config = Ideogram46Transformer2DModel.load_config(
@@ -1547,12 +1542,6 @@ def main(args):
             transformer.set_attention_backend("_native_npu")
         else:
             raise ValueError("npu flash attention requires torch_npu extensions and is supported only on npu device ")
-
-    if torch.backends.mps.is_available() and weight_dtype == torch.bfloat16:
-        # due to pytorch#99272, MPS does not yet support bfloat16.
-        raise ValueError(
-            "Mixed precision training with bfloat16 is not supported on MPS. Please use fp16 (recommended) or fp32 instead."
-        )
 
     to_kwargs = {"dtype": weight_dtype, "device": accelerator.device} if not args.offload else {"dtype": weight_dtype}
     # flux vae is stable in bf16 so load it in weight_dtype to reduce memory
