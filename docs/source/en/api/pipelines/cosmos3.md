@@ -1290,9 +1290,12 @@ export_to_video(videos, "cosmos3_distilled_i2v.mp4", fps=24, macro_block_size=1)
 
 ## DROID joint-position policy
 
-Use `mode="policy_droid"` with the fine-tuned `nvidia/Cosmos3-Nano-Policy-DROID` and
-`nvidia/Cosmos3-Edge-Policy-DROID` checkpoints. Both predict 32 steps of absolute joint positions and gripper commands.
-For the base `nvidia/Cosmos3-Nano` checkpoint, use `mode="policy"` as shown in [Action policy](#action-policy).
+Use `mode="policy_droid"` with the fine-tuned
+[nvidia/Cosmos3-Nano-Policy-DROID](https://huggingface.co/nvidia/Cosmos3-Nano-Policy-DROID) and
+[nvidia/Cosmos3-Edge-Policy-DROID](https://huggingface.co/nvidia/Cosmos3-Edge-Policy-DROID) checkpoints.
+Both predict 32 steps of absolute joint positions and gripper commands.
+For the base [nvidia/Cosmos3-Nano](https://huggingface.co/nvidia/Cosmos3-Nano) checkpoint, use `mode="policy"`
+as shown in [Action policy](#action-policy).
 
 Pack the full 640×360 wrist frame above two bilinearly downsampled 320×180 exterior frames from the same observation.
 Pass the 640×540 RGB composite and the measured joint state together. RoboLab uses the opposite gripper convention,
