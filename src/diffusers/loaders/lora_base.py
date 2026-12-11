@@ -80,6 +80,7 @@ def fuse_text_encoder_lora(text_encoder, lora_scale=1.0, safe_fusing=False, adap
         adapter_names (`list[str]` or `str`):
             The names of the adapters to use.
     """
+    text_encoder.lora_scale = lora_scale
     merge_kwargs = {"safe_merge": safe_fusing}
 
     for module in text_encoder.modules():
@@ -110,9 +111,13 @@ def unfuse_text_encoder_lora(text_encoder):
             The text encoder module to set the adapter layers for. If `None`, it will try to get the `text_encoder`
             attribute.
     """
+    scale = getattr(text_encoder, "lora_scale", 1.0)
     for module in text_encoder.modules():
         if isinstance(module, BaseTunerLayer):
+            was_merged = bool(getattr(module, "merged", False))
             module.unmerge()
+            if was_merged and scale not in (1, 1.0):
+                module.unscale_layer(None if scale == 0 else scale)
 
 
 def set_adapters_for_text_encoder(
@@ -677,10 +682,10 @@ class LoraBaseMixin:
 
             model = getattr(self, fuse_component, None)
             if model is not None:
-                if issubclass(model.__class__, (ModelMixin, PreTrainedModel)):
-                    for module in model.modules():
-                        if isinstance(module, BaseTunerLayer):
-                            module.unmerge()
+                if issubclass(model.__class__, ModelMixin):
+                    model.unfuse_lora()
+                elif issubclass(model.__class__, PreTrainedModel):
+                    unfuse_text_encoder_lora(model)
 
         # Only remove an adapter from _merged_adapters once it is no longer
         # physically merged in any remaining loadable component.
