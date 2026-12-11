@@ -139,10 +139,19 @@ def prepare_inputs_for_generation(
         # only last token for inputs_embeds if past is defined in kwargs
         inputs_embeds = inputs_embeds[:, -1:]
 
+    position_ids = kwargs.get("position_ids", None)
+    if attention_mask is not None and position_ids is None:
+        # create position_ids on the fly for batch generation
+        position_ids = attention_mask.long().cumsum(-1) - 1
+        position_ids.masked_fill_(attention_mask == 0, 1)
+        if past_key_values is not None:
+            position_ids = position_ids[:, -inputs_embeds.shape[1] :]
+
     return {
         "inputs_embeds": inputs_embeds,
         "attention_mask": attention_mask,
         "past_key_values": past_key_values,
+        "position_ids": position_ids,
         "use_cache": kwargs.get("use_cache"),
     }
 
