@@ -1,4 +1,5 @@
 import gc
+import logging
 import os
 
 import numpy as np
@@ -18,6 +19,7 @@ from diffusers.utils.import_utils import is_peft_available
 
 from ...models.testing_utils.lora import check_if_lora_correctly_set
 from ...testing_utils import (
+    CaptureLogger,
     Expectations,
     assert_tensors_close,
     backend_empty_cache,
@@ -201,6 +203,37 @@ class TestFluxPipeline(FluxPipelineTesterConfig, PipelineTesterMixin):
             pipe(**base_inputs, true_cfg_scale=2.0, generator=torch.manual_seed(0))
 
         pipe(**base_inputs, true_cfg_scale=1.0, generator=torch.manual_seed(0))
+
+    def test_t5_prompt_truncation_warning(self):
+        components = self.get_dummy_components()
+        pipe = self.pipeline_class(**components).to(torch_device)
+        pipe.set_progress_bar_config(disable=None)
+
+        max_sequence_length = 8
+        prompt = "one two three four five six seven eight nine ten"
+        untruncated_ids = pipe.tokenizer_2(prompt, padding="longest", return_tensors="pt").input_ids
+        expected_removed_text = pipe.tokenizer_2.batch_decode(untruncated_ids[:, max_sequence_length - 1 : -1])
+        assert expected_removed_text != [""]
+        assert "nine ten" in expected_removed_text[0]
+
+        logger = logging.getLogger("diffusers.pipelines.flux.pipeline_flux")
+        prev_level = logger.level
+        logger.setLevel(logging.WARNING)
+        try:
+            with CaptureLogger(logger) as cap_logger:
+                pipe.encode_prompt(
+                    prompt="forest",
+                    prompt_2=prompt,
+                    max_sequence_length=max_sequence_length,
+                    device=torch_device,
+                )
+        finally:
+            logger.setLevel(prev_level)
+
+        assert (
+            f"The following part of your input was truncated because `max_sequence_length` is set to  {max_sequence_length} tokens: {expected_removed_text}"
+            in cap_logger.out
+        )
 
 
 class TestFluxPipelineIPAdapter(FluxPipelineTesterConfig, FluxIPAdapterTesterMixin):
