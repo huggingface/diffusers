@@ -3743,7 +3743,7 @@ def convert_chroma_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
 def convert_anima_text_conditioner_to_diffusers(checkpoint, **kwargs):
     # If none of the keys has the `llm_adapter` prefix, we assume it is a diffusers-format file 
     # containing ONLY the text conditioner weights and nothing else
-    has_prefix = any(key.startswith("llm_adapter") for key in checkpoint.keys())
+    has_prefix = any("llm_adapter" in key for key in checkpoint.keys())
     if not has_prefix: 
         return checkpoint
     
