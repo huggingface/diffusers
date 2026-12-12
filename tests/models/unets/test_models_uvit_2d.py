@@ -16,61 +16,69 @@
 import torch
 
 from diffusers import UVit2DModel
+from diffusers.utils.torch_utils import randn_tensor
+
+from ...testing_utils import enable_full_determinism, torch_device
+from ..testing_utils import BaseModelTesterConfig, TrainingTesterMixin
 
 
-def get_init_dict():
-    return {
-        "hidden_size": 32,
-        "use_bias": False,
-        "hidden_dropout": 0.0,
-        "cond_embed_dim": 32,
-        "micro_cond_encode_dim": 2,
-        "micro_cond_embed_dim": 10,
-        "encoder_hidden_size": 32,
-        "vocab_size": 32,
-        "codebook_size": 32,
-        "in_channels": 32,
-        "block_out_channels": 32,
-        "num_res_blocks": 1,
-        "downsample": True,
-        "upsample": True,
-        "block_num_heads": 1,
-        "num_hidden_layers": 1,
-        "num_attention_heads": 1,
-        "attention_dropout": 0.0,
-        "intermediate_size": 32,
-        "layer_norm_eps": 1e-06,
-        "ln_elementwise_affine": True,
-    }
+enable_full_determinism()
 
 
-def get_dummy_inputs():
-    generator = torch.Generator().manual_seed(0)
-    return {
-        "input_ids": torch.randint(0, 32, (2, 4, 4), generator=generator),
-        "encoder_hidden_states": torch.randn(2, 8, 32, generator=generator),
-        "pooled_text_emb": torch.randn(2, 32, generator=generator),
-        "micro_conds": torch.randn(2, 5, generator=generator),
-    }
+class UVit2DModelForTraining(UVit2DModel):
+    def forward(self, *args, return_dict=True, **kwargs):
+        logits = super().forward(*args, **kwargs)
+        return logits if return_dict else (logits,)
 
 
-def test_gradient_checkpointing_matches_regular_backward():
-    torch.manual_seed(0)
-    model = UVit2DModel(**get_init_dict()).train()
-    model_gc = UVit2DModel(**get_init_dict()).train()
-    model_gc.load_state_dict(model.state_dict())
-    model_gc.enable_gradient_checkpointing()
+class UVit2DModelTesterConfig(BaseModelTesterConfig):
+    @property
+    def model_class(self):
+        return UVit2DModelForTraining
 
-    inputs = get_dummy_inputs()
-    loss = model(**inputs).float().pow(2).mean()
-    loss.backward()
-    loss_gc = model_gc(**inputs).float().pow(2).mean()
-    loss_gc.backward()
+    @property
+    def main_input_name(self) -> str:
+        return "input_ids"
 
-    assert torch.allclose(loss, loss_gc, atol=1e-6)
-    grads_gc = dict(model_gc.named_parameters())
-    for name, param in model.named_parameters():
-        if param.grad is None:
-            assert grads_gc[name].grad is None, name
-            continue
-        assert torch.allclose(param.grad, grads_gc[name].grad, atol=1e-5), name
+    @property
+    def output_shape(self) -> tuple:
+        return (32, 4, 4)
+
+    def get_init_dict(self) -> dict:
+        return {
+            "hidden_size": 32,
+            "use_bias": False,
+            "hidden_dropout": 0.0,
+            "cond_embed_dim": 32,
+            "micro_cond_encode_dim": 2,
+            "micro_cond_embed_dim": 10,
+            "encoder_hidden_size": 32,
+            "vocab_size": 32,
+            "codebook_size": 32,
+            "in_channels": 32,
+            "block_out_channels": 32,
+            "num_res_blocks": 1,
+            "downsample": True,
+            "upsample": True,
+            "block_num_heads": 1,
+            "num_hidden_layers": 1,
+            "num_attention_heads": 1,
+            "attention_dropout": 0.0,
+            "intermediate_size": 32,
+            "layer_norm_eps": 1e-6,
+            "ln_elementwise_affine": True,
+        }
+
+    def get_dummy_inputs(self) -> dict:
+        generator = torch.Generator("cpu").manual_seed(0)
+        return {
+            "input_ids": torch.randint(0, 32, (2, 4, 4), generator=generator).to(torch_device),
+            "encoder_hidden_states": randn_tensor((2, 8, 32), generator=generator, device=torch_device),
+            "pooled_text_emb": randn_tensor((2, 32), generator=generator, device=torch_device),
+            "micro_conds": randn_tensor((2, 5), generator=generator, device=torch_device),
+        }
+
+
+class TestUVit2DModelTraining(UVit2DModelTesterConfig, TrainingTesterMixin):
+    def test_gradient_checkpointing_is_applied(self):
+        super().test_gradient_checkpointing_is_applied(expected_set={"UVit2DModelForTraining"})
