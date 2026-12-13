@@ -877,6 +877,8 @@ def _pin_cpu_tensors_in_place(module: torch.nn.Module) -> None:
 def _clear_last_cuda_error() -> None:
     # A failed `cudaHostRegister` leaves its error pending, and PyTorch would raise it at the next kernel launch.
     # `torch.cuda.cudart()` does not expose `cudaGetLastError`, so call it on the runtime library that is loaded.
+    # RTLD_NOLOAD: opening a runtime PyTorch did not load would clear that copy's error state instead of PyTorch's.
+    mode = ctypes.DEFAULT_MODE | getattr(os, "RTLD_NOLOAD", 0)
     for library, name in (
         ("libcudart.so.13", "cudaGetLastError"),
         ("libcudart.so.12", "cudaGetLastError"),
@@ -885,8 +887,7 @@ def _clear_last_cuda_error() -> None:
         ("libamdhip64.so.6", "hipGetLastError"),
     ):
         try:
-            getattr(ctypes.CDLL(library), name)()
-            return
+            getattr(ctypes.CDLL(library, mode=mode), name)()
         except (OSError, AttributeError):
             continue
 

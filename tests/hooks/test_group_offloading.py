@@ -21,7 +21,7 @@ import safetensors.torch
 import torch
 
 from diffusers import AutoencoderKL
-from diffusers.hooks import HookRegistry, ModelHook
+from diffusers.hooks import HookRegistry, ModelHook, group_offloading
 from diffusers.hooks.group_offloading import _HOST_REGISTERED_RANGES, _STREAM_PINNED_STAGING
 from diffusers.models import ModelMixin
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
@@ -961,3 +961,24 @@ class TestGroupOffloadingPinCpuMemoryInPlace:
         x = torch.randn(4, 16, device=torch_device)
         with torch.no_grad():
             assert torch.equal(model(x), model_ref(x))
+
+
+def test_clear_last_cuda_error_only_touches_loaded_runtimes(monkeypatch):
+    loaded = {"libcudart.so.12", "libamdhip64.so.7"}
+    modes, cleared = [], []
+
+    class FakeLibrary:
+        def __init__(self, library, mode=0):
+            modes.append(mode)
+            if library not in loaded:
+                raise OSError(f"{library} is not loaded")
+            self.library = library
+
+        def __getattr__(self, name):
+            return lambda: cleared.append((self.library, name))
+
+    monkeypatch.setattr(group_offloading.ctypes, "CDLL", FakeLibrary)
+    group_offloading._clear_last_cuda_error()
+
+    assert modes and all(mode & group_offloading.os.RTLD_NOLOAD for mode in modes)
+    assert cleared == [("libcudart.so.12", "cudaGetLastError"), ("libamdhip64.so.7", "hipGetLastError")]
