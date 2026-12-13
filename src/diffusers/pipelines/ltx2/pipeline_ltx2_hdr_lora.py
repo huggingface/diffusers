@@ -394,6 +394,11 @@ class LTX2HDRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
                 self.tokenizer.pad_token = self.tokenizer.eos_token
 
         prompt = [p.strip() for p in prompt]
+        # The original LTX-2 code always starts the prompt with <bos>. Gemma 3's tokenizer adds it but Gemma 4's does
+        # not, so add it to the text when the tokenizer would leave it out.
+        bos_token = self.tokenizer.bos_token
+        if bos_token is not None and self.tokenizer("").input_ids[:1] != [self.tokenizer.bos_token_id]:
+            prompt = [p if p.startswith(bos_token) else bos_token + p for p in prompt]
         text_inputs = self.tokenizer(
             prompt,
             padding="max_length",
