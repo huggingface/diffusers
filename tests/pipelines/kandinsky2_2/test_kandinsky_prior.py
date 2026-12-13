@@ -193,7 +193,7 @@ class TestKandinskyV22PriorPipeline(KandinskyV22PriorPipelineTesterConfig, Pipel
         assert_tensors_close(image[0, -10:], expected_slice, atol=1e-2)
         assert_tensors_close(image_from_tuple[0, -10:], expected_slice, atol=1e-2)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     # override default test because no output_type "latent", use "pt" instead

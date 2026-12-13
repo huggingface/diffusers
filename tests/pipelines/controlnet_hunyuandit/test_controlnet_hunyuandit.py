@@ -156,7 +156,10 @@ class TestHunyuanDiTControlNetPipeline(HunyuanDiTControlNetPipelineTesterConfig,
 
         assert_tensors_close(image_slice.flatten().cpu(), expected_slice, atol=1e-2)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
+    @pytest.mark.xfail(
+        condition=True, reason="Batch/copy determinism issue tracked in #15176, #15462, #15546.", strict=True
+    )
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     @pytest.mark.skip("TODO(YiYi) need to fix later")

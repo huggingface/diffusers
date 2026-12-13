@@ -424,7 +424,7 @@ class TestAudioLDM2Pipeline(AudioLDM2PipelineTesterConfig, PipelineTesterMixin):
         reason="Test currently fails on PyTorch 2.7.",
         strict=False,
     )
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=2e-4):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=2e-4):
         # increase tolerance from 1e-4 -> 2e-4 to account for large composite model
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 

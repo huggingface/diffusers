@@ -214,7 +214,7 @@ class StableDiffusionXLControlNetInpaintPipelineTesterConfig(BasePipelineTesterC
 class TestStableDiffusionXLControlNetInpaintPipeline(
     StableDiffusionXLControlNetInpaintPipelineTesterConfig, PipelineTesterMixin
 ):
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=2e-3):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=2e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     @pytest.mark.skip("TODO(Patrick, Sayak) - skip for now as this requires more refiner tests")

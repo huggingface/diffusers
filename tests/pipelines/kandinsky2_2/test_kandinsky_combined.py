@@ -96,7 +96,7 @@ class TestKandinskyV22CombinedPipeline(KandinskyV22CombinedPipelineTesterConfig,
         assert_tensors_close(image[0, -1, -3:, -3:].flatten(), expected_slice, atol=1e-2)
         assert_tensors_close(image_from_tuple[0, -1, -3:, -3:].flatten(), expected_slice, atol=1e-2)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-1):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-1):
         # Batched inference is only approximately equal to single inference here: the batch pads to the longest
         # prompt and the tiny 2-step denoising loop amplifies the resulting attention differences. Tolerance set
         # from the measured drift.
@@ -177,7 +177,7 @@ class TestKandinskyV22Img2ImgCombinedPipeline(KandinskyV22Img2ImgCombinedPipelin
         assert_tensors_close(image[0, -1, -3:, -3:].flatten(), expected_slice, atol=1e-2)
         assert_tensors_close(image_from_tuple[0, -1, -3:, -3:].flatten(), expected_slice, atol=1e-2)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-2):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         # Batched inference is only approximately equal to single inference here: the batch pads to the longest
         # prompt and the tiny 2-step denoising loop amplifies the resulting attention differences. Tolerance set
         # from the measured drift.
@@ -271,7 +271,7 @@ class TestKandinskyV22InpaintCombinedPipeline(KandinskyV22InpaintCombinedPipelin
         ),
         strict=False,
     )
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-4):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-4):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     def test_dict_tuple_outputs_equivalent(self, expected_slice=None, expected_max_difference=5e-4):

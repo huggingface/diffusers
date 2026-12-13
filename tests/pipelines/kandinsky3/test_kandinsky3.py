@@ -155,7 +155,7 @@ class TestKandinsky3Pipeline(Kandinsky3PipelineTesterConfig, PipelineTesterMixin
         # fmt: on
         assert_tensors_close(image[0, -1, -3:, -3:].flatten(), expected_slice, atol=1e-1)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-2):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
 

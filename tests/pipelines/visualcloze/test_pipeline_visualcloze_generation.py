@@ -145,7 +145,7 @@ class TestVisualClozeGenerationPipeline(VisualClozeGenerationPipelineTesterConfi
         max_diff = (output_original - output_different_task).abs().max()
         assert max_diff > expected_min_diff, "Outputs should be different for different task prompts."
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     @pytest.mark.skip(

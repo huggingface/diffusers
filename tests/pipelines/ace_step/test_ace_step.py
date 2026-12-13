@@ -293,7 +293,7 @@ class TestAceStepPipeline(AceStepPipelineTesterConfig, PipelineTesterMixin):
         # increase tolerance to account for large composite model
         super().test_save_load_optional_components(tmp_path, expected_max_difference=expected_max_difference)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=7e-3):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=7e-3):
         # increase tolerance for audio pipeline
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 

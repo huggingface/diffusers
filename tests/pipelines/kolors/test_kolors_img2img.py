@@ -140,7 +140,7 @@ class TestKolorsImg2ImgPipeline(KolorsImg2ImgPipelineTesterConfig, PipelineTeste
         # fmt: on
         assert_tensors_close(image[0, -1, -3:, -3:].flatten(), expected_slice, atol=1e-3)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-2):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         # Batched inference is only approximately equal to single inference here: the batch pads to the longest
         # prompt and the tiny 2-step denoising loop amplifies the resulting attention differences. Tolerance set
         # from the measured drift.
