@@ -310,6 +310,62 @@ pipeline = annotator_block.init_pipeline()
 pipeline.save_pretrained("./my-florence-block", repo_id="your-username/my-custom-florence", push_to_hub=True)
 ```
 
+## Example: Correction Training for SiT
+
+[Correction Training](https://sunovivid.github.io/correction-training/) refines a denoiser's prediction with a learned corrector at each sampling step. The SiT and SiT-REPA packages include both networks and their sampling code.
+
+The published packages are [SiT](https://huggingface.co/sunovivid/correction-training-sit) and [SiT-REPA](https://huggingface.co/sunovivid/correction-training-sit-repa). Load one with `ModularPipeline`:
+
+```py
+import torch
+from diffusers import ModularPipeline
+
+model_path = "sunovivid/correction-training-sit"
+pipeline = ModularPipeline.from_pretrained(model_path, trust_remote_code=True)
+pipeline.load_components(dtype=torch.float32, trust_remote_code=True)
+pipeline.to("cuda")
+
+images = pipeline(
+    class_labels=[207],
+    generator=torch.Generator("cpu").manual_seed(42),
+    output="images",
+)
+images[0].save("correction.png")
+```
+
+For SiT-REPA, set `model_path` to `"sunovivid/correction-training-sit-repa"`. SiT defaults to 83 SDE steps and two corrections per step. SiT-REPA defaults to 250 steps and six corrections, using FP64 solver updates and FP32 networks as in the original implementation.
+
+Set `corrections_per_step=0` to use the base model alone. Reset the generator to reuse the same initial noise:
+
+```py
+baseline_images = pipeline(
+    class_labels=[207],
+    corrections_per_step=0,
+    generator=torch.Generator("cpu").manual_seed(42),
+    output="images",
+)
+baseline_images[0].save("baseline.png")
+```
+
+Use the package's `save_pipeline` helper to save the weights, custom code, and scheduler settings together. `pipeline.save_pretrained` alone does not include the custom blocks.
+
+```py
+pipeline.blocks.save_pipeline(pipeline, "./saved-sit")
+
+restored = ModularPipeline.from_pretrained("./saved-sit", trust_remote_code=True)
+restored.load_components(dtype=torch.float32, trust_remote_code=True)
+restored.to("cuda")
+```
+
+To generate an image from the command line, run [the inference script](https://github.com/huggingface/diffusers/blob/main/examples/research_projects/correction_training/inference.py):
+
+```bash
+python examples/research_projects/correction_training/inference.py \
+  --model sunovivid/correction-training-sit \
+  --trust_remote_code \
+  --output correction.png
+```
+
 ## Next Steps
 
 <hfoptions id="next">
