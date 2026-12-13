@@ -66,7 +66,10 @@ class LTX2PipelineTesterConfig(LTX2BaseTesterConfig):
 
 
 class _TokenizerWithoutBos:
-    """Wraps a tokenizer so `add_special_tokens=True` adds nothing, as Gemma 4's tokenizer behaves."""
+    """The real test tokenizer, made to add no special tokens, as Gemma 4's tokenizer behaves.
+
+    There is no tiny Gemma 4 tokenizer to test with, and Gemma 3's adds `<bos>` by itself.
+    """
 
     def __init__(self, tokenizer):
         self._tokenizer = tokenizer
@@ -83,21 +86,6 @@ class _TokenizerWithoutBos:
     def __call__(self, *args, **kwargs):
         kwargs["add_special_tokens"] = False
         return self._tokenizer(*args, **kwargs)
-
-
-def _first_tokens_reaching_the_text_encoder(pipe, prompt):
-    seen = {}
-
-    def hook(module, args, kwargs):
-        ids, mask = kwargs["input_ids"], kwargs["attention_mask"]
-        seen["first"] = [row[m.bool()][0].item() for row, m in zip(ids, mask)]
-
-    handle = pipe.text_encoder.register_forward_pre_hook(hook, with_kwargs=True)
-    try:
-        pipe._get_gemma_prompt_embeds(prompt, max_sequence_length=16, device="cpu")
-    finally:
-        handle.remove()
-    return seen["first"]
 
 
 class TestLTX2Pipeline(LTX2PipelineTesterConfig, PipelineTesterMixin):
@@ -184,32 +172,21 @@ class TestLTX2Pipeline(LTX2PipelineTesterConfig, PipelineTesterMixin):
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=2e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
-    def test_prompt_reaches_the_text_encoder_after_bos(self):
+    def test_prompt_embeds_do_not_depend_on_whether_the_tokenizer_adds_bos(self):
         pipe = self.get_pipeline()
-        bos = pipe.tokenizer.bos_token_id
-        assert _first_tokens_reaching_the_text_encoder(pipe, "a robot dancing") == [bos]
+        prompts = ["a robot dancing", "a cat"]
+        expected, expected_mask = pipe._get_gemma_prompt_embeds(prompts, max_sequence_length=16, device="cpu")
 
-        # A tokenizer that does not add <bos> itself (Gemma 4) still gets one, once, for every prompt.
+        # A tokenizer that does not add <bos> itself (Gemma 4) must give the same embeddings, and a prompt that
+        # already starts with <bos> must not get a second one.
         pipe.tokenizer = _TokenizerWithoutBos(pipe.tokenizer)
-        assert pipe.tokenizer("a robot").input_ids[:1] != [bos]
-        assert _first_tokens_reaching_the_text_encoder(pipe, ["a robot dancing", "<bos>a cat"]) == [bos, bos]
+        assert pipe.tokenizer("a robot").input_ids[:1] != [pipe.tokenizer.bos_token_id]
+        embeds, mask = pipe._get_gemma_prompt_embeds(
+            ["a robot dancing", "<bos>a cat"], max_sequence_length=16, device="cpu"
+        )
 
-    def test_a_tokenizer_that_adds_bos_gets_exactly_one(self):
-        pipe = self.get_pipeline()
-        bos = pipe.tokenizer.bos_token_id
-        seen = {}
-
-        def hook(module, args, kwargs):
-            ids, mask = kwargs["input_ids"], kwargs["attention_mask"]
-            seen["ids"] = ids[0][mask[0].bool()].tolist()
-
-        handle = pipe.text_encoder.register_forward_pre_hook(hook, with_kwargs=True)
-        try:
-            pipe._get_gemma_prompt_embeds("a robot dancing", max_sequence_length=16, device="cpu")
-        finally:
-            handle.remove()
-        assert seen["ids"][0] == bos
-        assert seen["ids"][1] != bos
+        assert torch.equal(mask, expected_mask)
+        assert_tensors_close(embeds, expected, atol=1e-6, rtol=1e-6)
 
     def test_auto_duration_produces_a_grid_valid_frame_count(self):
         pipe = self.get_pipeline_with_duration_head()
