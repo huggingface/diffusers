@@ -2278,6 +2278,9 @@ def _convert_non_diffusers_qwen_lora_to_diffusers(state_dict):
     if has_diffusion_model:
         state_dict = {k.removeprefix("diffusion_model."): v for k, v in state_dict.items()}
 
+    if any(k.startswith("transformer.") for k in state_dict):
+        state_dict = {k.removeprefix("transformer."): v for k, v in state_dict.items()}
+
     has_lora_unet = any(k.startswith("lora_unet_") for k in state_dict)
     if has_lora_unet:
         state_dict = {k.removeprefix("lora_unet_"): v for k, v in state_dict.items()}
@@ -2863,6 +2866,7 @@ def _convert_non_diffusers_lokr_to_diffusers(state_dict):
     the `diffusion_model.` prefix is replaced with `transformer.` and the `.alpha` keys are consumed.
     """
     state_dict = {k.removeprefix("diffusion_model."): v for k, v in state_dict.items()}
+    state_dict = {k.removeprefix("transformer."): v for k, v in state_dict.items()}
     _bake_lokr_alpha_(state_dict)
 
     non_lokr_keys = [k for k in state_dict if ".lokr_" not in k]
@@ -3005,6 +3009,9 @@ def _convert_non_diffusers_z_image_lora_to_diffusers(state_dict):
     has_diffusion_model = any(k.startswith("diffusion_model.") for k in state_dict)
     if has_diffusion_model:
         state_dict = {k.removeprefix("diffusion_model."): v for k, v in state_dict.items()}
+
+    if any(k.startswith("transformer.") for k in state_dict):
+        state_dict = {k.removeprefix("transformer."): v for k, v in state_dict.items()}
 
     has_lora_unet = any(k.startswith("lora_unet_") for k in state_dict)
     if has_lora_unet:

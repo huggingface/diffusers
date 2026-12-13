@@ -218,3 +218,40 @@ def test_load_lora_into_flattened_clip_text_encoder():
 
     torch.testing.assert_close(q_proj.lora_A["test"].weight, lora_a)
     torch.testing.assert_close(q_proj.lora_B["test"].weight, lora_b)
+
+
+@pytest.mark.parametrize(
+    "pipeline_name, module",
+    [
+        ("ZImagePipeline", "layers.0.attention.to_q"),
+        ("QwenImagePipeline", "transformer_blocks.0.attn.to_q"),
+    ],
+)
+def test_lora_state_dict_with_transformer_prefix_and_alpha_keeps_single_prefix(pipeline_name, module):
+    import diffusers
+
+    pipeline_cls = getattr(diffusers, pipeline_name)
+    state_dict = {
+        f"transformer.{module}.lora_A.weight": torch.zeros(4, 8),
+        f"transformer.{module}.lora_B.weight": torch.zeros(8, 4),
+        f"transformer.{module}.alpha": torch.tensor(4.0),
+    }
+    converted = pipeline_cls.lora_state_dict(state_dict)
+    assert set(converted) == {
+        f"transformer.{module}.lora_A.weight",
+        f"transformer.{module}.lora_B.weight",
+    }
+
+
+def test_z_image_lokr_with_transformer_prefix_keeps_single_prefix():
+    from diffusers import ZImagePipeline
+
+    module = "layers.0.attention.to_q"
+    state_dict = {
+        f"transformer.{module}.lokr_w1": torch.zeros(2, 2),
+        f"transformer.{module}.lokr_w2": torch.zeros(4, 4),
+        f"transformer.{module}.alpha": torch.tensor(1.0),
+    }
+    converted = ZImagePipeline.lora_state_dict(state_dict)
+    assert all(k.startswith(f"transformer.{module}.") for k in converted)
+    assert not any(k.startswith("transformer.transformer.") for k in converted)
