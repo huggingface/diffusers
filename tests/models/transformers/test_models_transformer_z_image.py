@@ -192,10 +192,12 @@ class TestZImageTransformerLoRA(ZImageTransformerTesterConfig, LoraTesterMixin):
 class TestZImageTransformerLoKr(ZImageTransformerTesterConfig, LoKrTesterMixin):
     """LoKr adapter tests for Z-Image Transformer, including the ai-toolkit Z-Image LoKr checkpoint format."""
 
+    @pytest.mark.parametrize("key_prefix", ["diffusion_model.", "transformer."])
     @torch.no_grad()
-    def test_lokr_ai_toolkit_checkpoint(self):
-        # ai-toolkit stores the diffusers module paths under a `diffusion_model.` prefix. Full-matrix factors come with
-        # a placeholder alpha, where LoKr applies no scaling; rank-decomposed factors are scaled by `alpha / rank`.
+    def test_lokr_ai_toolkit_checkpoint(self, key_prefix):
+        # ai-toolkit stores the diffusers module paths under a `diffusion_model.` prefix, and some files use the diffusers
+        # `transformer.` prefix instead. Full-matrix factors come with a placeholder alpha, where LoKr applies no
+        # scaling; rank-decomposed factors are scaled by `alpha / rank`.
         torch.manual_seed(0)
         model = self.model_class(**self.get_init_dict()).eval().to(torch_device)
         rank = 1
@@ -208,8 +210,8 @@ class TestZImageTransformerLoKr(ZImageTransformerTesterConfig, LoKrTesterMixin):
         ]:
             linear = model.get_submodule(module)
             factors, delta = make_lokr_factors(linear.out_features, linear.in_features, rank=factor_rank)
-            state_dict.update({f"diffusion_model.{module}.{k}": v for k, v in factors.items()})
-            state_dict[f"diffusion_model.{module}.alpha"] = torch.tensor(alpha)
+            state_dict.update({f"{key_prefix}{module}.{k}": v for k, v in factors.items()})
+            state_dict[f"{key_prefix}{module}.alpha"] = torch.tensor(alpha)
             expected_deltas[module] = delta if factor_rank is None else (alpha / rank) * delta
 
         converted = ZImageLoraLoaderMixin.lora_state_dict(state_dict)
