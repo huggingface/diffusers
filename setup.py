@@ -150,7 +150,7 @@ _deps = [
     "flashpack",
     "fastapi",
     "uvicorn",
-    "safehttpx>=0.3.0",
+    "safehttpx>=0.2.2",
 ]
 
 # this is a lookup table with items like:
