@@ -28,9 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import httpx2
 import numpy as np
-import safehttpx
 import torch
 from PIL import Image
 
@@ -78,6 +76,32 @@ def backend_capabilities(args: Namespace, pipeline_cls: type) -> list[str]:
 HF_MEDIA_DOMAINS = ["hf.co", "huggingface.co", "*.hf.co", "*.huggingface.co"]
 
 
+def _fetch_media(url: str, allowed_domains: list[str] | None, max_bytes: int) -> bytes:
+    # Imported here so that the rest of the backend works without the `serve` extra.
+    import httpx2
+    import safehttpx
+
+    hostname = urlparse(url).hostname
+    if allowed_domains is not None and hostname not in allowed_domains:
+        raise ValueError(f"host {hostname!r} is not in --allowed-media-domains {allowed_domains}")
+    # Unless the operator vouches for the host on an allowlist (or, with no allowlist, it is a Hugging Face
+    # host), safehttpx only fetches from public addresses, so a request can't reach the server's own network,
+    # e.g. a cloud metadata endpoint. It connects to the address it checked, so a host whose DNS answer changes
+    # in between (DNS rebinding) can't get around the check. Redirects are not followed, so a public URL can't
+    # send the server to an address on its own network.
+    try:
+        response = safehttpx.get_sync(
+            url,
+            domain_whitelist=HF_MEDIA_DOMAINS if allowed_domains is None else allowed_domains,
+            max_bytes=max_bytes,
+            timeout=DIFFUSERS_REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+    except httpx2.HTTPError as e:
+        raise ValueError(str(e)) from e
+    return response.content
+
+
 def _load_media(
     name: str, value: dict[str, Any], pointer: str, allowed_domains: list[str] | None, max_bytes: int
 ) -> Any:
@@ -85,23 +109,8 @@ def _load_media(
         if "base64" in value:
             content = base64.b64decode(value["base64"], validate=True)
         else:
-            hostname = urlparse(value["url"]).hostname
-            if allowed_domains is not None and hostname not in allowed_domains:
-                raise ValueError(f"host {hostname!r} is not in --allowed-media-domains {allowed_domains}")
-            # Unless the operator vouches for the host on an allowlist (or, with no allowlist, it is a Hugging Face
-            # host), safehttpx only fetches from public addresses, so a request can't reach the server's own network,
-            # e.g. a cloud metadata endpoint. It connects to the address it checked, so a host whose DNS answer changes
-            # in between (DNS rebinding) can't get around the check. Redirects are not followed, so a public URL can't
-            # send the server to an address on its own network.
-            response = safehttpx.get_sync(
-                value["url"],
-                domain_whitelist=HF_MEDIA_DOMAINS if allowed_domains is None else allowed_domains,
-                max_bytes=max_bytes,
-                timeout=DIFFUSERS_REQUEST_TIMEOUT,
-            )
-            response.raise_for_status()
-            content = response.content
-    except (ValueError, OSError, httpx2.HTTPError) as e:
+            content = _fetch_media(value["url"], allowed_domains, max_bytes)
+    except (ValueError, OSError) as e:
         raise GMSError("invalid_request", f"could not read input {name!r}: {e}", pointer) from e
 
     try:

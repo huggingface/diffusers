@@ -28,9 +28,7 @@ import time
 from argparse import ArgumentParser, Namespace
 from types import SimpleNamespace
 
-import httpx2
 import pytest
-import safehttpx
 import torch
 from PIL import Image
 
@@ -41,6 +39,16 @@ from diffusers.commands.serve.manifest import GMSError, Manifest, blocks_signatu
 from diffusers.commands.serve.scheduler import GenerationJob, Scheduler
 from diffusers.modular_pipelines import InputParam, LoopSequentialPipelineBlocks, ModularPipelineBlocks, OutputParam
 
+
+try:
+    import httpx2
+    import safehttpx
+except ImportError:
+    httpx2 = safehttpx = None
+
+requires_safehttpx = pytest.mark.skipif(
+    safehttpx is None, reason="fetching media URLs needs the `diffusers[serve]` extra"
+)
 
 MODEL_ID = "test-org/fake-model"
 WAIT = {"Prefer": "wait=30"}
@@ -381,6 +389,7 @@ class TestServeApp:
         assert (missing.status_code, missing.json()["error"]["code"]) == (404, "not_found")
         assert client.get(artifact["url"]).status_code == 404
 
+    @requires_safehttpx
     def test_media_urls_are_capped_and_not_redirected(self, monkeypatch):
         def respond(request):
             if request.url.path == "/redirect":
@@ -396,6 +405,7 @@ class TestServeApp:
                 _load_media("image", {"type": "image", "url": url}, "/inputs/image", None, max_bytes=8)
             assert error.value.pointer == "/inputs/image", f"{path} should be rejected as a bad input"
 
+    @requires_safehttpx
     @pytest.mark.parametrize(
         "address, allowed_domains, message",
         [
@@ -413,6 +423,7 @@ class TestServeApp:
         with pytest.raises(GMSError, match=message):
             _load_media("image", value, "/inputs/image", allowed_domains, max_bytes=2**20)
 
+    @requires_safehttpx
     def test_allowed_media_domains_are_fetched_without_the_public_address_check(self, monkeypatch):
         image = io.BytesIO()
         Image.new("RGB", (2, 2)).save(image, format="PNG")
@@ -424,6 +435,7 @@ class TestServeApp:
         loaded = _load_media("image", value, "/inputs/image", ["localhost"], max_bytes=2**20)
         assert loaded.size == (2, 2)
 
+    @requires_safehttpx
     @pytest.mark.parametrize(
         "url", ["https://huggingface.co/datasets/org/repo/cat.png", "https://cdn-lfs.hf.co/repos/cat.png"]
     )
@@ -441,6 +453,7 @@ class TestServeApp:
         loaded = _load_media("image", {"type": "image", "url": url}, "/inputs/image", None, max_bytes=2**20)
         assert loaded.size == (2, 2)
 
+    @requires_safehttpx
     def test_hugging_face_hosts_are_not_added_to_an_allowlist(self):
         value = {"type": "image", "url": "https://huggingface.co/datasets/org/repo/cat.png"}
         with pytest.raises(GMSError, match="not in --allowed-media-domains"):
