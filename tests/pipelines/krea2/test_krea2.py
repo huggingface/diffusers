@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
 import torch
 from transformers import Qwen2Tokenizer, Qwen3VLConfig, Qwen3VLModel
 
@@ -22,7 +23,8 @@ from diffusers import (
     Krea2Transformer2DModel,
 )
 
-from ...testing_utils import assert_tensors_close, enable_full_determinism
+from ...models.testing_utils.lora import check_if_lora_correctly_set
+from ...testing_utils import assert_tensors_close, enable_full_determinism, torch_device
 from ..testing_utils import (
     BasePipelineTesterConfig,
     LoraMemoryTesterMixin,
@@ -191,6 +193,66 @@ class TestKrea2PipelineMemory(Krea2PipelineTesterConfig, MemoryTesterMixin):
 
 class TestKrea2PipelineLoRA(Krea2PipelineTesterConfig, LoraTesterMixin):
     """LoRA tests for the Krea 2 pipeline."""
+
+    def test_lora_kohya_module_names(self):
+        # Kohya flattens the original module path with `_`. Every module kind must convert like its dotted name.
+        modules = [
+            "blocks.0.attn.wq",
+            "blocks.0.mlp.gate",
+            "txtfusion.layerwise_blocks.0.attn.wo",
+            "txtfusion.refiner_blocks.0.mlp.down",
+            "txtfusion.projector",
+            "first",
+            "last.linear",
+            "tmlp.0",
+            "tmlp.2",
+            "tproj.1",
+            "txtmlp.1",
+            "txtmlp.3",
+        ]
+        lora = {"lora_A.weight": torch.ones(1, 1), "lora_B.weight": torch.ones(1, 1)}
+        dotted = {f"diffusion_model.{m}.{k}": v for m in modules for k, v in lora.items()}
+        kohya = {f"lora_unet_{m.replace('.', '_')}.{k}": v for m in modules for k, v in lora.items()}
+
+        expected = self.pipeline_class.lora_state_dict(dotted)
+        assert len(expected) == len(dotted)
+        assert self.pipeline_class.lora_state_dict(kohya).keys() == expected.keys()
+
+    @pytest.mark.parametrize(
+        "module, down_name, up_name, alpha",
+        [
+            ("diffusion_model.blocks.0.attn.wq", "lora_A", "lora_B", 2.0),
+            ("diffusion_model.blocks.0.attn.wq", "lora_down", "lora_up", None),
+            ("lora_unet_blocks_0_attn_wq", "lora_down", "lora_up", 2.0),
+        ],
+        ids=["alpha", "lora_down_up", "kohya"],
+    )
+    def test_lora_non_diffusers_formats(self, base_pipe_output, module, down_name, up_name, alpha):
+        # Trainers save Krea 2 LoRAs under the original module names, some with `lora_down`/`lora_up` and `.alpha`.
+        # Each must match the equivalent diffusers-format LoRA, with `alpha / rank` folded into `lora_A`.
+        pipe = self.get_pipeline().to(torch_device)
+        linear = pipe.transformer.transformer_blocks[0].attn.to_q
+        down = torch.randn(self.lora_rank, linear.in_features)
+        up = torch.randn(linear.out_features, self.lora_rank)
+        state_dict = {f"{module}.{down_name}.weight": down, f"{module}.{up_name}.weight": up}
+        scale = 1.0
+        if alpha is not None:
+            state_dict[f"{module}.alpha"] = torch.tensor(alpha)
+            scale = alpha / self.lora_rank
+
+        pipe.load_lora_weights(state_dict)
+        assert check_if_lora_correctly_set(pipe.transformer), "Lora not correctly set in transformer"
+        output_lora = self.run_pipe(pipe)
+        assert not torch.allclose(output_lora, base_pipe_output, atol=1e-3, rtol=1e-3)
+
+        pipe.unload_lora_weights()
+        pipe.load_lora_weights(
+            {
+                "transformer.transformer_blocks.0.attn.to_q.lora_A.weight": down * scale,
+                "transformer.transformer_blocks.0.attn.to_q.lora_B.weight": up,
+            }
+        )
+        assert_tensors_close(output_lora, self.run_pipe(pipe), atol=1e-4, rtol=1e-4)
 
 
 class TestKrea2PipelineLoRAMemory(Krea2PipelineTesterConfig, LoraMemoryTesterMixin):
