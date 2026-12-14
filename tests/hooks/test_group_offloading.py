@@ -21,6 +21,7 @@ import torch
 
 from diffusers import AutoencoderKL
 from diffusers.hooks import HookRegistry, ModelHook
+from diffusers.hooks.group_offloading import _STREAM_PINNED_STAGING
 from diffusers.models import ModelMixin
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from diffusers.utils import logging as diffusers_logging
@@ -228,6 +229,27 @@ class NestedContainer(torch.nn.Module):
         for block in self.blocks:
             x = block(x)
         x = self.norm(x)
+        return x
+
+
+class MixedDtypeBlock(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.half_scale = torch.nn.Parameter(torch.randn(7, dtype=torch.float16))
+        self.linear = torch.nn.Linear(7, 7)
+
+    def forward(self, x):
+        return self.linear(x) * self.half_scale.float()
+
+
+class MixedDtypeModel(ModelMixin):
+    def __init__(self):
+        super().__init__()
+        self.blocks = torch.nn.ModuleList([MixedDtypeBlock() for _ in range(3)])
+
+    def forward(self, x):
+        for block in self.blocks:
+            x = block(x)
         return x
 
 
@@ -575,6 +597,29 @@ class TestGroupOffload:
                 assert torch.allclose(out_ref, out, atol=1e-5), (
                     f"Outputs do not match at iteration {i} for nested parameters."
                 )
+
+    def test_low_cpu_mem_usage_staging_handles_mixed_dtypes_with_odd_sizes(self):
+        # An odd number of fp16 elements followed by fp32 tensors must not misalign the fp32 views.
+        model = MixedDtypeModel().eval()
+        model_ref = MixedDtypeModel().eval()
+        model_ref.load_state_dict(model.state_dict())
+        model_ref.to(torch_device)
+        model.enable_group_offload(
+            torch_device,
+            offload_type="block_level",
+            num_blocks_per_group=1,
+            use_stream=True,
+            record_stream=True,
+            low_cpu_mem_usage=True,
+        )
+        x = torch.randn(2, 7, device=torch_device)
+        with torch.no_grad():
+            for _ in range(2):
+                assert torch.equal(model(x), model_ref(x))
+
+        block_hook = model.blocks[0]._diffusers_hook.get_hook("group_offloading")
+        staging = _STREAM_PINNED_STAGING.get(block_hook.group.stream)
+        assert staging is not None and staging.is_pinned()
 
     def get_autoencoder_kl_config(self, block_out_channels=None, norm_num_groups=None):
         block_out_channels = block_out_channels or [2, 4]
