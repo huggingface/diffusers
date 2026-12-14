@@ -22,14 +22,16 @@ import io
 import json
 import re
 import shlex
+import socket
 import threading
 import time
 from argparse import ArgumentParser, Namespace
 from types import SimpleNamespace
 
+import httpx2
 import pytest
+import safehttpx
 import torch
-from huggingface_hub.utils import httpx
 from PIL import Image
 
 from diffusers.commands.run import _DEFAULT_REMOTE_IMAGE
@@ -382,13 +384,12 @@ class TestServeApp:
     def test_media_urls_are_capped_and_not_redirected(self, monkeypatch):
         def respond(request):
             if request.url.path == "/redirect":
-                return httpx.Response(302, headers={"location": "http://169.254.169.254/"})
-            return httpx.Response(200, content=b"x" * 16)
+                return httpx2.Response(302, headers={"location": "http://169.254.169.254/"})
+            return httpx2.Response(200, content=b"x" * 16)
 
-        client = httpx.Client(transport=httpx.MockTransport(respond))
-        monkeypatch.setattr("diffusers.commands.serve.backends.httpx.stream", client.stream)
-        public = [(None, None, None, "", ("93.184.215.14", 443))]
-        monkeypatch.setattr("diffusers.commands.serve.backends.socket.getaddrinfo", lambda host, port: public)
+        # The host counts as public, and the connection that safehttpx would pin to its address is answered locally.
+        monkeypatch.setattr(safehttpx, "validate_url", lambda hostname: "93.184.215.14")
+        monkeypatch.setattr(safehttpx, "SecureTransport", lambda verified_ip: httpx2.MockTransport(respond))
         for path, message in (("/redirect", "Redirect response"), ("/large", "larger than")):
             with pytest.raises(GMSError, match=message) as error:
                 url = f"https://example.com{path}"
@@ -398,17 +399,30 @@ class TestServeApp:
     @pytest.mark.parametrize(
         "address, allowed_domains, message",
         [
-            ("169.254.169.254", None, "non-public address"),
-            ("127.0.0.1", None, "non-public address"),
+            ("169.254.169.254", None, "failed validation"),
+            ("127.0.0.1", None, "failed validation"),
+            ("100.64.0.1", None, "failed validation"),
             ("93.184.215.14", ["upload.wikimedia.org"], "not in --allowed-media-domains"),
         ],
     )
     def test_media_urls_are_limited_to_public_or_allowed_hosts(self, monkeypatch, address, allowed_domains, message):
-        resolved = [(None, None, None, "", (address, 80))]
-        monkeypatch.setattr("diffusers.commands.serve.backends.socket.getaddrinfo", lambda host, port: resolved)
+        resolved = [(socket.AF_INET, None, None, "", (address, 80))]
+        monkeypatch.setattr(safehttpx.socket, "getaddrinfo", lambda host, port: resolved)
+        monkeypatch.setattr(safehttpx, "resolve_hostname_google", lambda hostname: ())
         value = {"type": "image", "url": "http://media.example/cat.png"}
         with pytest.raises(GMSError, match=message):
             _load_media("image", value, "/inputs/image", allowed_domains, max_bytes=2**20)
+
+    def test_allowed_media_domains_are_fetched_without_the_public_address_check(self, monkeypatch):
+        image = io.BytesIO()
+        Image.new("RGB", (2, 2)).save(image, format="PNG")
+        real_client = httpx2.Client
+        local = httpx2.MockTransport(lambda request: httpx2.Response(200, content=image.getvalue()))
+        # An allowed host is fetched with a plain client, which is answered locally here.
+        monkeypatch.setattr(httpx2, "Client", lambda transport=None: real_client(transport=local))
+        value = {"type": "image", "url": "http://localhost:9000/cat.png"}
+        loaded = _load_media("image", value, "/inputs/image", ["localhost"], max_bytes=2**20)
+        assert loaded.size == (2, 2)
 
     def test_failed_generation_returns_error_envelope(self, serve):
         client, pipeline = serve()

@@ -57,4 +57,5 @@ deps = {
     "flashpack": "flashpack",
     "fastapi": "fastapi",
     "uvicorn": "uvicorn",
+    "safehttpx": "safehttpx>=0.3.0",
 }

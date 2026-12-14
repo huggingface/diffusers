@@ -20,9 +20,7 @@ import base64
 import contextlib
 import inspect
 import io
-import ipaddress
 import mimetypes
-import socket
 import tempfile
 import wave
 from argparse import Namespace
@@ -30,9 +28,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx2
 import numpy as np
+import safehttpx
 import torch
-from huggingface_hub.utils import httpx
 from PIL import Image
 
 from ...modular_pipelines import ModularPipeline, insert_step_callback
@@ -80,33 +79,19 @@ def _load_media(
         if "base64" in value:
             content = base64.b64decode(value["base64"], validate=True)
         else:
-            url = urlparse(value["url"])
-            if allowed_domains is not None:
-                if url.hostname not in allowed_domains:
-                    raise ValueError(f"host {url.hostname!r} is not in --allowed-media-domains {allowed_domains}")
-            else:
-                # Only public addresses are fetched, so a request can't reach the server's own network, e.g. a cloud
-                # metadata endpoint. The operator vouches for the hosts on an allowlist.
-                # TODO(DN6): connect to the address checked here. The fetch resolves the host again, so a host whose
-                # DNS answer changes in between (DNS rebinding) can still reach a private address.
-                default_port = 443 if url.scheme == "https" else 80
-                for info in socket.getaddrinfo(url.hostname, url.port or default_port):
-                    if not ipaddress.ip_address(info[4][0].split("%")[0]).is_global:
-                        raise ValueError(
-                            f"host {url.hostname!r} resolves to the non-public address {info[4][0]}. Pass "
-                            "--allowed-media-domains to fetch from it."
-                        )
-            # Redirects are not followed, so a public URL can't send the server to an address on its own network.
-            with httpx.stream(
-                "GET", value["url"], follow_redirects=False, timeout=DIFFUSERS_REQUEST_TIMEOUT
-            ) as response:
-                response.raise_for_status()
-                content = bytearray()
-                for chunk in response.iter_bytes():
-                    content += chunk
-                    if len(content) > max_bytes:
-                        raise ValueError(f"the download is larger than {max_bytes // 2**20} MB")
-    except (ValueError, OSError, httpx.HTTPError) as e:
+            hostname = urlparse(value["url"]).hostname
+            if allowed_domains is not None and hostname not in allowed_domains:
+                raise ValueError(f"host {hostname!r} is not in --allowed-media-domains {allowed_domains}")
+            # Unless the operator vouches for the host on an allowlist, safehttpx only fetches from public addresses,
+            # so a request can't reach the server's own network, e.g. a cloud metadata endpoint. It connects to the
+            # address it checked, so a host whose DNS answer changes in between (DNS rebinding) can't get around the
+            # check. Redirects are not followed, so a public URL can't send the server to an address on its own network.
+            response = safehttpx.get_sync(
+                value["url"], domain_whitelist=allowed_domains, max_bytes=max_bytes, timeout=DIFFUSERS_REQUEST_TIMEOUT
+            )
+            response.raise_for_status()
+            content = response.content
+    except (ValueError, OSError, httpx2.HTTPError) as e:
         raise GMSError("invalid_request", f"could not read input {name!r}: {e}", pointer) from e
 
     try:
