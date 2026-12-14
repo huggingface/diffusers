@@ -193,6 +193,37 @@ image = pipe(caption, height=1024, width=1024, generator=torch.Generator("cuda")
 image.save("ideogram4_6_upsampled.png")
 ```
 
+## Loading single-file checkpoints
+
+```python
+import torch
+from diffusers import Ideogram46Pipeline, Ideogram46Transformer2DModel
+
+transformer = Ideogram46Transformer2DModel.from_single_file(
+    "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/blob/main/diffusion_models/ideogram_4.6_bf16.safetensors",
+    dtype=torch.bfloat16,
+)
+pipe = Ideogram46Pipeline.from_pretrained(
+    "ideogram-ai/Ideogram-4.6-dev", transformer=transformer, dtype=torch.bfloat16
+).to("cuda")
+```
+
+The INT8 ConvRot checkpoint loads with [`ComfyQuantizationConfig`] (requires `comfy-kitchen`, see
+[Comfy Quantization](../../quantization/comfy)).
+
+```python
+import torch
+from diffusers import ComfyQuantizationConfig, Ideogram46Pipeline, Ideogram46Transformer2DModel
+
+transformer = Ideogram46Transformer2DModel.from_single_file(
+    "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/blob/main/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+    quantization_config=ComfyQuantizationConfig(compute_dtype=torch.bfloat16),
+)
+pipe = Ideogram46Pipeline.from_pretrained(
+    "ideogram-ai/Ideogram-4.6-dev", transformer=transformer, dtype=torch.bfloat16
+).to("cuda")
+```
+
 ## Ideogram46Pipeline
 
 [[autodoc]] Ideogram46Pipeline
