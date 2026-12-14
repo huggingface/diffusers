@@ -494,6 +494,9 @@ class FromOriginalModelMixin:
             model_kwargs = {k: kwargs.get(k) for k in kwargs if k in expected_kwargs or k in optional_kwargs}
             diffusers_model_config.update(model_kwargs)
 
+        if hf_quantizer is not None and hf_quantizer.is_serializable:
+            diffusers_model_config["quantization_config"] = quantization_config
+
         ctx = init_empty_weights if low_cpu_mem_usage else nullcontext
         with ctx():
             model = cls.from_config(diffusers_model_config)
