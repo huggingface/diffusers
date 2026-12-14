@@ -40,7 +40,6 @@ from ...testing_utils import (
     backend_empty_cache,
     is_lora,
     is_torch_compile,
-    is_torch_version,
     require_peft_backend,
     require_peft_version_greater,
     require_torch_accelerator,
@@ -333,11 +332,6 @@ class LoraTesterMixin(BaseModelOutputMixin):
         )
 
     @skip_mps
-    @pytest.mark.xfail(
-        condition=torch.device(torch_device).type == "cpu" and is_torch_version(">=", "2.5"),
-        reason="Test currently fails on CPU and PyTorch 2.5.1 but not on PyTorch 2.4.1.",
-        strict=False,
-    )
     @torch.no_grad()
     def test_lora_fuse_nan(self):
         model = self.model_class(**self.get_init_dict()).to(torch_device)
