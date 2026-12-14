@@ -285,7 +285,9 @@ The server has no authentication and listens on `127.0.0.1`. Before exposing it,
 authenticates requests. With `--remote`, requests already need your Hugging Face token.
 
 The server downloads media inputs given as URLs with [safehttpx](https://github.com/gradio-app/safehttpx). By default
-it only fetches public addresses, up to 256 MB, and doesn't follow redirects. To allow only specific hosts, list them:
+it only fetches public addresses, up to 256 MB, and doesn't follow redirects. Hugging Face hosts (`huggingface.co`,
+`hf.co` and their subdomains) are fetched without the public address check, because they can resolve to internal
+addresses inside Hugging Face infrastructure such as Spaces. To allow only specific hosts, list them:
 
 ```bash
 diffusers serve black-forest-labs/FLUX.2-klein-4B --allowed-media-domains upload.wikimedia.org

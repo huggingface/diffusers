@@ -424,6 +424,28 @@ class TestServeApp:
         loaded = _load_media("image", value, "/inputs/image", ["localhost"], max_bytes=2**20)
         assert loaded.size == (2, 2)
 
+    @pytest.mark.parametrize(
+        "url", ["https://huggingface.co/datasets/org/repo/cat.png", "https://cdn-lfs.hf.co/repos/cat.png"]
+    )
+    def test_hugging_face_hosts_are_fetched_without_the_public_address_check(self, monkeypatch, url):
+        image = io.BytesIO()
+        Image.new("RGB", (2, 2)).save(image, format="PNG")
+        real_client = httpx2.Client
+        local = httpx2.MockTransport(lambda request: httpx2.Response(200, content=image.getvalue()))
+        # The host resolves to an internal address, as it can inside Hugging Face infrastructure. It is fetched
+        # anyway, with a plain client, which is answered locally here.
+        resolved = [(socket.AF_INET, None, None, "", ("10.0.0.1", 443))]
+        monkeypatch.setattr(safehttpx.socket, "getaddrinfo", lambda *args, **kwargs: resolved)
+        monkeypatch.setattr(safehttpx, "resolve_hostname_google", lambda hostname: ())
+        monkeypatch.setattr(httpx2, "Client", lambda transport=None: real_client(transport=local))
+        loaded = _load_media("image", {"type": "image", "url": url}, "/inputs/image", None, max_bytes=2**20)
+        assert loaded.size == (2, 2)
+
+    def test_hugging_face_hosts_are_not_added_to_an_allowlist(self):
+        value = {"type": "image", "url": "https://huggingface.co/datasets/org/repo/cat.png"}
+        with pytest.raises(GMSError, match="not in --allowed-media-domains"):
+            _load_media("image", value, "/inputs/image", ["upload.wikimedia.org"], max_bytes=2**20)
+
     def test_failed_generation_returns_error_envelope(self, serve):
         client, pipeline = serve()
         body = {"model": MODEL_ID, "inputs": {"prompt": "a cat"}}

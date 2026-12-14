@@ -72,6 +72,12 @@ def backend_capabilities(args: Namespace, pipeline_cls: type) -> list[str]:
     return capabilities
 
 
+# Hugging Face hosts are fetched without checking that they resolve to a public address. Inside Hugging Face
+# infrastructure (e.g. on Spaces) they can resolve to internal addresses while still being public, so the check would
+# block them.
+HF_MEDIA_DOMAINS = ["hf.co", "huggingface.co", "*.hf.co", "*.huggingface.co"]
+
+
 def _load_media(
     name: str, value: dict[str, Any], pointer: str, allowed_domains: list[str] | None, max_bytes: int
 ) -> Any:
@@ -82,12 +88,16 @@ def _load_media(
             hostname = urlparse(value["url"]).hostname
             if allowed_domains is not None and hostname not in allowed_domains:
                 raise ValueError(f"host {hostname!r} is not in --allowed-media-domains {allowed_domains}")
-            # Unless the operator vouches for the host on an allowlist, safehttpx only fetches from public addresses,
-            # so a request can't reach the server's own network, e.g. a cloud metadata endpoint. It connects to the
-            # address it checked, so a host whose DNS answer changes in between (DNS rebinding) can't get around the
-            # check. Redirects are not followed, so a public URL can't send the server to an address on its own network.
+            # Unless the operator vouches for the host on an allowlist (or, with no allowlist, it is a Hugging Face
+            # host), safehttpx only fetches from public addresses, so a request can't reach the server's own network,
+            # e.g. a cloud metadata endpoint. It connects to the address it checked, so a host whose DNS answer changes
+            # in between (DNS rebinding) can't get around the check. Redirects are not followed, so a public URL can't
+            # send the server to an address on its own network.
             response = safehttpx.get_sync(
-                value["url"], domain_whitelist=allowed_domains, max_bytes=max_bytes, timeout=DIFFUSERS_REQUEST_TIMEOUT
+                value["url"],
+                domain_whitelist=HF_MEDIA_DOMAINS if allowed_domains is None else allowed_domains,
+                max_bytes=max_bytes,
+                timeout=DIFFUSERS_REQUEST_TIMEOUT,
             )
             response.raise_for_status()
             content = response.content
