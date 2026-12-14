@@ -785,10 +785,10 @@ class Cosmos2_5_PredictBasePipeline(DiffusionPipeline, CosmosLoraLoaderMixin):
                 self._current_timestep = t.cpu().item()
 
                 # NOTE: assumes sigma(t) \in [0, 1]
-                sigma_t = self.scheduler.sigmas[i].expand(batch_size).to(device=device, dtype=torch.float32)
+                sigma_t = self.scheduler.sigmas[i].expand(latents.shape[0]).to(device=device, dtype=torch.float32)
                 if conditional_frame_timestep >= 0:
                     in_timestep = cond_indicator * conditional_frame_timestep + (1 - cond_indicator) * sigma_t.view(
-                        batch_size, 1, 1, 1, 1
+                        -1, 1, 1, 1, 1
                     )
                 else:
                     in_timestep = sigma_t
