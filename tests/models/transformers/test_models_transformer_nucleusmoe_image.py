@@ -127,6 +127,34 @@ class TestNucleusMoEImageTransformer(NucleusMoEImageTransformerTesterConfig, Mod
 
         assert output.sample.shape[1] == inputs["hidden_states"].shape[1]
 
+    def test_moe_output_is_same_across_calls(self):
+        init_dict = {
+            **self.get_init_dict(),
+            "moe_enabled": True,
+            "dense_moe_strategy": "leave_first_block_dense",
+            "num_experts": 4,
+            "moe_intermediate_dim": 32,
+            "capacity_factors": [0, 2],
+        }
+        model = self.model_class(**init_dict)
+        # The checkpoint normally supplies these two `torch.empty` parameters.
+        experts = model.transformer_blocks[1].img_mlp.experts
+        torch.nn.init.normal_(experts.gate_up_proj, std=0.1)
+        torch.nn.init.normal_(experts.down_proj, std=0.1)
+        model.to(torch_device).eval()
+        inputs = self.get_dummy_inputs()
+
+        # Deterministic mode makes `scatter_add` repeatable, so turn it off to check the order of the layer's own sums.
+        torch.use_deterministic_algorithms(False)
+        try:
+            with torch.no_grad():
+                outputs = [model(**inputs).sample for _ in range(5)]
+        finally:
+            torch.use_deterministic_algorithms(True)
+
+        for output in outputs[1:]:
+            assert torch.equal(output, outputs[0])
+
 
 class TestNucleusMoEImageTransformerMemory(NucleusMoEImageTransformerTesterConfig, MemoryTesterMixin):
     """Memory optimization tests for NucleusMoE Image Transformer."""
