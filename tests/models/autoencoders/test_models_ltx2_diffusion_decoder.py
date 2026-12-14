@@ -229,7 +229,11 @@ class TestLTX2VideoDiffusionDecoderModelNattenProcessor(LTX2VideoDiffusionDecode
 
         # One shared instance swaps every attention module: the decoder's attention is homogeneous, with
         # per-stage differences (the kernel size) living on the module rather than the processor.
-        model.set_attn_processor(LTX2VideoVaeNeighborhoodNattenProcessor())
+        try:
+            processor = LTX2VideoVaeNeighborhoodNattenProcessor()
+        except FileNotFoundError as e:
+            pytest.skip(f"`shi-labs/natten` kernel unavailable in this environment: {e}")
+        model.set_attn_processor(processor)
         processors = model.attn_processors
         assert processors and all(
             isinstance(processor, LTX2VideoVaeNeighborhoodNattenProcessor) for processor in processors.values()
