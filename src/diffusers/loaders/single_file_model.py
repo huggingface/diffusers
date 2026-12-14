@@ -43,6 +43,7 @@ from .single_file_utils import (
     convert_flux_transformer_checkpoint_to_diffusers,
     convert_hidream_transformer_to_diffusers,
     convert_hunyuan_video_transformer_to_diffusers,
+    convert_ideogram46_transformer_checkpoint_to_diffusers,
     convert_krea2_transformer_checkpoint_to_diffusers,
     convert_ldm_unet_checkpoint,
     convert_ldm_vae_checkpoint,
@@ -203,6 +204,10 @@ SINGLE_FILE_LOADABLE_CLASSES = {
     },
     "Krea2Transformer2DModel": {
         "checkpoint_mapping_fn": convert_krea2_transformer_checkpoint_to_diffusers,
+        "default_subfolder": "transformer",
+    },
+    "Ideogram46Transformer2DModel": {
+        "checkpoint_mapping_fn": convert_ideogram46_transformer_checkpoint_to_diffusers,
         "default_subfolder": "transformer",
     },
     "Flux2Transformer2DModel": {
