@@ -53,6 +53,7 @@ from .common import BaseModelOutputMixin, cast_inputs_to_dtype
 
 if is_peft_available():
     from peft import LoraConfig
+    from peft.tuners.lora import Linear as LoraLinear
     from peft.tuners.tuners_utils import BaseTunerLayer
     from peft.utils import get_peft_model_state_dict
 
@@ -240,6 +241,48 @@ class LoraTesterMixin(BaseModelOutputMixin):
         with pytest.raises(TypeError) as exc_info:
             model.load_lora_adapter(tmp_path, prefix=None, use_safetensors=True)
         assert "`LoraConfig` class could not be instantiated" in str(exc_info.value)
+
+    @pytest.mark.parametrize("megatron_requested", [True, False])
+    def test_lora_adapter_metadata_megatron_fields_are_ignored(self, tmp_path, megatron_requested):
+        init_dict = self.get_init_dict()
+        model = self.model_class(**init_dict).to(torch_device)
+
+        denoiser_lora_config = LoraConfig(
+            r=4,
+            lora_alpha=4,
+            target_modules=["to_q", "to_k", "to_v", "to_out.0"],
+            init_lora_weights=False,
+            use_dora=False,
+        )
+        model.add_adapter(denoiser_lora_config)
+        model.save_lora_adapter(tmp_path)
+        model_file = os.path.join(tmp_path, "pytorch_lora_weights.safetensors")
+
+        # A saved adapter always carries the Megatron fields with their defaults. Make the metadata request Megatron
+        # layers, which would make peft import the module named by `megatron_core`.
+        lora_adapter_metadata = denoiser_lora_config.to_dict()
+        if megatron_requested:
+            lora_adapter_metadata.update(megatron_core="megatron.core", megatron_config={"params_dtype": "float32"})
+        for key, value in lora_adapter_metadata.items():
+            if isinstance(value, set):
+                lora_adapter_metadata[key] = list(value)
+        metadata = {"format": "pt", LORA_ADAPTER_METADATA_KEY: json.dumps(lora_adapter_metadata, sort_keys=True)}
+        safetensors.torch.save_file(safetensors.torch.load_file(model_file), model_file, metadata=metadata)
+
+        model.unload_lora()
+        logger = logging.get_logger("diffusers.utils.peft_utils")
+        logger.setLevel(logging.WARNING)
+        with CaptureLogger(logger) as cap_logger:
+            model.load_lora_adapter(tmp_path, prefix=None, use_safetensors=True)
+
+        loaded_config = model.peft_config["default_0"]
+        assert loaded_config.megatron_config is None
+        assert loaded_config.megatron_core == LoraConfig().megatron_core
+        assert ("Ignoring `megatron_config`" in cap_logger.out) == megatron_requested
+
+        lora_layers = [module for module in model.modules() if isinstance(module, BaseTunerLayer)]
+        assert lora_layers, "LoRA layers not set correctly"
+        assert all(isinstance(module, LoraLinear) for module in lora_layers)
 
     def _flatten_output(self, output):
         # Some models (e.g. Z-Image) return a list of per-sample tensors — flatten so the tensor comparisons in
