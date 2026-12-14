@@ -406,7 +406,11 @@ class PipelineTesterMixin(BasePipelineOutputMixin):
             assert len(output[0]) == batch_size
 
     def test_inference_batch_single_identical(
-        self, batch_size=2, expected_max_diff=1e-4, additional_params_copy_to_batched_inputs=["num_inference_steps"]
+        self,
+        batch_size=2,
+        expected_max_diff=1e-4,
+        additional_params_copy_to_batched_inputs=["num_inference_steps"],
+        num_copies_arg="num_images_per_prompt",
     ):
         pipe = self.get_pipeline().to(torch_device)
         inputs = self.get_dummy_inputs()
@@ -428,10 +432,10 @@ class PipelineTesterMixin(BasePipelineOutputMixin):
             batched_inputs[arg] = inputs[arg]
 
         # Each (prompt, copy) owns its generator, in sample-major output order.
-        supports_copies = "num_images_per_prompt" in inspect.signature(pipe.__call__).parameters
+        supports_copies = num_copies_arg is not None and num_copies_arg in inspect.signature(pipe.__call__).parameters
         copies = 2 if supports_copies else 1
         if supports_copies:
-            batched_inputs["num_images_per_prompt"] = copies
+            batched_inputs[num_copies_arg] = copies
         if "generator" in inputs:
             batched_inputs["generator"] = [self.get_generator(i) for i in range(batch_size * copies)]
         output_batch = pipe(**batched_inputs)[0]
@@ -442,7 +446,7 @@ class PipelineTesterMixin(BasePipelineOutputMixin):
                 if prompt_values is not None:
                     single_inputs["prompt"] = prompt_values[sample]
                 if supports_copies:
-                    single_inputs["num_images_per_prompt"] = 1
+                    single_inputs[num_copies_arg] = 1
                 if "generator" in inputs:
                     single_inputs["generator"] = self.get_generator(sample * copies + copy_index)
                 output = pipe(**single_inputs)[0]
