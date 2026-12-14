@@ -32,6 +32,7 @@ else:
         "PipelineState",
         "BlockState",
     ]
+    _import_structure["step_callback"] = ["insert_step_callback"]
     _import_structure["modular_pipeline_utils"] = [
         "ComponentSpec",
         "ConfigSpec",
@@ -90,6 +91,10 @@ else:
     _import_structure["ideogram4"] = [
         "Ideogram4AutoBlocks",
         "Ideogram4ModularPipeline",
+    ]
+    _import_structure["ideogram4_6"] = [
+        "Ideogram46AutoBlocks",
+        "Ideogram46ModularPipeline",
     ]
     _import_structure["kandinsky_s2v"] = [
         "KandinskyS2VAutoBlocks",
@@ -234,6 +239,10 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             Ideogram4AutoBlocks,
             Ideogram4ModularPipeline,
         )
+        from .ideogram4_6 import (
+            Ideogram46AutoBlocks,
+            Ideogram46ModularPipeline,
+        )
         from .kandinsky_s2v import (
             KandinskyS2VAutoBlocks,
             KandinskyS2VDistilledAutoBlocks,
@@ -302,6 +311,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         )
         from .stable_diffusion_3 import StableDiffusion3AutoBlocks, StableDiffusion3ModularPipeline
         from .stable_diffusion_xl import StableDiffusionXLAutoBlocks, StableDiffusionXLModularPipeline
+        from .step_callback import insert_step_callback
         from .wan import (
             Wan22Blocks,
             Wan22Image2VideoBlocks,
