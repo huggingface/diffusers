@@ -432,7 +432,14 @@ class PipelineTesterMixin(BasePipelineOutputMixin):
             batched_inputs[arg] = inputs[arg]
 
         # Each (prompt, copy) owns its generator, in sample-major output order.
-        supports_copies = num_copies_arg is not None and num_copies_arg in inspect.signature(pipe.__call__).parameters
+        call_params = inspect.signature(pipe.__call__).parameters
+        if (
+            num_copies_arg == "num_images_per_prompt"
+            and num_copies_arg not in call_params
+            and "num_videos_per_prompt" in call_params
+        ):
+            num_copies_arg = "num_videos_per_prompt"
+        supports_copies = num_copies_arg is not None and num_copies_arg in call_params
         copies = 2 if supports_copies else 1
         if supports_copies:
             batched_inputs[num_copies_arg] = copies

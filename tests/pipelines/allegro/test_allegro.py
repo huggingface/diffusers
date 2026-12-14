@@ -159,7 +159,9 @@ class TestAllegroPipeline(AllegroPipelineTesterConfig, PipelineTesterMixin):
         assert generated_video.shape == self.output_shape
 
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-3):
-        super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+        super().test_inference_batch_single_identical(
+            batch_size=batch_size, expected_max_diff=expected_max_diff, num_copies_arg=None
+        )
 
 
 class TestAllegroPipelineMemory(AllegroPipelineTesterConfig, MemoryTesterMixin):

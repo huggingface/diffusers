@@ -138,7 +138,7 @@ class TestCogVideoXFunControlPipeline(CogVideoXFunControlPipelineTesterConfig, P
         assert_tensors_close(generated_slice, expected_slice, atol=1e-3)
 
     def test_inference_batch_single_identical(self):
-        super().test_inference_batch_single_identical(batch_size=2, expected_max_diff=1e-3)
+        super().test_inference_batch_single_identical(batch_size=2, expected_max_diff=1e-3, num_copies_arg=None)
 
     def test_vae_tiling(self, expected_diff_max: float = 0.5):
         # NOTE(aryan): This requires a higher expected_max_diff than other CogVideoX pipelines
