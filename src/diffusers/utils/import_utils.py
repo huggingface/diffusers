@@ -962,6 +962,22 @@ def is_xformers_version(operation: str, version: str):
 
 
 @cache
+def is_comfy_kitchen_version(operation: str, version: str):
+    """
+    Compares the current comfy-kitchen version to a given reference with an operation.
+
+    Args:
+        operation (`str`):
+            A string representation of an operator, such as `">"` or `"<="`
+        version (`str`):
+            A version string
+    """
+    if not _comfy_kitchen_available:
+        return False
+    return compare_versions(parse(_comfy_kitchen_version), operation, version)
+
+
+@cache
 def is_sageattention_version(operation: str, version: str):
     """
     Compares the current sageattention version to a given reference with an operation.
