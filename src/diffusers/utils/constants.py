@@ -60,6 +60,12 @@ DIFFUSERS_TRUST_REMOTE_KERNELS = (
     and not DIFFUSERS_DISABLE_REMOTE_CODE
 )
 
+
+def use_real_rope() -> bool:
+    """Return whether real-valued RoPE is enabled via the `DIFFUSERS_USE_REAL_ROPE` environment variable."""
+    return os.getenv("DIFFUSERS_USE_REAL_ROPE", "false").upper() in ENV_VARS_TRUE_VALUES
+
+
 USE_PEFT_BACKEND = is_peft_available() and is_transformers_available()
 
 
