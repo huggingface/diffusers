@@ -13,6 +13,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import warnings
+
 import pytest
 import torch
 from torch.nn.attention.flex_attention import create_mask
@@ -218,6 +220,54 @@ class TestQwenImage21Transformer(QwenImage21TransformerTesterConfig, ModelTester
                 outputs.append(model(**inputs, kv_cache=kv_cache, kv_cache_mode="cached", return_dict=False)[0])
 
         torch.testing.assert_close(outputs[0], outputs[1])
+
+    @torch.no_grad()
+    def test_real_rope_env_var(self, monkeypatch):
+        init_dict = self.get_init_dict()
+        inputs = self.get_dummy_inputs()
+        image_pad_mask = torch.repeat_interleave(inputs["img_mask"][0], torch.where(inputs["img_mask"][0], 4, 1))
+
+        monkeypatch.delenv("DIFFUSERS_USE_REAL_ROPE", raising=False)
+        torch.manual_seed(0)
+        model = self.model_class(**init_dict).to(torch_device).eval()
+        assert all(f.is_complex() for f in model.pos_embed.freqs)
+        freqs_complex = model.pos_embed(inputs["img_shapes"][0], image_pad_mask, device=torch_device)
+        assert freqs_complex.is_complex()
+        out_complex = model(**inputs).sample
+
+        monkeypatch.setenv("DIFFUSERS_USE_REAL_ROPE", "1")
+        freqs_real = model.pos_embed(inputs["img_shapes"][0], image_pad_mask, device=torch_device)
+        assert not freqs_real.is_complex()
+        out_real = model(**inputs).sample
+        torch.testing.assert_close(out_real, out_complex, atol=1e-5, rtol=1e-5)
+
+        torch.manual_seed(0)
+        model_fresh = self.model_class(**init_dict).to(torch_device).eval()
+        assert all(not f.is_complex() for f in model_fresh.pos_embed.freqs)
+        out_real_fresh = model_fresh(**inputs).sample
+        torch.testing.assert_close(out_real_fresh, out_complex, atol=1e-5, rtol=1e-5)
+
+    @pytest.mark.skipif(not hasattr(torch, "compile"), reason="torch.compile is unavailable")
+    @torch.no_grad()
+    def test_real_rope_torch_compile_no_complex_warning(self, monkeypatch):
+        monkeypatch.setenv("DIFFUSERS_USE_REAL_ROPE", "1")
+        torch._dynamo.reset()
+
+        model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
+        inputs = self.get_dummy_inputs()
+        out_eager = model(**inputs).sample
+
+        compiled = torch.compile(model)
+        with (
+            torch._inductor.utils.fresh_inductor_cache(),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            out_compiled = compiled(**inputs).sample
+
+        complex_warnings = [str(w.message) for w in caught if "complex" in str(w.message).lower()]
+        assert not complex_warnings, f"Unexpected complex-op warnings under torch.compile: {complex_warnings}"
+        torch.testing.assert_close(out_compiled, out_eager, atol=1e-4, rtol=1e-4)
 
 
 class TestQwenImage21BlockCausalMask:

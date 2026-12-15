@@ -22,6 +22,7 @@ import torch.nn.functional as F
 from ...configuration_utils import ConfigMixin, register_to_config
 from ...loaders import FromOriginalModelMixin, PeftAdapterMixin
 from ...utils import logging
+from ...utils.constants import use_real_rope
 from ...utils.peft_utils import apply_lora_scale
 from ...utils.torch_utils import maybe_allow_in_graph
 from ..attention import AttentionMixin, AttentionModuleMixin
@@ -106,6 +107,19 @@ def apply_rotary_emb_qwen(
         tuple[torch.Tensor, torch.Tensor]: tuple of modified query tensor and key tensor with rotary embeddings.
     """
     if use_real:
+        if isinstance(freqs_cis, torch.Tensor):
+            cos, sin = freqs_cis.unflatten(-1, (-1, 2)).unbind(-1)  # [S, D//2]
+            cos = cos.unsqueeze(1).to(x.device)
+            sin = sin.unsqueeze(1).to(x.device)
+            x_real, x_imag = x.reshape(*x.shape[:-1], -1, 2).unbind(-1)  # [B, S, H, D//2]
+
+            # cast `cos`/`sin` to at least float32 so that input is promoted to float32 inside the multiplication
+            compute_dtype = torch.promote_types(torch.float32, cos.dtype)
+            cos, sin = cos.to(compute_dtype), sin.to(compute_dtype)
+            out_real = x_real * cos - x_imag * sin
+            out_imag = x_real * sin + x_imag * cos
+            return torch.stack([out_real, out_imag], dim=-1).flatten(3).to(x.dtype)
+
         cos, sin = freqs_cis  # [S, D]
         cos = cos[None, None]
         sin = sin[None, None]
@@ -351,8 +365,9 @@ def _qwenimage21_prepare_qkv(
     key = attn.norm_k(key).to(value.dtype)
 
     if rotary_emb is not None:
-        query = apply_rotary_emb_qwen(query, rotary_emb, use_real=False)
-        key = apply_rotary_emb_qwen(key, rotary_emb, use_real=False)
+        use_real = not rotary_emb.is_complex()
+        query = apply_rotary_emb_qwen(query, rotary_emb, use_real=use_real)
+        key = apply_rotary_emb_qwen(key, rotary_emb, use_real=use_real)
 
     if layer_cache is not None:
         if kv_cache_mode == "extract" and cache_write_slice is not None:
@@ -668,22 +683,36 @@ class QwenImage21Rope(nn.Module):
         super().__init__()
         self.theta = theta
         self.axes_dim = axes_dim
+        self.freqs = self._build_freqs(use_real=use_real_rope())
 
+    def _build_freqs(self, use_real: bool = False) -> list[torch.Tensor]:
         pos_index = torch.arange(8192)
         neg_index = torch.arange(1024).flip(0) * -1 - 1
-        self.freqs = [
-            torch.cat([self.rope_params(pos_index, dim, theta), self.rope_params(neg_index, dim, theta)], dim=0)
-            for dim in axes_dim
+        return [
+            torch.cat(
+                [
+                    self.rope_params(pos_index, dim, self.theta, use_real=use_real),
+                    self.rope_params(neg_index, dim, self.theta, use_real=use_real),
+                ],
+                dim=0,
+            )
+            for dim in self.axes_dim
         ]
 
-    def rope_params(self, index: torch.Tensor, dim: int, theta: int = 10000) -> torch.Tensor:
+    def rope_params(self, index: torch.Tensor, dim: int, theta: int = 10000, use_real: bool = False) -> torch.Tensor:
         freqs = torch.outer(index, 1.0 / torch.pow(theta, torch.arange(0, dim, 2).to(torch.float32).div(dim)))
+        if use_real:
+            return torch.stack([torch.cos(freqs), torch.sin(freqs)], dim=-1).flatten(-2)
         return torch.polar(torch.ones_like(freqs), freqs)
 
     def forward(
         self, img_shapes: list[tuple[int, int, int]], image_pad_mask: torch.Tensor, device: torch.device
     ) -> torch.Tensor:
-        self.freqs = [freq.to(device) for freq in self.freqs]
+        real_rope = use_real_rope()
+        if self.freqs[0].is_complex() == real_rope:
+            self.freqs = self._build_freqs(use_real=real_rope)
+        if self.freqs[0].device != device:
+            self.freqs = [freq.to(device) for freq in self.freqs]
 
         frame_index, height_index, width_index = [], [], []
         image_height_index, image_width_index = [], []

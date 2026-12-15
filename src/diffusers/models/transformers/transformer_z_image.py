@@ -26,6 +26,7 @@ from ...models.attention_processor import Attention
 from ...models.modeling_utils import ModelMixin
 from ...models.normalization import RMSNorm
 from ...utils import apply_lora_scale
+from ...utils.constants import use_real_rope
 from ...utils.torch_utils import maybe_allow_in_graph
 from ..attention_dispatch import dispatch_attention_fn
 from ..modeling_outputs import Transformer2DModelOutput
@@ -114,6 +115,17 @@ class ZSingleStreamAttnProcessor:
         # Apply RoPE
         def apply_rotary_emb(x_in: torch.Tensor, freqs_cis: torch.Tensor) -> torch.Tensor:
             with torch.amp.autocast(x_in.device.type, enabled=False):
+                if not freqs_cis.is_complex():
+                    cos, sin = freqs_cis.unflatten(-1, (-1, 2)).unbind(-1)
+                    cos = cos.unsqueeze(2)
+                    sin = sin.unsqueeze(2)
+                    x_real, x_imag = x_in.reshape(*x_in.shape[:-1], -1, 2).unbind(-1)
+                    # cast `cos`/`sin` to at least float32 so that input is promoted to float32 inside the multiplication
+                    compute_dtype = torch.promote_types(torch.float32, cos.dtype)
+                    cos, sin = cos.to(compute_dtype), sin.to(compute_dtype)
+                    out_real = x_real * cos - x_imag * sin
+                    out_imag = x_real * sin + x_imag * cos
+                    return torch.stack([out_real, out_imag], dim=-1).flatten(3).type_as(x_in)
                 x = torch.view_as_complex(x_in.float().reshape(*x_in.shape[:-1], -1, 2))
                 freqs_cis = freqs_cis.unsqueeze(2)
                 x_out = torch.view_as_real(x * freqs_cis).flatten(3)
@@ -326,14 +338,17 @@ class RopeEmbedder:
         self.freqs_cis = None
 
     @staticmethod
-    def precompute_freqs_cis(dim: list[int], end: list[int], theta: float = 256.0):
+    def precompute_freqs_cis(dim: list[int], end: list[int], theta: float = 256.0, use_real: bool = False):
         with torch.device("cpu"):
             freqs_cis = []
             for i, (d, e) in enumerate(zip(dim, end)):
                 freqs = 1.0 / (theta ** (torch.arange(0, d, 2, dtype=torch.float64, device="cpu") / d))
                 timestep = torch.arange(e, device=freqs.device, dtype=torch.float64)
                 freqs = torch.outer(timestep, freqs).float()
-                freqs_cis_i = torch.polar(torch.ones_like(freqs), freqs).to(torch.complex64)  # complex64
+                if use_real:
+                    freqs_cis_i = torch.stack([torch.cos(freqs), torch.sin(freqs)], dim=-1).flatten(-2)
+                else:
+                    freqs_cis_i = torch.polar(torch.ones_like(freqs), freqs).to(torch.complex64)  # complex64
                 freqs_cis.append(freqs_cis_i)
 
             return freqs_cis
@@ -342,9 +357,12 @@ class RopeEmbedder:
         assert ids.ndim == 2
         assert ids.shape[-1] == len(self.axes_dims)
         device = ids.device
+        real_rope = use_real_rope()
 
-        if self.freqs_cis is None:
-            self.freqs_cis = self.precompute_freqs_cis(self.axes_dims, self.axes_lens, theta=self.theta)
+        if self.freqs_cis is None or self.freqs_cis[0].is_complex() == real_rope:
+            self.freqs_cis = self.precompute_freqs_cis(
+                self.axes_dims, self.axes_lens, theta=self.theta, use_real=real_rope
+            )
             self.freqs_cis = [freqs_cis.to(device) for freqs_cis in self.freqs_cis]
         else:
             # Ensure freqs_cis are on the same device as ids

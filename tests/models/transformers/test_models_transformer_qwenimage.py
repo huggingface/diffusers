@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import warnings
+
 import pytest
 import torch
 
@@ -236,6 +238,93 @@ class TestQwenImageTransformer(QwenImageTransformerTesterConfig, ModelTesterMixi
             )
 
         assert output.sample.shape[1] == hidden_states.shape[1]
+
+    @torch.no_grad()
+    def test_real_rope_env_var(self, monkeypatch):
+        init_dict = self.get_init_dict()
+        inputs = self.get_dummy_inputs()
+
+        monkeypatch.delenv("DIFFUSERS_USE_REAL_ROPE", raising=False)
+        torch.manual_seed(0)
+        model = self.model_class(**init_dict).to(torch_device).eval()
+        assert model.pos_embed.pos_freqs.is_complex()
+        img_freqs, txt_freqs = model.pos_embed(
+            inputs["img_shapes"], max_txt_seq_len=inputs["encoder_hidden_states"].shape[1], device=torch_device
+        )
+        assert img_freqs.is_complex() and txt_freqs.is_complex()
+        out_complex = model(**inputs).sample
+
+        monkeypatch.setenv("DIFFUSERS_USE_REAL_ROPE", "1")
+        img_freqs_real, txt_freqs_real = model.pos_embed(
+            inputs["img_shapes"], max_txt_seq_len=inputs["encoder_hidden_states"].shape[1], device=torch_device
+        )
+        assert not img_freqs_real.is_complex() and not txt_freqs_real.is_complex()
+        out_real = model(**inputs).sample
+        torch.testing.assert_close(out_real, out_complex, atol=1e-5, rtol=1e-5)
+
+        torch.manual_seed(0)
+        model_fresh = self.model_class(**init_dict).to(torch_device).eval()
+        assert not model_fresh.pos_embed.pos_freqs.is_complex()
+        out_real_fresh = model_fresh(**inputs).sample
+        torch.testing.assert_close(out_real_fresh, out_complex, atol=1e-5, rtol=1e-5)
+
+    @torch.no_grad()
+    def test_layered_real_rope_env_var(self, monkeypatch):
+        init_dict = {
+            **self.get_init_dict(),
+            "use_layer3d_rope": True,
+            "use_additional_t_cond": True,
+        }
+        batch_size, text_seq_len, img_h, img_w = 1, 8, 4, 4
+        inputs = {
+            "hidden_states": randn_tensor(
+                (batch_size, 2 * img_h * img_w, 16), generator=self.generator, device=torch_device
+            ),
+            "encoder_hidden_states": randn_tensor(
+                (batch_size, text_seq_len, 16), generator=self.generator, device=torch_device
+            ),
+            "encoder_hidden_states_mask": torch.ones((batch_size, text_seq_len), device=torch_device),
+            "timestep": torch.tensor([1.0], device=torch_device),
+            "img_shapes": [[(1, img_h, img_w), (1, img_h, img_w)]],
+            "additional_t_cond": torch.tensor([0], dtype=torch.long, device=torch_device),
+        }
+
+        monkeypatch.delenv("DIFFUSERS_USE_REAL_ROPE", raising=False)
+        torch.manual_seed(0)
+        model = self.model_class(**init_dict).to(torch_device).eval()
+        img_freqs, txt_freqs = model.pos_embed(inputs["img_shapes"], max_txt_seq_len=text_seq_len, device=torch_device)
+        assert img_freqs.is_complex() and txt_freqs.is_complex()
+        out_complex = model(**inputs).sample
+
+        monkeypatch.setenv("DIFFUSERS_USE_REAL_ROPE", "1")
+        img_freqs_real, txt_freqs_real = model.pos_embed(
+            inputs["img_shapes"], max_txt_seq_len=text_seq_len, device=torch_device
+        )
+        assert not img_freqs_real.is_complex() and not txt_freqs_real.is_complex()
+        out_real = model(**inputs).sample
+        torch.testing.assert_close(out_real, out_complex, atol=1e-5, rtol=1e-5)
+
+    @pytest.mark.skipif(not hasattr(torch, "compile"), reason="torch.compile is unavailable")
+    @torch.no_grad()
+    def test_real_rope_torch_compile_no_complex_warning(self, monkeypatch):
+        monkeypatch.setenv("DIFFUSERS_USE_REAL_ROPE", "1")
+        torch._dynamo.reset()
+
+        model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
+        inputs = self.get_dummy_inputs()
+        out_eager = model(**inputs).sample
+
+        compiled = torch.compile(model, fullgraph=True)
+        with (
+            torch._inductor.utils.fresh_inductor_cache(),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            out_compiled = compiled(**inputs).sample
+
+        complex_warnings = [str(w.message) for w in caught if "complex" in str(w.message).lower()]
+        assert not complex_warnings, f"Unexpected complex-op warnings under torch.compile: {complex_warnings}"
+        torch.testing.assert_close(out_compiled, out_eager, atol=1e-4, rtol=1e-4)
 
 
 class TestQwenImageTransformerMemory(QwenImageTransformerTesterConfig, MemoryTesterMixin):
