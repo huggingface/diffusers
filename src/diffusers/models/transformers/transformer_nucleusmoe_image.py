@@ -58,6 +58,19 @@ def _apply_rotary_emb_nucleus(
         tuple[torch.Tensor, torch.Tensor]: tuple of modified query tensor and key tensor with rotary embeddings.
     """
     if use_real:
+        if isinstance(freqs_cis, torch.Tensor):
+            cos, sin = freqs_cis.unflatten(-1, (-1, 2)).unbind(-1)  # [S, D//2]
+            cos = cos.unsqueeze(1).to(x.device)
+            sin = sin.unsqueeze(1).to(x.device)
+            x_real, x_imag = x.reshape(*x.shape[:-1], -1, 2).unbind(-1)  # [B, S, H, D//2]
+
+            # cast `cos`/`sin` to at least float32 so that input is promoted to float32 inside the multiplication
+            compute_dtype = torch.promote_types(torch.float32, cos.dtype)
+            cos, sin = cos.to(compute_dtype), sin.to(compute_dtype)
+            out_real = x_real * cos - x_imag * sin
+            out_imag = x_real * sin + x_imag * cos
+            return torch.stack([out_real, out_imag], dim=-1).flatten(3).to(x.dtype)
+
         cos, sin = freqs_cis  # [S, D]
         cos = cos[None, None]
         sin = sin[None, None]
