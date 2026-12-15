@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import PIL.Image
+import pytest
 import torch
 from transformers import Qwen2_5_VLConfig, Qwen2_5_VLForConditionalGeneration, Qwen2Tokenizer
 
@@ -156,6 +158,89 @@ class TestCosmos2_5_PredictPipeline(
 
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+
+    def test_conditioning_num_videos_per_prompt_with_generator_list(self):
+        pipe = self.get_pipeline()
+        pipe.set_progress_bar_config(disable=True)
+        num_videos_per_prompt = 2
+
+        # Image conditioning with num_videos_per_prompt > 1 and generator list
+        image = PIL.Image.new("RGB", (32, 32), color=(64, 128, 192))
+        image_singles = []
+        for idx in range(num_videos_per_prompt):
+            inputs = self.get_dummy_inputs()
+            inputs.update(image=image, generator=self.get_generator(idx))
+            image_singles.append(pipe(**inputs).frames[0])
+        expected_image = torch.stack(image_singles)
+
+        image_batched_inputs = self.get_dummy_inputs()
+        image_batched_inputs.update(
+            image=image,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(num_videos_per_prompt)],
+        )
+        image_batched = pipe(**image_batched_inputs).frames
+        assert image_batched.shape == (num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(image_batched).all()
+        torch.testing.assert_close(image_batched, expected_image, atol=1e-2, rtol=1e-2)
+
+        # Video conditioning (single latent frame) with num_videos_per_prompt > 1 and generator list
+        video = [PIL.Image.new("RGB", (32, 32), color=(i * 40, 80, 160)) for i in range(3)]
+        video_singles = []
+        for idx in range(num_videos_per_prompt):
+            inputs = self.get_dummy_inputs()
+            inputs.update(video=video, num_latent_conditional_frames=1, generator=self.get_generator(idx))
+            video_singles.append(pipe(**inputs).frames[0])
+        expected_video = torch.stack(video_singles)
+
+        video_batched_inputs = self.get_dummy_inputs()
+        video_batched_inputs.update(
+            video=video,
+            num_latent_conditional_frames=1,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(num_videos_per_prompt)],
+        )
+        video_batched = pipe(**video_batched_inputs).frames
+        assert video_batched.shape == (num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(video_batched).all()
+        torch.testing.assert_close(video_batched, expected_video, atol=1e-2, rtol=1e-2)
+
+        # Video conditioning (2 latent conditional frames) with num_videos_per_prompt > 1 and generator list
+        video_5 = [PIL.Image.new("RGB", (32, 32), color=(i * 40, 80, 160)) for i in range(5)]
+        video_5_singles = []
+        for idx in range(num_videos_per_prompt):
+            inputs = self.get_dummy_inputs()
+            inputs.update(
+                video=video_5,
+                num_frames=5,
+                num_latent_conditional_frames=2,
+                generator=self.get_generator(idx),
+            )
+            video_5_singles.append(pipe(**inputs).frames[0])
+        expected_video_5 = torch.stack(video_5_singles)
+
+        video_5_batched_inputs = self.get_dummy_inputs()
+        video_5_batched_inputs.update(
+            video=video_5,
+            num_frames=5,
+            num_latent_conditional_frames=2,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(num_videos_per_prompt)],
+        )
+        video_5_batched = pipe(**video_5_batched_inputs).frames
+        assert video_5_batched.shape == (num_videos_per_prompt, 5, 3, 32, 32)
+        assert torch.isfinite(video_5_batched).all()
+        torch.testing.assert_close(video_5_batched, expected_video_5, atol=1e-2, rtol=1e-2)
+
+        # Generator list length validation must still reject mismatched lengths
+        bad_inputs = self.get_dummy_inputs()
+        bad_inputs.update(
+            image=image,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(0)],
+        )
+        with pytest.raises(ValueError, match="Make sure the batch size matches the length of the generators"):
+            pipe(**bad_inputs)
 
 
 class TestCosmos2_5_PredictPipelineMemory(Cosmos2_5_PredictPipelineTesterConfig, MemoryTesterMixin):
