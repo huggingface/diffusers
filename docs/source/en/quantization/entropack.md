@@ -110,7 +110,7 @@ pipe = ZImagePipeline.from_pretrained(
     "Tongyi-MAI/Z-Image-Turbo",
     quantization_config=quantization_config,
     torch_dtype=torch.bfloat16,
-    device_map="cuda",  # or "mps", "xpu", "cpu"
+    device_map="cuda",
 )
 image = pipe(
     prompt="A cat holding a sign that says hello world",
@@ -127,7 +127,7 @@ pipe = ZImagePipeline.from_pretrained(
     quantization_config=quantization_config,
     torch_dtype=torch.bfloat16,
 )
-pipe.to("cuda")  # or "mps", "xpu", "cpu"
+pipe.to("cuda")
 ```
 
 Without `device_map`, the layers are quantized on the CPU, which is slower but avoids the temporary GPU-memory spike.

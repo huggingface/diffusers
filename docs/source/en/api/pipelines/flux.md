@@ -305,10 +305,10 @@ from flux.content_filters import PixtralContentFilter
 
 # ... pipeline invocation to generate images
 
-integrity_checker = PixtralContentFilter(torch.device("cuda"))  # or "mps", "xpu", "cpu"
+integrity_checker = PixtralContentFilter(torch.device("cuda"))
 image_ = np.array(image) / 255.0
 image_ = 2 * image_ - 1
-image_ = torch.from_numpy(image_).to("cuda", dtype=torch.float32).unsqueeze(0).permute(0, 3, 1, 2)  # or "mps", "xpu", "cpu"
+image_ = torch.from_numpy(image_).to("cuda", dtype=torch.float32).unsqueeze(0).permute(0, 3, 1, 2)
 if integrity_checker.test_image(image_):
     raise ValueError("Your image has been flagged. Choose another prompt/image or try again.")
 ```
@@ -487,27 +487,27 @@ apply_group_offloading(
     pipe.transformer,
     offload_type="leaf_level",
     offload_device=torch.device("cpu"),
-    onload_device=torch.device("cuda"),  # or "xpu"
+    onload_device=torch.device("cuda"),
     use_stream=True,
 )
 apply_group_offloading(
     pipe.text_encoder, 
     offload_device=torch.device("cpu"),
-    onload_device=torch.device("cuda"),  # or "xpu"
+    onload_device=torch.device("cuda"),
     offload_type="leaf_level",
     use_stream=True,
 )
 apply_group_offloading(
     pipe.text_encoder_2, 
     offload_device=torch.device("cpu"),
-    onload_device=torch.device("cuda"),  # or "xpu"
+    onload_device=torch.device("cuda"),
     offload_type="leaf_level",
     use_stream=True,
 )
 apply_group_offloading(
     pipe.vae, 
     offload_device=torch.device("cpu"),
-    onload_device=torch.device("cuda"),  # or "xpu"
+    onload_device=torch.device("cuda"),
     offload_type="leaf_level",
     use_stream=True,
 )

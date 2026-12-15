@@ -504,7 +504,7 @@ pipe = StableDiffusionXLAdapterPipeline.from_pretrained(
     adapter=adapter,
     dtype=torch.float16,
     variant="fp16",
-).to("cuda")  # or "mps", "xpu", "cpu"
+).to("cuda")
 
 pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config)
 
@@ -564,7 +564,7 @@ pipe = StableDiffusionXLAdapterPipeline.from_pretrained(
     adapter=adapter,
     dtype=torch.float16,
     variant="fp16",
-).to("cuda")  # or "mps", "xpu", "cpu"
+).to("cuda")
 
 pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config)
 
