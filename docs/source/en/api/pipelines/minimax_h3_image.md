@@ -105,6 +105,16 @@ MiniMax recommends 4096x4096 for 1:1, 4736x3552 for 4:3, 5024x3360 for 3:2, 5472
 - The checkpoint samples in 6 steps over its `sample_sigmas`, and the transformer has one output head per step, so there is no `num_inference_steps`.
 - The model is guidance-distilled, so there is no guider, `negative_prompt` or `guidance_scale`.
 
+## VAE decoding
+
+The VAE decodes the latents in tiles, and by default the decoder runs once per tile. A 2048x2048 canvas is 121 tiles, so most of the decode time goes to per-tile overhead. [`~AutoencoderKLMiniMaxH3Image.enable_tiling`] takes a `tile_decode_batch_size` that decodes several tiles in one decoder pass:
+
+```py
+pipe.vae.enable_tiling(tile_decode_batch_size=16)
+```
+
+On a Radeon AI PRO R9700, this brings the bfloat16 decode of a 2048x2048 canvas from 1916 ms down to 836 ms. Larger batches need more memory. Any value other than 1 changes the low-precision rounding, so the image is no longer bitwise identical to the default one-tile-at-a-time decode.
+
 ## MiniMaxH3ImageModularPipeline
 
 [[autodoc]] MiniMaxH3ImageModularPipeline
