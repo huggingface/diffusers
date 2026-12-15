@@ -148,6 +148,23 @@ class TestCogVideoXPipeline(CogVideoXPipelineTesterConfig, PipelineTesterMixin):
     def test_inference_batch_single_identical(self):
         super().test_inference_batch_single_identical(batch_size=3, expected_max_diff=1e-3)
 
+    @pytest.mark.parametrize("latent_dtype", [torch.float16, torch.bfloat16])
+    def test_decode_latents_uses_vae_dtype(self, latent_dtype):
+        pipe = self.get_pipeline()
+        pipe.vae.to(dtype=torch.float32)
+
+        torch.manual_seed(0)
+        latents = torch.randn((1, 3, 4, 2, 2), device=pipe.vae.device, dtype=latent_dtype)
+        with torch.no_grad():
+            frames = pipe.decode_latents(latents)
+            expected = pipe.vae.decode(
+                (1 / pipe.vae_scaling_factor_image) * latents.permute(0, 2, 1, 3, 4).to(dtype=torch.float32)
+            ).sample
+
+        assert frames.dtype == torch.float32
+        assert torch.isfinite(frames).all()
+        torch.testing.assert_close(frames, expected, rtol=0, atol=0)
+
     def test_vae_tiling(self, expected_diff_max: float = 0.2):
         pipe = self.get_pipeline()
 
