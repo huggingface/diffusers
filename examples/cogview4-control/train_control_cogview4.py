@@ -200,7 +200,7 @@ These are Control weights trained on {base_model} with new type of conditioning.
 
 ## License
 
-Please adhere to the licensing terms as described [here](https://huggingface.co/THUDM/CogView4-6b/blob/main/LICENSE.md)
+Please adhere to the licensing terms as described [here](https://huggingface.co/zai-org/CogView4-6B/blob/main/LICENSE)
 """
 
     model_card = load_or_create_model_card(
