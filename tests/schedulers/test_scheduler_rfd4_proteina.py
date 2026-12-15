@@ -126,37 +126,39 @@ def test_step_order_and_generator_validation():
 
 
 @pytest.mark.parametrize(
-    "device",
-    [
-        "cpu",
-        pytest.param("cuda:0", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")),
-        pytest.param(
-            "xpu:0",
-            marks=pytest.mark.skipif(not (hasattr(torch, "xpu") and torch.xpu.is_available()), reason="requires XPU"),
-        ),
-    ],
+    "device, rng_module, rng_args, fork_devices, fork_device_type",
+    [("cpu", torch, (), [], "cuda")]
+    + (
+        [
+            (
+                torch_device,
+                getattr(torch, torch.device(torch_device).type),
+                (torch_device,),
+                [torch.device(torch_device).index or 0],
+                torch.device(torch_device).type,
+            )
+        ]
+        if torch.device(torch_device).type in {"cuda", "xpu"}
+        else []
+    ),
 )
-def test_stochastic_step_default_generator_matches_explicit_stream(device):
+def test_stochastic_step_default_generator_matches_explicit_stream(
+    device, rng_module, rng_args, fork_devices, fork_device_type
+):
     explicit, implicit = scheduler(stochastic=True), scheduler(stochastic=True)
     explicit.set_timesteps(2, device=device)
     implicit.set_timesteps(2, device=device)
     sample, mask, velocity = (value.to(device) for value in inputs())
     generator = torch.Generator(device=device).manual_seed(71)
     initial_rng = generator.get_state().clone()
-    device_type = torch.device(device).type
-    device_module = getattr(torch, device_type) if device_type in {"cuda", "xpu"} else None
-    devices = [torch.device(device).index or 0] if device_module is not None else []
-    with torch.random.fork_rng(devices=devices, device_type=device_type if device_module is not None else "cuda"):
-        if device_module is not None:
-            device_module.set_rng_state(initial_rng, device)
-        else:
-            torch.set_rng_state(initial_rng)
+    with torch.random.fork_rng(devices=fork_devices, device_type=fork_device_type):
+        rng_module.set_rng_state(initial_rng, *rng_args)
         left, right = sample, sample
         for timestep in explicit.timesteps:
             left = explicit.step(velocity, timestep, left, mask, generator=generator).prev_sample
             right = implicit.step(velocity, timestep, right, mask).prev_sample
             torch.testing.assert_close(left, right, rtol=0, atol=0)
-        endpoint = device_module.get_rng_state(device) if device_module is not None else torch.get_rng_state()
+        endpoint = rng_module.get_rng_state(*rng_args)
         assert torch.equal(endpoint, generator.get_state())
         assert not torch.equal(endpoint, initial_rng), "The test must exercise a stochastic interval."
 
