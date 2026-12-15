@@ -801,6 +801,49 @@ class TestGroupOffloadingNestedBlockModules:
                 assert torch.allclose(model.decode(x), model_ref.decode(x), atol=1e-5)
                 assert torch.allclose(model(x), model_ref(x), atol=1e-5)
 
+    @pytest.mark.parametrize("num_blocks_per_group", [2, 3])
+    @pytest.mark.parametrize("offload_to_disk", [False, True], ids=["memory", "disk"])
+    def test_reverse_order_module_list_multi_block_group(self, num_blocks_per_group, offload_to_disk, tmp_path):
+        from diffusers.models.autoencoders.autoencoder_kl_ltx2_audio import AutoencoderKLLTX2Audio
+
+        torch.manual_seed(0)
+        vae = AutoencoderKLLTX2Audio(
+            base_channels=16,
+            ch_mult=(1, 2, 4),
+            num_res_blocks=1,
+            latent_channels=4,
+            mel_bins=16,
+        ).eval()
+        vae_ref = AutoencoderKLLTX2Audio(
+            base_channels=16,
+            ch_mult=(1, 2, 4),
+            num_res_blocks=1,
+            latent_channels=4,
+            mel_bins=16,
+        ).eval()
+        vae_ref.load_state_dict(vae.state_dict(), strict=True)
+        vae_ref.to(torch_device)
+
+        vae.enable_group_offload(
+            torch_device,
+            offload_type="block_level",
+            num_blocks_per_group=num_blocks_per_group,
+            use_stream=False,
+            offload_to_disk_path=str(tmp_path) if offload_to_disk else None,
+        )
+
+        z = torch.randn(1, 4, 4, 4, device=torch_device)
+        with torch.no_grad():
+            ref = vae_ref.decode(z).sample
+            for _ in range(2):
+                out = vae.decode(z).sample
+                assert torch.allclose(out, ref, atol=1e-5)
+
+        # Verify reverse-order leader assignment on the first multi-module group of `decoder.up`.
+        group = vae.decoder.up[0]._diffusers_hook.get_hook("group_offloading").group
+        assert group.onload_leader is vae.decoder.up[num_blocks_per_group - 1]
+        assert group.offload_leader is vae.decoder.up[0]
+
 
 # Model whose batch norm running statistics are read directly, without calling the batch norm's forward, like
 # pipelines reading `vae.bn.running_mean` / `vae.bn.running_var` of `AutoencoderKLFlux2`.

@@ -444,9 +444,13 @@ class GroupOffloadingHook(ModelHook):
 
     def pre_forward(self, module: torch.nn.Module, *args, **kwargs):
         # If there wasn't an onload_leader assigned, we assume that the submodule that first called its forward
-        # method is the onload_leader of the group.
+        # method is the onload_leader of the group. When a multi-module group runs in reverse index order (e.g.,
+        # `LTX2AudioDecoder.up`), flip `offload_leader` to the first module so the group stays onloaded until the
+        # last module in reverse order finishes.
         if self.group.onload_leader is None:
             self.group.onload_leader = module
+            if len(self.group.modules) > 1 and module is self.group.modules[-1]:
+                self.group.offload_leader = self.group.modules[0]
 
         # If the current module is the onload_leader of the group, we onload the group if it is supposed
         # to onload itself. In the case of using prefetching with streams, we onload the next group if
@@ -824,7 +828,7 @@ def _apply_group_offloading_block_level(module: torch.nn.Module, config: GroupOf
                     onload_device=config.onload_device,
                     offload_to_disk_path=config.offload_to_disk_path,
                     offload_leader=current_modules[-1],
-                    onload_leader=current_modules[0],
+                    onload_leader=None if len(current_modules) > 1 else current_modules[0],
                     non_blocking=config.non_blocking,
                     stream=config.stream,
                     record_stream=config.record_stream,
