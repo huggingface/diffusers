@@ -15,7 +15,7 @@ from diffusers import (
 )
 from diffusers.image_processor import VaeImageProcessor
 
-from ...testing_utils import floats_tensor, torch_device
+from ...testing_utils import assert_tensors_close, floats_tensor, torch_device
 from ..testing_utils import BasePipelineTesterConfig, MemoryTesterMixin, PipelineTesterMixin
 
 
@@ -205,6 +205,29 @@ class TestFlux2KleinInpaintPipeline(Flux2KleinInpaintPipelineTesterConfig, Pipel
         expected = VaeImageProcessor().apply_overlay(mask_image, image, generated[0], crops_coords)
 
         assert np.array_equal(np.array(output), np.array(expected))
+
+    def test_flux2_klein_inpaint_cfg_batched_prompt_embeds_multiple_images_per_prompt(self):
+        pipe = self.get_pipeline().to(torch_device)
+        inputs = self.get_dummy_inputs()
+        encode_options = {
+            "max_sequence_length": inputs["max_sequence_length"],
+            "text_encoder_out_layers": inputs["text_encoder_out_layers"],
+        }
+
+        prompt_embeds, _ = pipe.encode_prompt(["A forest.", "A river."], **encode_options)
+        negative_prompt_embeds, _ = pipe.encode_prompt(["", ""], **encode_options)
+
+        inputs.pop("prompt")
+        inputs.update({"prompt_embeds": prompt_embeds, "num_images_per_prompt": 2})
+
+        expected = pipe(
+            **{**inputs, "negative_prompt_embeds": negative_prompt_embeds, "generator": self.get_generator(0)}
+        ).images
+        actual = pipe(**{**inputs, "generator": self.get_generator(0)}).images
+
+        assert pipe.do_classifier_free_guidance
+        assert actual.shape == (4, *self.output_shape)
+        assert_tensors_close(actual, expected, atol=1e-5, rtol=1e-5)
 
     @pytest.mark.skip("Needs to be revisited")
     def test_encode_prompt_works_in_isolation(self):
