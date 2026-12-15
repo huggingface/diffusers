@@ -158,17 +158,9 @@ class PeftAdapterMixin:
         from peft.tuners.tuners_utils import BaseTunerLayer
 
         from ..hooks.group_offloading import _maybe_remove_and_reapply_group_offloading
-        from ..hooks.tensor_parallel import _raise_if_tensor_parallel
+        from ..hooks.tensor_parallel import _is_tensor_parallel, _shard_lora_adapters, _shard_lora_state_dict
 
-        # `_tp_plan` covers the base `Linear` layers only, so the injected adapter weights would stay unsharded
-        # and the sharded base layer would be added to a full-sized adapter output.
-        _raise_if_tensor_parallel(
-            self,
-            "have a LoRA adapter loaded",
-            "The adapter layers are not covered by the model's `_tp_plan`. Load the adapter before sharding the "
-            "model, then merge it into the base weights with `fuse_lora()` and remove the adapter layers with "
-            "`unload_lora()` (`fuse_lora()` and `unload_lora_weights()` on a pipeline).",
-        )
+        tp_mesh = self._parallel_config.tensor_parallel_config._mesh if _is_tensor_parallel(self) else None
 
         adapter_name = kwargs.pop("adapter_name", None)
         network_alphas = kwargs.pop("network_alphas", None)
@@ -295,6 +287,9 @@ class PeftAdapterMixin:
             try:
                 if hotswap:
                     state_dict = map_state_dict_for_hotswap(state_dict)
+                    if tp_mesh is not None:
+                        # The loaded adapter is sharded, so copy only this rank's shard of the new one into it.
+                        state_dict = _shard_lora_state_dict(self, self._tp_plan, tp_mesh, state_dict)
                     check_hotswap_configs_compatible(self.peft_config[adapter_name], adapter_config)
                     try:
                         hotswap_adapter_from_state_dict(
@@ -313,6 +308,10 @@ class PeftAdapterMixin:
                     inject_adapter_in_model(
                         adapter_config, self, adapter_name=adapter_name, state_dict=state_dict, **peft_kwargs
                     )
+                    if tp_mesh is not None:
+                        # Shard the new adapter layers like their base layers, then load this rank's shard into them.
+                        _shard_lora_adapters(self, self._tp_plan, tp_mesh)
+                        state_dict = _shard_lora_state_dict(self, self._tp_plan, tp_mesh, state_dict)
                     incompatible_keys = set_peft_model_state_dict(self, state_dict, adapter_name, **peft_kwargs)
 
                     if self._prepare_lora_hotswap_kwargs is not None:
@@ -644,6 +643,13 @@ class PeftAdapterMixin:
 
     @require_peft_backend
     def fuse_lora(self, lora_scale=1.0, safe_fusing=False, adapter_names=None):
+        from ..hooks.tensor_parallel import _raise_if_tensor_parallel
+
+        _raise_if_tensor_parallel(
+            self,
+            "fuse a LoRA adapter",
+            "Fuse the adapter before sharding the model, or keep it unfused: unfused adapters work on a sharded model.",
+        )
         self.lora_scale = lora_scale
         self._safe_fusing = safe_fusing
         self.apply(partial(self._fuse_lora_apply, adapter_names=adapter_names))
@@ -672,6 +678,13 @@ class PeftAdapterMixin:
 
     @require_peft_backend
     def unfuse_lora(self):
+        from ..hooks.tensor_parallel import _raise_if_tensor_parallel
+
+        _raise_if_tensor_parallel(
+            self,
+            "unfuse a LoRA adapter",
+            "The fused weights were sharded with the rest of the model. To change the adapter, load the model again.",
+        )
         self.apply(self._unfuse_lora_apply)
 
     def _unfuse_lora_apply(self, module):

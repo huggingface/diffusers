@@ -83,13 +83,37 @@ Loading with `parallel_config` is faster and uses less CPU memory per rank than 
 
 ## LoRA adapters
 
-To use a LoRA adapter with tensor parallelism, load it, merge it into the base weights with [`~loaders.PeftAdapterMixin.fuse_lora`], and remove the adapter layers with [`~loaders.PeftAdapterMixin.unload_lora`] before sharding the model. The merged weights shard like the rest of the model. Pass `lora_scale` to `fuse_lora` to set the adapter's strength.
+LoRA adapters work on a sharded model. Load the model with `parallel_config`, then load the adapter with [`~loaders.PeftAdapterMixin.load_lora_adapter`] on every rank. Each rank keeps only the slice of the adapter that matches its slice of the base layer.
+
+```py
+transformer = Flux2Transformer2DModel.from_pretrained(
+    "black-forest-labs/FLUX.2-dev",
+    subfolder="transformer",
+    dtype=torch.bfloat16,
+    parallel_config=TensorParallelConfig(tp_degree=world_size),
+)
+# `lora_id` is a Hub repository or local path holding the LoRA weights.
+transformer.load_lora_adapter(lora_id, prefix="transformer")
+```
+
+Loading the adapter through the pipeline with [`~loaders.lora_base.LoraBaseMixin.load_lora_weights`] works the same way. Every rank must load the same adapter.
+
+To switch adapters without recompiling a compiled model, call [`~loaders.PeftAdapterMixin.enable_lora_hotswap`] before loading the first adapter, then load the next one with `hotswap=True`.
+
+```py
+transformer.enable_lora_hotswap(target_rank=64)
+transformer.load_lora_adapter(lora_id, prefix="transformer", adapter_name="style")
+transformer = torch.compile(transformer)
+# ... generate ...
+transformer.load_lora_adapter(other_lora_id, prefix="transformer", adapter_name="style", hotswap=True)
+```
+
+An unfused adapter adds a few small matmuls to every adapted layer, and one small `AllReduce` to every row-wise layer. To remove that cost when you only need one adapter, merge it into the base weights with [`~loaders.PeftAdapterMixin.fuse_lora`] and remove the adapter layers with [`~loaders.PeftAdapterMixin.unload_lora`] *before* sharding the model. Then shard it with [`~ModelMixin.enable_parallelism`], because the adapter has to be loaded before the weights are sharded. You can't fuse or unfuse an adapter on a model that's already sharded.
 
 ```py
 transformer = Flux2Transformer2DModel.from_pretrained(
     "black-forest-labs/FLUX.2-dev", subfolder="transformer", dtype=torch.bfloat16
 )
-# `lora_id` is a Hub repository or local path holding the LoRA weights.
 transformer.load_lora_adapter(lora_id, prefix="transformer")
 transformer.fuse_lora()
 transformer.unload_lora()
@@ -98,14 +122,14 @@ transformer.to(device)
 transformer.enable_parallelism(config=TensorParallelConfig(tp_degree=world_size))
 ```
 
-Because the adapter is fused first, shard the model in memory with [`~ModelMixin.enable_parallelism`] instead of loading it with `parallel_config`. To switch to another adapter, load the model again.
+Only plain LoRA adapters are sharded. DoRA and other adapter types on a sharded layer raise an error; fuse them before sharding instead.
 
 ## Limitations
 
 Tensor parallelism doesn't work with some loading options and features, and you can't save a sharded model.
 
 - Loading with a tensor-parallel `parallel_config` doesn't work with `device_map`, `quantization_config`, `low_cpu_mem_usage=False`, `use_flashpack=True`, or non-safetensors weights. Each one raises an error instead of quietly loading the full checkpoint.
-- Combining tensor parallelism with quantization or offloading also raises an error, no matter how the model is sharded. LoRA adapters are fused before sharding, as shown in [LoRA adapters](#lora-adapters).
+- Combining tensor parallelism with quantization or offloading also raises an error, no matter how the model is sharded.
 - To shard a model that's already in memory, call [`~ModelMixin.enable_parallelism`] with the same config. It loads the full model first and then shards it, so every rank needs memory for the full checkpoint. Loading with `parallel_config` avoids that cost.
 - Saving a tensor-parallel model raises an error in [`~ModelMixin.save_pretrained`]. Save the model before sharding it.
 

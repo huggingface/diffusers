@@ -97,12 +97,33 @@ def _add_random_lora_to_tp_layers(model, rank: int = 4) -> dict:
     from peft import LoraConfig
     from peft.utils import get_peft_model_state_dict
 
-    # Target exactly the sharded layers, the ones whose fused weights the shard then splits.
+    # Target exactly the sharded layers, the ones whose adapters tensor parallelism has to shard or fuse.
     target_modules = sorted({name.rpartition(".")[0] for name in resolve_tp_shard_specs(model, model._tp_plan, 1)})
     # `init_lora_weights=False` gives a non-zero `lora_B`, so the adapter changes the output. `lora_alpha` equals the
     # rank because `load_lora_adapter` defaults to that when the state dict carries no metadata.
     model.add_adapter(LoraConfig(r=rank, lora_alpha=rank, target_modules=target_modules, init_lora_weights=False))
     return {k: v.detach().cpu() for k, v in get_peft_model_state_dict(model).items()}
+
+
+# How the tensor-parallel workers combine the LoRA adapter with sharding, see `_tensor_parallel_worker`.
+LORA_TP_MODES = ["fuse", "shard_after_loading", "load_after_sharding", "hotswap"]
+
+
+def _prepare_tp_lora(model, mode: str, compile: bool = False) -> dict:
+    """Add a random LoRA adapter to the reference `model`, and describe how the tensor-parallel workers load it."""
+    state_dict = _add_random_lora_to_tp_layers(model)
+    lora = {"mode": mode, "state_dict": state_dict, "compile": compile}
+    if mode == "hotswap":
+        # The workers load another adapter first, then hotswap the reference's adapter in.
+        lora["first_state_dict"] = {k: torch.randn_like(v) * v.std() for k, v in state_dict.items()}
+    return lora
+
+
+def _compile_tp_model(model, device_type):
+    # Inductor has no Neuron codegen; Neuron compiles through its own backend.
+    if device_type == "neuron":
+        return torch.compile(model, backend="neuron", dynamic=False)
+    return torch.compile(model, dynamic=False)
 
 
 class DummyConditionalPlanBlock(torch.nn.Module):
@@ -363,7 +384,7 @@ def _tensor_parallel_worker(
     return_dict,
     state_dict,
     device_type=torch_device,
-    lora_state_dict=None,
+    lora=None,
 ):
     """Worker function for tensor parallel inference testing.
 
@@ -372,8 +393,14 @@ def _tensor_parallel_worker(
     reports its output so the caller can compare it against a single-device reference (TP is mathematically equivalent
     to the unsharded model up to floating-point reduction order).
 
-    With `lora_state_dict`, each rank loads that LoRA adapter, fuses it into the base weights and unloads the adapter
-    layers before sharding, the supported way to combine a LoRA adapter with tensor parallelism.
+    With `lora` (from `_prepare_tp_lora`), each rank also loads its LoRA adapter, according to `lora["mode"]`:
+
+    - `"fuse"`: load, fuse into the base weights and unload the adapter layers, then shard.
+    - `"shard_after_loading"`: load, then shard the model with the adapter loaded.
+    - `"load_after_sharding"`: shard, then load the adapter into the sharded model.
+    - `"hotswap"`: shard, load another adapter, then hotswap the reference's adapter in.
+
+    With `lora["compile"]`, the model is compiled after loading. A hotswap then must not recompile.
     """
     try:
         from torch.distributed.tensor import DTensor
@@ -400,11 +427,15 @@ def _tensor_parallel_worker(
         model.to(device)
         model.eval()
 
-        if lora_state_dict is not None:
-            # `_tp_plan` covers the base layers only: merge the adapter into them and drop the adapter layers first.
-            model.load_lora_adapter(lora_state_dict, prefix=None)
-            model.fuse_lora()
-            model.unload_lora()
+        lora_mode = lora["mode"] if lora is not None else None
+        if lora_mode in ("fuse", "shard_after_loading"):
+            model.load_lora_adapter(lora["state_dict"], prefix=None)
+            if lora_mode == "fuse":
+                model.fuse_lora()
+                model.unload_lora()
+        if lora_mode == "hotswap" and lora["compile"]:
+            lora_rank = next(v.shape[0] for k, v in lora["state_dict"].items() if "lora_A" in k)
+            model.enable_lora_hotswap(target_rank=lora_rank)
 
         inputs_on_device = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in inputs_dict.items()}
         for k, v in inputs_on_device.items():
@@ -414,8 +445,22 @@ def _tensor_parallel_worker(
         # Shard the model across all ranks; the device mesh is built from `tp_degree` on the active accelerator.
         model.enable_parallelism(config=TensorParallelConfig(tp_degree=world_size))
 
-        with torch.no_grad():
-            output = model(**inputs_on_device, return_dict=False)[0]
+        if lora_mode == "load_after_sharding":
+            model.load_lora_adapter(lora["state_dict"], prefix=None)
+            with pytest.raises(ValueError, match="fuse a LoRA adapter"):
+                model.fuse_lora()
+        elif lora_mode == "hotswap":
+            model.load_lora_adapter(lora["first_state_dict"], prefix=None, adapter_name="adapter")
+
+        compiled = lora is not None and lora["compile"]
+        forward_model = _compile_tp_model(model, device_type) if compiled else model
+        with torch.no_grad(), torch._dynamo.config.patch(error_on_recompile=compiled):
+            if lora_mode == "hotswap":
+                if compiled:
+                    # Compile with the first adapter, so the hotswap below runs on the compiled model.
+                    forward_model(**inputs_on_device, return_dict=False)
+                model.load_lora_adapter(lora["state_dict"], prefix=None, adapter_name="adapter", hotswap=True)
+            output = forward_model(**inputs_on_device, return_dict=False)[0]
         if isinstance(output, (list, tuple)):
             # Flatten list outputs to compare predictions with different shapes.
             output = torch.cat([sample.flatten() for sample in output])
@@ -696,7 +741,7 @@ def _check_parallel_rng_sync(
 @is_tensor_parallel
 @require_torch_multi_accelerator
 class TensorParallelTesterMixin:
-    def test_tensor_parallel_inference(self, batch_size: int = 1, fused_lora: bool = False):
+    def test_tensor_parallel_inference(self, batch_size: int = 1, lora_mode: "str | None" = None, compile=False):
         if not torch.distributed.is_available():
             pytest.skip("torch.distributed is not available.")
 
@@ -714,7 +759,7 @@ class TensorParallelTesterMixin:
         # Single-device reference
         model = self.model_class(**init_dict).eval().to(torch_device)
         state_dict = {k: v.cpu() for k, v in model.state_dict().items()}
-        lora_state_dict = _add_random_lora_to_tp_layers(model) if fused_lora else None
+        lora = _prepare_tp_lora(model, lora_mode, compile) if lora_mode else None
         with torch.no_grad():
             ref_output = model(**inputs_dict, return_dict=False)[0]
         if isinstance(ref_output, (list, tuple)):
@@ -742,7 +787,7 @@ class TensorParallelTesterMixin:
                 return_dict,
                 state_dict,
                 torch_device,
-                lora_state_dict,
+                lora,
             ),
             nprocs=world_size,
             join=True,
@@ -762,9 +807,15 @@ class TensorParallelTesterMixin:
     # PEFT 0.19.x imports TP helpers that transformers 5.16 removed whenever `torch.distributed` is initialized, so
     # loading the adapter in a worker fails (huggingface/peft#3261).
     @require_peft_version_greater("0.19.1")
-    def test_tensor_parallel_fused_lora_inference(self):
-        """A LoRA adapter fused and unloaded before sharding matches the unsharded model with the adapter."""
-        self.test_tensor_parallel_inference(fused_lora=True)
+    @pytest.mark.parametrize("lora_mode", LORA_TP_MODES)
+    def test_tensor_parallel_lora_inference(self, lora_mode):
+        """A LoRA adapter on a tensor-parallel model matches the unsharded model with the adapter."""
+        self.test_tensor_parallel_inference(lora_mode=lora_mode)
+
+    @require_peft_version_greater("0.19.1")
+    def test_tensor_parallel_lora_hotswap_compile(self):
+        """Hotswapping a LoRA adapter on a compiled tensor-parallel model doesn't recompile and stays correct."""
+        self.test_tensor_parallel_inference(lora_mode="hotswap", compile=True)
 
     def _tp_checkpoint_and_reference(self, tmp_path, world_size, sharded):
         """Write a checkpoint for the sharded loaders to read, and record its single-device output.
@@ -854,7 +905,7 @@ class TensorParallelTPUTesterMixin:
     # Smallest slice every TPU generation supports, so the test is the same on any CI host.
     tp_world_size = 4
 
-    def test_tensor_parallel_tpu_inference(self, atol=1e-3, rtol=1e-3, fused_lora=False):
+    def test_tensor_parallel_tpu_inference(self, atol=1e-3, rtol=1e-3, lora_mode=None, compile=False):
         from torch_tpu._internal.utils import hardware
 
         if getattr(self.model_class, "_tp_plan", None) is None:
@@ -872,7 +923,7 @@ class TensorParallelTPUTesterMixin:
         inputs_dict = self.get_dummy_inputs(device="cpu")
         model = self.model_class(**init_dict).eval()
         state_dict = model.state_dict()
-        lora_state_dict = _add_random_lora_to_tp_layers(model) if fused_lora else None
+        lora = _prepare_tp_lora(model, lora_mode, compile) if lora_mode else None
         with torch.no_grad():
             ref_output = model(**inputs_dict, return_dict=False)[0].float()
 
@@ -893,7 +944,7 @@ class TensorParallelTPUTesterMixin:
                     return_dict,
                     state_dict,
                     "tpu",
-                    lora_state_dict,
+                    lora,
                 ),
                 nprocs=world_size,
                 join=True,
@@ -911,9 +962,15 @@ class TensorParallelTPUTesterMixin:
     # PEFT 0.19.x imports TP helpers that transformers 5.16 removed whenever `torch.distributed` is initialized, so
     # loading the adapter in a worker fails (huggingface/peft#3261).
     @require_peft_version_greater("0.19.1")
-    def test_tensor_parallel_tpu_fused_lora_inference(self):
-        """A LoRA adapter fused and unloaded before sharding matches the unsharded model with the adapter."""
-        self.test_tensor_parallel_tpu_inference(fused_lora=True)
+    @pytest.mark.parametrize("lora_mode", LORA_TP_MODES)
+    def test_tensor_parallel_tpu_lora_inference(self, lora_mode):
+        """A LoRA adapter on a tensor-parallel model matches the unsharded model with the adapter."""
+        self.test_tensor_parallel_tpu_inference(lora_mode=lora_mode)
+
+    @require_peft_version_greater("0.19.1")
+    def test_tensor_parallel_tpu_lora_hotswap_compile(self):
+        """Hotswapping a LoRA adapter on a compiled tensor-parallel model doesn't recompile and stays correct."""
+        self.test_tensor_parallel_tpu_inference(lora_mode="hotswap", compile=True)
 
     @pytest.mark.parametrize("loading", ["enable_parallelism", "from_pretrained"])
     @pytest.mark.parametrize("parallelism", ["tensor_parallel", "tensor_parallel_submesh"], ids=["mesh", "submesh"])
@@ -959,7 +1016,7 @@ class TensorParallelNeuronTesterMixin:
 
     tp_world_size = 2
 
-    def test_tensor_parallel_neuron_inference(self, atol=2e-2, rtol=2e-2, fused_lora=False):
+    def test_tensor_parallel_neuron_inference(self, atol=2e-2, rtol=2e-2, lora_mode=None, compile=False):
         if getattr(self.model_class, "_tp_plan", None) is None:
             pytest.skip("Model does not define a `_tp_plan` for tensor parallel inference.")
 
@@ -973,7 +1030,7 @@ class TensorParallelNeuronTesterMixin:
         inputs_dict = self.get_dummy_inputs(device="cpu")
         model = self.model_class(**init_dict).eval()
         state_dict = model.state_dict()
-        lora_state_dict = _add_random_lora_to_tp_layers(model) if fused_lora else None
+        lora = _prepare_tp_lora(model, lora_mode, compile) if lora_mode else None
         with torch.no_grad():
             ref_output = model(**inputs_dict, return_dict=False)[0].float()
 
@@ -989,7 +1046,7 @@ class TensorParallelNeuronTesterMixin:
                 return_dict,
                 state_dict,
                 "neuron",
-                lora_state_dict,
+                lora,
             ),
             nprocs=world_size,
             join=True,
@@ -1005,9 +1062,15 @@ class TensorParallelNeuronTesterMixin:
     # PEFT 0.19.x imports TP helpers that transformers 5.16 removed whenever `torch.distributed` is initialized, so
     # loading the adapter in a worker fails (huggingface/peft#3261).
     @require_peft_version_greater("0.19.1")
-    def test_tensor_parallel_neuron_fused_lora_inference(self):
-        """A LoRA adapter fused and unloaded before sharding matches the unsharded model with the adapter."""
-        self.test_tensor_parallel_neuron_inference(fused_lora=True)
+    @pytest.mark.parametrize("lora_mode", LORA_TP_MODES)
+    def test_tensor_parallel_neuron_lora_inference(self, lora_mode):
+        """A LoRA adapter on a tensor-parallel model matches the unsharded model with the adapter."""
+        self.test_tensor_parallel_neuron_inference(lora_mode=lora_mode)
+
+    @require_peft_version_greater("0.19.1")
+    def test_tensor_parallel_neuron_lora_hotswap_compile(self):
+        """Hotswapping a LoRA adapter on a compiled tensor-parallel model doesn't recompile and stays correct."""
+        self.test_tensor_parallel_neuron_inference(lora_mode="hotswap", compile=True)
 
     @pytest.mark.parametrize("loading", ["enable_parallelism", "from_pretrained"])
     @pytest.mark.parametrize("parallelism", ["tensor_parallel", "tensor_parallel_submesh"], ids=["mesh", "submesh"])

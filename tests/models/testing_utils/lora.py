@@ -674,8 +674,8 @@ class LoraTesterMixin(BaseModelOutputMixin):
 
         model(**inputs_dict, return_dict=False)
 
-    def test_lora_tensor_parallel_requires_fused_adapter(self):
-        """An unfused adapter blocks tensor parallelism; fusing it and unloading the adapter layers unblocks it."""
+    def test_lora_tensor_parallel_supported_adapters(self):
+        """Tensor parallelism accepts LoRA adapters on the sharded layers and rejects DoRA adapters there."""
         if getattr(self.model_class, "_tp_plan", None) is None:
             pytest.skip(f"{self.model_class.__name__} does not define a `_tp_plan`.")
 
@@ -686,7 +686,7 @@ class LoraTesterMixin(BaseModelOutputMixin):
         target_modules = sorted({name.rpartition(".")[0] for name in resolve_tp_shard_specs(model, model._tp_plan, 1)})
         model.add_adapter(LoraConfig(r=4, lora_alpha=4, target_modules=target_modules, init_lora_weights=False))
 
-        # Both checks run before any process group is needed, so a single process is enough.
+        # The check runs before any process group is needed, so a single process is enough.
         tp_config = TensorParallelConfig(tp_degree=1)
 
         def check():
@@ -699,13 +699,11 @@ class LoraTesterMixin(BaseModelOutputMixin):
                 model=model,
             )
 
-        with pytest.raises(ValueError, match="fuse_lora"):
-            check()
-
-        model.fuse_lora()
-        model.unload_lora()
-        assert not check_if_lora_correctly_set(model), "LoRA layers should be removed after `unload_lora()`"
         check()
+
+        model.add_adapter(LoraConfig(r=4, lora_alpha=4, target_modules=target_modules, use_dora=True), "dora")
+        with pytest.raises(ValueError, match="DoRA"):
+            check()
 
 
 @is_lora

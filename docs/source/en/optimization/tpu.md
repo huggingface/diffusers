@@ -125,7 +125,7 @@ With a compiled transformer, how you load the adapter depends on whether it chan
   adapter, compile after loading it, and load the next ones with `hotswap=True`, as shown in
   [Hotswapping](../tutorials/using_peft_for_inference#compiled-models). Keep `dynamic=False`.
 
-To combine a LoRA adapter with tensor parallelism, fuse it before sharding the model, as shown in
+LoRA adapters also work on a model sharded with tensor parallelism, including hotswapping, as shown in
 [LoRA adapters](./tensor_parallelism#lora-adapters).
 
 ## Tensor parallelism
