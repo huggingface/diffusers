@@ -434,12 +434,24 @@ class HunyuanSkyreelsImageToVideoPipeline(DiffusionPipeline, HunyuanVideoLoraLoa
             )
 
         image = image.unsqueeze(2)  # [B, C, 1, H, W]
+        if image.shape[0] != batch_size:
+            if batch_size % image.shape[0] != 0:
+                raise ValueError(
+                    f"Cannot broadcast `image` batch size {image.shape[0]} to effective batch size {batch_size}."
+                )
+            repeat_factor = batch_size // image.shape[0]
+        else:
+            repeat_factor = 1
+
+        encoded_images = [self.vae.encode(img.unsqueeze(0)) for img in image]
         if isinstance(generator, list):
             image_latents = [
-                retrieve_latents(self.vae.encode(image[i].unsqueeze(0)), generator[i]) for i in range(batch_size)
+                retrieve_latents(encoded_images[i // repeat_factor], generator[i]) for i in range(batch_size)
             ]
         else:
-            image_latents = [retrieve_latents(self.vae.encode(img.unsqueeze(0)), generator) for img in image]
+            image_latents = [
+                retrieve_latents(encoded_images[i // repeat_factor], generator) for i in range(batch_size)
+            ]
 
         image_latents = torch.cat(image_latents, dim=0).to(dtype) * self.vae_scaling_factor
 
