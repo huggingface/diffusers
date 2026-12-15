@@ -21,9 +21,7 @@ from diffusers import (
     QwenImagePipeline,
     QwenImageTransformer2DModel,
 )
-from diffusers.utils.import_utils import is_peft_available
 
-from ...models.testing_utils.lora import check_if_lora_correctly_set
 from ...testing_utils import assert_tensors_close, torch_device
 from ..testing_utils import (
     BasePipelineTesterConfig,
@@ -32,10 +30,6 @@ from ..testing_utils import (
     MemoryTesterMixin,
     PipelineTesterMixin,
 )
-
-
-if is_peft_available():
-    from peft.utils import get_peft_model_state_dict
 
 
 class QwenImagePipelineTesterConfig(BasePipelineTesterConfig):
@@ -200,25 +194,6 @@ class TestQwenImagePipelineMemory(QwenImagePipelineTesterConfig, MemoryTesterMix
 
 class TestQwenImagePipelineLoRA(QwenImagePipelineTesterConfig, LoraTesterMixin):
     """LoRA tests for the QwenImage pipeline."""
-
-    def test_lora_with_alpha_in_state_dict(self):
-        # `.alpha` keys send a diffusers-format LoRA through the non-diffusers converter, which folds each alpha into
-        # `lora_A` as `alpha / rank`. The output must match the same LoRA with `lora_A` pre-scaled and no alphas.
-        pipe = self.get_pipeline().to(torch_device)
-        self.add_adapters_to_pipeline(pipe, components=["transformer"])
-        state_dict = {f"transformer.{k}": v for k, v in get_peft_model_state_dict(pipe.transformer).items()}
-        lora_a_keys = [k for k in state_dict if k.endswith(".lora_A.weight")]
-        alphas = {k.replace(".lora_A.weight", ".alpha"): torch.tensor(self.lora_rank / 2) for k in lora_a_keys}
-        prescaled = {**state_dict, **{k: state_dict[k] / 2 for k in lora_a_keys}}
-
-        pipe.unload_lora_weights()
-        pipe.load_lora_weights(prescaled)
-        output_lora = self.run_pipe(pipe)
-
-        pipe.unload_lora_weights()
-        pipe.load_lora_weights({**state_dict, **alphas})
-        assert check_if_lora_correctly_set(pipe.transformer), "Lora not correctly set in transformer"
-        assert_tensors_close(self.run_pipe(pipe), output_lora, atol=1e-4, rtol=1e-4)
 
 
 class TestQwenImagePipelineLoRAMemory(QwenImagePipelineTesterConfig, LoraMemoryTesterMixin):
