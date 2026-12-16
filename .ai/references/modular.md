@@ -6,7 +6,7 @@ Shared reference for modular pipeline conventions, patterns, and gotchas.
 
 When adding a new modular pipeline (or reviewing one), skim `src/diffusers/modular_pipelines/qwenimage/`, `src/diffusers/modular_pipelines/flux2/`, `src/diffusers/modular_pipelines/wan/`, and `src/diffusers/modular_pipelines/helios/` first to establish the pattern. Most conventions (file split between `encoders.py` / `before_denoise.py` / `denoise.py` / `decoders.py`, how `expected_components` / `inputs` / `intermediate_outputs` are declared, the denoise-loop wrapping with `LoopSequentialPipelineBlocks`, top-level assembly via `AutoPipelineBlocks` / `SequentialPipelineBlocks` in `modular_blocks_<model>.py`, the `ModularPipeline` subclass shape, the guider-abstracted denoise body, `kwargs_type="denoiser_input_fields"` plumbing) are easiest to internalize by comparison rather than from a fixed list.
 
-**Device handling.** For cache cleanup, use `empty_device_cache(device.type)` from `diffusers.utils.torch_utils` in place of `torch.cuda.empty_cache()`.
+**Device handling.** **Device handling.** Don't use hardcoded "cuda" inside pipeline implementations to specify the execution device. Use `self._execution_device`, instead. For cache cleanup, use `empty_device_cache(device.type)` from `diffusers.utils.torch_utils` in place of `torch.cuda.empty_cache()`.
 
 ## Running a modular pipeline
 
