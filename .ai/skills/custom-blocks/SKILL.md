@@ -5,7 +5,7 @@ description: >
   subclass in a local Python file and needs to package it into a Hub-uploadable
   directory. Covers the workflow from a single `block.py` file to a published
   custom-block repo that consumers can load via
-  `ModularPipeline.from_pretrained(<repo>, trust_remote_code=True)`.
+  `ModularPipeline.from_pretrained(repo_id, trust_remote_code=True)`.
 ---
 
 ## What this skill is for
@@ -70,6 +70,8 @@ your block source, an `auto_map` in the config so consumers know to load it with
 and any artifacts `save_pretrained` writes for that block class.
 
 ## End-to-end example
+
+Use `components._execution_device` when allocating tensors for a block's execution and the input tensor's device when creating a tensor that will interact with that input. See [device handling](references/code_style.md#device-handling) for cache cleanup and other backend operations.
 
 Given a `block.py` like:
 

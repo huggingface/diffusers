@@ -70,6 +70,8 @@ docs/source/en/
 
 **Match the reference's numerical logic.** Restructuring code to fit diffusers APIs (`ModelMixin`, `ConfigMixin`, blocks for modular, etc.) is expected, and required diffusers conventions (e.g. the attention pattern in [models.md](references/models.md)) take precedence. Beyond those, keep the actual computation as close to the reference as possible — don't reorder operations, change the math, or rename internals for aesthetics, even if it looks unclean. Small deviations make output mismatches very hard to track down.
 
+**Derive device placement at runtime.** Follow the [device handling guide](references/code_style.md#device-handling) when porting tensor allocation, autocast, seeding, or cache cleanup from the reference implementation.
+
 ## Weight / Checkpoint Conversion
 
 Convert the original checkpoint into diffusers format with a standalone script under `scripts/` (e.g. `scripts/convert_<model>_to_diffusers.py`). The flow:

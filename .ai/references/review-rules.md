@@ -15,6 +15,7 @@ Before reviewing, read and apply the guidelines in:
 Common mistakes are covered in the common-mistakes / gotcha sections in [code_style.md](code_style.md), [models.md](models.md), [pipelines.md](pipelines.md), and [modular.md](modular.md). Additionally, watch for below patterns that aren't covered there:
 
 - **Ephemeral context.** Comments, docstrings, and files that only made sense to the current PR's author or reviewer don't help a future reader/user/developer. Examples: `# per reviewer comment on PR #NNNN`, `# as discussed in review`, `# TODO from offline chat`, debug printouts. Same for files: parity harnesses, comparison scripts, anything in `scripts/` with hardcoded developer paths or imports from the reference repo. State the *reason* so the comment stands alone, or drop it.
+- **Hardcoded device assumptions.** Check that placement and autocast follow the tensors or pipeline execution device, that cache and memory operations use shared helpers, and that test skips match the feature's hardware requirements. See [device handling](code_style.md#device-handling).
 
 ## Documentation impact
 
