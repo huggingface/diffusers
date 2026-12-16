@@ -8,6 +8,8 @@ Shared reference for pipeline-related conventions, patterns, and gotchas.
 
 When adding a new pipeline (or reviewing one), skim `pipeline_flux.py`, `pipeline_flux2.py`, `pipeline_qwenimage.py`, `pipeline_wan.py` first to establish the pattern. Most conventions (class structure, mixin set, `__call__` shape — input validation → encode prompt → timesteps → latent prep → denoise loop → decode — `encode_prompt` / `prepare_latents` shape, `output_type` / `generator` / `progress_bar` plumbing, `@torch.no_grad()` on `__call__`, LoRA mixin, `from_single_file` support, etc.) are easiest to internalize by comparison rather than from a fixed list.
 
+**Device handling.** Use `self._execution_device` to place pipeline inputs and intermediates on the device where the models will run, including with CPU offload. Hardcoded `.to("cuda")` and `device="cuda"` bypass that placement. Use `TorchDeviceBackend(device)` from `diffusers.utils.torch_utils` if the pipeline needs backend-specific seeding.
+
 ## File structure
 
 ```

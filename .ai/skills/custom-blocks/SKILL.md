@@ -71,7 +71,7 @@ and any artifacts `save_pretrained` writes for that block class.
 
 ## End-to-end example
 
-Use `components._execution_device` when allocating tensors for a block's execution and the input tensor's device when creating a tensor that will interact with that input. See [device handling](references/code_style.md#device-handling) for cache cleanup and other backend operations.
+Follow the [modular conventions](references/modular.md#common-modular-conventions) for device placement and cache cleanup inside blocks.
 
 Given a `block.py` like:
 
