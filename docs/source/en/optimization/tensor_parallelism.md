@@ -149,18 +149,23 @@ torchrun --nproc-per-node 8 tp_cp_flux2.py
 
 The default mesh puts `"tp"` outermost, so each Ulysses group is a run of consecutive ranks. To use a different layout, for example to keep TP inside one NVLink domain on multi-node CUDA, build a mesh with `"tp"`, `"ring"`, and `"ulysses"` dimensions and pass it as `mesh=` on either config. The default layout suits runtimes like AWS Neuron, which only accept contiguous replica groups for all-to-all but tolerate strided groups for the all-reduce that TP needs. Only one axis of the mesh can be contiguous.
 
-Which degree to raise first depends on what you are short of. Tensor parallelism lowers weight memory. Context parallelism lowers activation memory and latency, but leaves each device's share of the weights unchanged. For example, [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) (a 33B audio-video DiT, 56 heads) was loaded in bf16 with `from_pretrained(..., parallel_config=...)` and denoised at 1344×768 and 124 frames, on 8 H200 GPUs connected with NVLink and on 8 RTX PRO 6000 GPUs connected over PCIe. Memory is the same on both, and was measured with `torch.cuda.max_memory_allocated` during denoising:
+Which degree to raise first depends on what you are short of. Tensor parallelism lowers weight memory. Context parallelism lowers activation memory and latency, but leaves each device's share of the weights unchanged. The table uses the [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) transformer (a 33B audio-video DiT with 56 heads) in bf16 at 1344×768 and 124 frames. The TP runs loaded sharded weights through `from_pretrained(..., parallel_config=...)`. Peak memory comes from `torch.cuda.max_memory_allocated`.
 
-| GPUs | config | weights / GPU | peak memory / GPU | s / step (H200) | s / step (RTX PRO 6000) |
+The single-GPU and Ulysses-only timings average eight forward passes after two warmup passes with PyTorch 2.10 and Flash Attention SDPA. Each pass processes 37,840 packed tokens, including 130 synthetic text tokens. The timings use the slowest rank for each pass, and peak memory is the maximum across ranks.
+
+| GPUs | config | weights / GPU | peak GiB / GPU (H200 / RTX PRO 6000) | s / step (H200) | s / step (RTX PRO 6000) |
 |---|---|---|---|---|---|
-| 4 | TP=4 | 15.59 GiB | 19.1 GiB | 2.02 | 5.08 |
-| 8 | TP=8 | 7.87 GiB | 11.3 GiB | 1.18 | 4.18 |
-| 8 | TP=4 × Ulysses=2 | 15.59 GiB | 17.9 GiB | 1.07 | 3.51 |
-| 8 | TP=2 × Ulysses=4\* | 31.03 GiB | 33.0 GiB | 1.01 | 2.58 |
+| 1 | Single GPU | 61.73 GiB | 68.3 / 68.2 | 8.63 | 10.90 |
+| 4 | Ulysses=4 | 61.73 GiB | 64.4 / 64.4 | 2.34 | 3.66 |
+| 8 | Ulysses=8 | 61.73 GiB | 63.8 / 63.8 | 1.19 | 2.18 |
+| 4 | TP=4 | 15.59 GiB | 19.1 / 19.1 | 2.02 | 5.08 |
+| 8 | TP=8 | 7.87 GiB | 11.3 / 11.3 | 1.18 | 4.18 |
+| 8 | TP=4 × Ulysses=2 | 15.59 GiB | 17.9 / 17.9 | 1.07 | 3.51 |
+| 8 | TP=2 × Ulysses=4\* | 31.03 GiB | 33.0 / 33.0 | 1.01 | 2.58 |
 
-\* 56 heads split over TP=2 leaves 28 per rank, which Ulysses=4 does not divide evenly, so this row sets `ulysses_anything=True`.
+\* This configuration used `ulysses_anything=True`.
 
-On the same 8 GPUs, moving degree from TP to context parallelism makes each step faster but raises the memory per GPU. The difference is larger over PCIe, where TP's per-layer all-reduce costs more: TP=2 × Ulysses=4 is 1.6× faster than TP=8 on the RTX PRO 6000 GPUs, and 1.2× faster on the H200 GPUs. Use the smallest `tp_degree` that fits the weights in memory, and the remaining devices for context parallelism. Once the head count caps `tp_degree`, raise the context parallel degree to use more devices.
+On eight GPUs, TP=2 × Ulysses=4 was 1.6× faster than TP=8 on RTX PRO 6000 over PCIe and 1.2× faster on H200 over NVLink. The advantage was larger over PCIe, where TP's per-layer all-reduce costs more. Eight-way Ulysses delivered 7.3× the single-GPU throughput on H200 and 5.0× on RTX PRO 6000 while keeping a full copy of the weights on each GPU. Use the smallest `tp_degree` that fits the weights in memory, and the remaining devices for context parallelism. Once the head count caps `tp_degree`, raise the context parallel degree to use more devices.
 
 ## Limitations
 
