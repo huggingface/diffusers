@@ -71,8 +71,6 @@ and any artifacts `save_pretrained` writes for that block class.
 
 ## End-to-end example
 
-Follow the [modular conventions](references/modular.md#common-modular-conventions) for device placement and cache cleanup inside blocks.
-
 Given a `block.py` like:
 
 ```python
