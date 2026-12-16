@@ -458,15 +458,16 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
         grid_w: int,
         max_sequence_length: int,
         device: torch.device,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int]:
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor, torch.Tensor, torch.Tensor, int]:
         """Prepare the conditioning for the packed text+reference+image sequence (one entry per prompt).
 
         Returns a flat tuple `(prompt_embeds, reference_latents, position_ids, segment_ids, indicator, cond_len)`,
         where `cond_len` is the length of the conditioning (text + reference) region of the packed sequence.
+        `prompt_embeds` covers the text positions and `reference_latents` covers the text and reference positions;
+        `reference_latents` is `None` without reference images.
         """
         prompts = [prompt] if isinstance(prompt, str) else list(prompt)
         batch_size = len(prompts)
-        num_image_tokens = grid_h * grid_w
 
         # Encode each sample's reference images into packed latent tokens.
         encoded_references = [self._encode_reference_images(images, device) for images in reference_images]
@@ -525,17 +526,18 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
             text_lengths, reference_grids, grid_h, grid_w, cond_len, device
         )
 
-        # Scatter the text features and reference latents into the packed sequence; image positions carry neither.
-        total_seq_len = cond_len + num_image_tokens
+        # Place the text features and reference latents at their positions in the packed sequence, which is ordered
+        # [text][reference latents][image]. `prompt_embeds` covers the [text] positions and `reference_latents`
+        # covers the [text][reference latents] positions; neither includes the [image] positions.
+        text_seq_len = cond_len - min(reference_lengths)
         prompt_embeds = torch.zeros(
-            batch_size, total_seq_len, text_features.shape[-1], dtype=text_features.dtype, device=device
+            batch_size, text_seq_len, text_features.shape[-1], dtype=text_features.dtype, device=device
         )
-        # A pipeline loaded without a transformer (the LoRA trainer's text-encoding pipeline) has no reference-latent
-        # width; it also has no VAE, so it cannot have encoded any references to place here.
-        reference_latent_dim = self._reference_latent_dim if self.transformer is not None else 0
-        reference_latents = torch.zeros(
-            batch_size, total_seq_len, reference_latent_dim, dtype=torch.float32, device=device
-        )
+        reference_latents = None
+        if any(reference_lengths):
+            reference_latents = torch.zeros(
+                batch_size, cond_len, self._reference_latent_dim, dtype=torch.float32, device=device
+            )
         for b, (num_text, num_ref) in enumerate(zip(text_lengths, reference_lengths)):
             text_start = cond_len - num_text - num_ref
             prompt_embeds[b, text_start : text_start + num_text] = text_features[b, max_text_tokens - num_text :]
@@ -771,29 +773,32 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
 
         # 3. Replicate the conditioning for num_images_per_prompt.
         llm_features = _expand_tensor_to_effective_batch(llm_features, batch_size, num_images_per_prompt)
-        reference_latents = _expand_tensor_to_effective_batch(reference_latents, batch_size, num_images_per_prompt)
+        if reference_latents is not None:
+            reference_latents = _expand_tensor_to_effective_batch(reference_latents, batch_size, num_images_per_prompt)
         position_ids = _expand_tensor_to_effective_batch(position_ids, batch_size, num_images_per_prompt)
         segment_ids = _expand_tensor_to_effective_batch(segment_ids, batch_size, num_images_per_prompt)
         indicator = _expand_tensor_to_effective_batch(indicator, batch_size, num_images_per_prompt)
+
+        # Prompts of different lengths are left-padded to a common length. The attention only needs a mask to keep
+        # that padding apart from the real tokens, so without padding it runs unmasked.
+        if not (segment_ids == SEQUENCE_PADDING_INDICATOR).any():
+            segment_ids = None
         if do_guidance:
             # The negative prompt has its own conditioning length, so it runs as a separate pass, not batched.
-            neg_features, neg_reference, neg_position_ids, neg_segment_ids, neg_indicator, neg_cond_len = (
-                self.encode_prompt(
-                    prompt=[negative_prompt] * batch_size,
-                    reference_images=[[] for _ in range(batch_size)],
-                    grid_h=grid_h,
-                    grid_w=grid_w,
-                    max_sequence_length=self.config.max_sequence_length,
-                    device=device,
-                )
+            # it does not have reference_latents and segment_ids (it use same negative_prompt so no padding)
+            neg_features, _, neg_position_ids, _, neg_indicator, neg_cond_len = self.encode_prompt(
+                prompt=[negative_prompt] * batch_size,
+                reference_images=[[] for _ in range(batch_size)],
+                grid_h=grid_h,
+                grid_w=grid_w,
+                max_sequence_length=self.config.max_sequence_length,
+                device=device,
             )
-            neg_features, neg_reference, neg_position_ids, neg_segment_ids, neg_indicator = (
+            neg_features, neg_position_ids, neg_indicator = (
                 _expand_tensor_to_effective_batch(x, batch_size, num_images_per_prompt).to(dtype)
                 for x, dtype in (
                     (neg_features, self.transformer.dtype),
-                    (neg_reference, self.transformer.dtype),
                     (neg_position_ids, neg_position_ids.dtype),
-                    (neg_segment_ids, neg_segment_ids.dtype),
                     (neg_indicator, neg_indicator.dtype),
                 )
             )
@@ -830,7 +835,8 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
         # The transformer runs in its loaded compute dtype; cast the (otherwise float32) conditioning to match.
         # `latents` stay float32 for scheduler precision and are cast per-step at the transformer call below.
         llm_features = llm_features.to(self.transformer.dtype)
-        reference_latents = reference_latents.to(self.transformer.dtype)
+        if reference_latents is not None:
+            reference_latents = reference_latents.to(self.transformer.dtype)
 
         # 7. Denoising loop. The scheduler stores `num_train_timesteps`-scaled timesteps; convert back to model time.
         num_train_timesteps = self.scheduler.config.num_train_timesteps
@@ -865,9 +871,8 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
                         hidden_states=neg_packed.to(self.transformer.dtype),
                         timestep=t_model,
                         encoder_hidden_states=neg_features,
-                        reference_hidden_states=neg_reference,
                         position_ids=neg_position_ids,
-                        segment_ids=neg_segment_ids,
+                        segment_ids=None,
                         indicator=neg_indicator,
                         attention_kwargs=self.attention_kwargs,
                         return_dict=False,
