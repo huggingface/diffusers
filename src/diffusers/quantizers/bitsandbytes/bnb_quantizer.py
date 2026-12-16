@@ -98,6 +98,28 @@ class BnB4BitDiffusersQuantizer(DiffusersQuantizer):
         else:
             raise ValueError(f"Wrong `target_dtype` ({target_dtype}) provided.")
 
+    def maybe_update_state_dict(self, state_dict: dict[str, Any]) -> dict[str, Any]:
+        from .utils import BnB4bitQuantizedParameter
+
+        if not self.pre_quantized:
+            return state_dict
+
+        # Bundle each prequantized weight with its statistics, so that a single-file checkpoint converter splitting a
+        # fused weight splits them together.
+        marker = ".quant_state.bitsandbytes__"
+        for param_name in [key.split(marker)[0] for key in state_dict if marker in key]:
+            weight = state_dict.get(param_name)
+            # packed 4-bit weights are stored as integers
+            if weight is None or weight.is_floating_point():
+                continue
+            quantized_stats = {
+                key[len(param_name) + 1 :]: state_dict.pop(key)
+                for key in list(state_dict.keys())
+                if key.startswith(param_name + ".")
+            }
+            state_dict[param_name] = BnB4bitQuantizedParameter(weight, quantized_stats)
+        return state_dict
+
     def check_if_quantized_param(
         self,
         model: "ModelMixin",
@@ -131,6 +153,8 @@ class BnB4BitDiffusersQuantizer(DiffusersQuantizer):
     ):
         import bitsandbytes as bnb
 
+        from .utils import BnB4bitQuantizedParameter
+
         module, tensor_name = get_module_from_name(model, param_name)
 
         if tensor_name not in module._parameters:
@@ -150,6 +174,11 @@ class BnB4BitDiffusersQuantizer(DiffusersQuantizer):
 
         if not isinstance(module._parameters[tensor_name], bnb.nn.Params4bit):
             raise ValueError("this function only loads `Linear4bit components`")
+
+        if isinstance(param_value, BnB4bitQuantizedParameter):
+            # Unbundle into the state dict layout that the prequantized branch below reads.
+            state_dict = {f"{param_name}.{key}": value for key, value in param_value.quantized_stats.items()}
+            param_value = param_value.as_tensor()
         if (
             old_value.device == torch.device("meta")
             and target_device not in ["meta", torch.device("meta")]
@@ -252,7 +281,7 @@ class BnB4BitDiffusersQuantizer(DiffusersQuantizer):
         keep_in_fp32_modules: list[str] = [],
         **kwargs,
     ):
-        from .utils import replace_with_bnb_linear
+        from .utils import BnB4bitQuantizedParameter, replace_with_bnb_linear
 
         load_in_8bit_fp32_cpu_offload = self.quantization_config.llm_int8_enable_fp32_cpu_offload
 
@@ -263,6 +292,16 @@ class BnB4BitDiffusersQuantizer(DiffusersQuantizer):
             self.modules_to_not_convert = [self.modules_to_not_convert]
 
         self.modules_to_not_convert.extend(keep_in_fp32_modules)
+
+        # A prequantized single-file checkpoint can leave some linear layers unquantized.
+        state_dict = kwargs.get("state_dict") or {}
+        if any(isinstance(value, BnB4bitQuantizedParameter) for value in state_dict.values()):
+            self.modules_to_not_convert = self.modules_to_not_convert + [
+                name
+                for name, module in model.named_modules()
+                if isinstance(module, torch.nn.Linear)
+                and not isinstance(state_dict.get(f"{name}.weight"), BnB4bitQuantizedParameter)
+            ]
 
         # Extend `self.modules_to_not_convert` to keys that are supposed to be offloaded to `cpu` or `disk`
         if isinstance(device_map, dict) and len(device_map.keys()) > 1:

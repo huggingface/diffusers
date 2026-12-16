@@ -29,6 +29,7 @@ if is_torch_available():
 
 if is_bitsandbytes_available():
     import bitsandbytes as bnb
+    from bitsandbytes.utils import pack_dict_to_tensor, unpack_tensor_to_dict
 
 if is_accelerate_available():
     import accelerate
@@ -36,6 +37,65 @@ if is_accelerate_available():
     from accelerate.hooks import add_hook_to_module, remove_hook_from_module
 
 logger = logging.get_logger(__name__)
+
+
+if is_torch_available():
+
+    class BnB4bitQuantizedParameter(nn.Parameter):
+        """A prequantized 4-bit weight bundled with its quantization statistics.
+
+        Single-file checkpoint converters chunk fused weights (such as a fused QKV projection) along the output
+        dimension. Bundling splits `absmax` with the packed weight and updates the shape stored in the quant state;
+        any other shape or dtype change is refused.
+        """
+
+        def __new__(cls, data, quantized_stats):
+            self = torch.Tensor._make_subclass(cls, data, False)
+            self.quantized_stats = quantized_stats
+            return self
+
+        def as_tensor(self):
+            return torch.Tensor._make_subclass(torch.Tensor, self, False)
+
+        def __repr__(self):
+            return f"BnB4bitQuantizedParameter(data={self.as_tensor()!r})"
+
+        def _chunk(self, chunks):
+            stats = self.quantized_stats
+            quant_state_key = next(key for key in stats if key.startswith("quant_state.bitsandbytes__"))
+            quant_state = unpack_tensor_to_dict(stats[quant_state_key])
+            rows, columns = quant_state["shape"]
+            # Every part has to hold whole quantization blocks, and nested (double quantized) statistics do not split.
+            if "nested_absmax" in stats or rows % chunks or (rows // chunks * columns) % quant_state["blocksize"]:
+                raise NotImplementedError(f"This 4-bit quantized weight cannot be split into {chunks} chunks.")
+            part_quant_state = pack_dict_to_tensor({**quant_state, "shape": [rows // chunks, columns]})
+            with torch._C.DisableTorchFunctionSubclass():
+                weights = torch.chunk(self, chunks, dim=0)
+            return tuple(
+                BnB4bitQuantizedParameter(weight, {**stats, "absmax": absmax, quant_state_key: part_quant_state})
+                for weight, absmax in zip(weights, stats["absmax"].chunk(chunks, dim=0))
+            )
+
+        @classmethod
+        def __torch_function__(cls, func, types, args=(), kwargs=None):
+            kwargs = kwargs or {}
+            if func in (torch.chunk, torch.Tensor.chunk):
+                chunks = kwargs.get("chunks", args[1] if len(args) > 1 else None)
+                dim = kwargs.get("dim", args[2] if len(args) > 2 else 0)
+                if dim != 0:
+                    raise NotImplementedError(f"chunk along dim={dim} is not supported on quantized weights.")
+                return args[0]._chunk(chunks)
+
+            source = next(a for a in torch.utils._pytree.tree_leaves(args) if isinstance(a, cls))
+            with torch._C.DisableTorchFunctionSubclass():
+                result = func(*args, **kwargs)
+            if not isinstance(result, torch.Tensor) or func in torch.overrides.get_default_nowrap_functions():
+                return result
+            if result.shape != source.shape or result.dtype != source.dtype:
+                raise NotImplementedError(
+                    f"{getattr(func, '__name__', func)} changes the shape or dtype of a quantized weight, which is not supported."
+                )
+            return BnB4bitQuantizedParameter(result, source.quantized_stats)
 
 
 def _replace_with_bnb_linear(

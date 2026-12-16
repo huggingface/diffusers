@@ -167,6 +167,7 @@ CHECKPOINT_KEY_NAMES = {
     ],
     "qwen-image-2.1": ["model.diffusion_model.txt_in.text_norm.weight", "txt_in.text_norm.weight"],
     "krea2": ["model.diffusion_model.txtfusion.projector.weight", "txtfusion.projector.weight"],
+    "ideogram-4.6": "reference_latent_indicator.weight",
 }
 
 DIFFUSERS_DEFAULT_PIPELINE_PATHS = {
@@ -256,6 +257,7 @@ DIFFUSERS_DEFAULT_PIPELINE_PATHS = {
     "qwen-image-2.1": {"pretrained_model_name_or_path": "Qwen/Qwen-Image-2.1"},
     "krea2": {"pretrained_model_name_or_path": "krea/Krea-2-Raw"},
     "minimax-h3": {"pretrained_model_name_or_path": "MiniMaxAI/MiniMax-H3"},
+    "ideogram-4.6": {"pretrained_model_name_or_path": "ideogram-ai/Ideogram-4.6-dev"},
 }
 
 # Use to configure model sample size when original config is provided
@@ -856,6 +858,9 @@ def infer_diffusers_model_type(checkpoint):
 
     elif CHECKPOINT_KEY_NAMES["minimax-h3"] in checkpoint:
         model_type = "minimax-h3"
+
+    elif CHECKPOINT_KEY_NAMES["ideogram-4.6"] in checkpoint:
+        model_type = "ideogram-4.6"
 
     else:
         model_type = "v1"
@@ -4473,5 +4478,24 @@ def convert_krea2_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
         if new_key.startswith("transformer_blocks.") and new_key.endswith(".scale_shift_table"):
             value = value.reshape(6, -1)
         converted_state_dict[new_key] = value
+
+    return converted_state_dict
+
+
+def convert_ideogram46_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
+    converted_state_dict = {}
+    for key in list(checkpoint.keys()):
+        value = checkpoint.pop(key)
+        if key.endswith(".attention.qkv.weight"):
+            # the original attention fuses the query, key and value projections, in that row order
+            prefix = key.removesuffix("qkv.weight")
+            to_q, to_k, to_v = torch.chunk(value, 3, dim=0)
+            converted_state_dict[f"{prefix}to_q.weight"] = to_q
+            converted_state_dict[f"{prefix}to_k.weight"] = to_k
+            converted_state_dict[f"{prefix}to_v.weight"] = to_v
+        elif key.endswith(".attention.o.weight"):
+            converted_state_dict[key.removesuffix("o.weight") + "to_out.0.weight"] = value
+        else:
+            converted_state_dict[key] = value
 
     return converted_state_dict
