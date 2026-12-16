@@ -35,6 +35,7 @@ from huggingface_hub.constants import HF_HUB_OFFLINE
 
 from .. import __version__
 from ..utils import (
+    deprecate,
     get_logger,
     is_comfy_kitchen_available,
     is_comfy_kitchen_version,
@@ -247,6 +248,7 @@ class AttentionBackendName(str, Enum):
     SAGE_HUB = "sage_hub"
     SAGE_BLACKWELL_HUB = "sage_blackwell_hub"
     SAGE_VARLEN = "sage_varlen"
+    SAGE_VARLEN_HUB = "sage_varlen_hub"
     _SAGE_QK_INT8_PV_FP8_CUDA = "_sage_qk_int8_pv_fp8_cuda"
     _SAGE_QK_INT8_PV_FP8_CUDA_SM90 = "_sage_qk_int8_pv_fp8_cuda_sm90"
     _SAGE_QK_INT8_PV_FP16_CUDA = "_sage_qk_int8_pv_fp16_cuda"
@@ -260,6 +262,22 @@ class AttentionBackendName(str, Enum):
 
     # `comfy-kitchen`
     COMFY_KITCHEN_INT8 = "comfy_kitchen_int8"
+
+
+_DEPRECATED_ATTENTION_BACKENDS = {
+    AttentionBackendName.FLASH: AttentionBackendName.FLASH_HUB,
+    AttentionBackendName.FLASH_VARLEN: AttentionBackendName.FLASH_VARLEN_HUB,
+    AttentionBackendName._FLASH_3: AttentionBackendName._FLASH_3_HUB,
+    AttentionBackendName._FLASH_VARLEN_3: AttentionBackendName._FLASH_3_VARLEN_HUB,
+    AttentionBackendName.SAGE: AttentionBackendName.SAGE_HUB,
+    AttentionBackendName.SAGE_VARLEN: AttentionBackendName.SAGE_VARLEN_HUB,
+}
+
+
+@functools.lru_cache(maxsize=None)
+def _warn_deprecated_attention_backend(backend: AttentionBackendName) -> None:
+    replacement = _DEPRECATED_ATTENTION_BACKENDS[backend]
+    deprecate(backend.value, "1.0.0", f"Please use the `{replacement.value}` attention backend instead.", stacklevel=3)
 
 
 class _AttentionBackendRegistry:
@@ -319,6 +337,7 @@ class _HubKernelConfig:
     function_attr: str
     revision: str | None = None
     version: int | None = None
+    min_kernels_version: str = "0.12"
     kernel_fn: Callable | None = None
     wrapped_forward_attr: str | None = None
     wrapped_backward_attr: str | None = None
@@ -360,6 +379,13 @@ _HUB_KERNELS_REGISTRY: dict["AttentionBackendName", _HubKernelConfig] = {
         repo_id="SageAttention/sage-attention",
         function_attr="sageattn",
         version=3,
+        min_kernels_version="0.14.0",
+    ),
+    AttentionBackendName.SAGE_VARLEN_HUB: _HubKernelConfig(
+        repo_id="SageAttention/sage-attention",
+        function_attr="sageattn_varlen",
+        version=3,
+        min_kernels_version="0.14.0",
     ),
     AttentionBackendName.SAGE_BLACKWELL_HUB: _HubKernelConfig(
         repo_id="SageAttention/sage-blackwell",
@@ -370,6 +396,7 @@ _HUB_KERNELS_REGISTRY: dict["AttentionBackendName", _HubKernelConfig] = {
         repo_id="kernels-community/flash-attn4",
         function_attr="flash_attn_func",
         version=0,
+        min_kernels_version="0.12.3",
     ),
     AttentionBackendName.AITER_FA2_HUB: _HubKernelConfig(
         repo_id="kernels-community/aiter-flash-attn-ck",
@@ -429,6 +456,9 @@ def dispatch_attention_fn(
         # Skip the `Enum` call for members: older torch versions cannot always trace it in a full graph.
         backend_name = backend if isinstance(backend, AttentionBackendName) else AttentionBackendName(backend)
         backend_fn = _AttentionBackendRegistry._backends.get(backend_name)
+
+    if backend_name in _DEPRECATED_ATTENTION_BACKENDS and not torch.compiler.is_compiling():
+        _warn_deprecated_attention_backend(backend_name)
 
     kwargs = {
         "query": query,
@@ -542,6 +572,9 @@ def _check_shape(
 
 
 def _check_attention_backend_requirements(backend: AttentionBackendName) -> None:
+    if backend in _DEPRECATED_ATTENTION_BACKENDS:
+        _warn_deprecated_attention_backend(backend)
+
     if backend in [AttentionBackendName.FLASH, AttentionBackendName.FLASH_VARLEN]:
         if not _CAN_USE_FLASH_ATTN:
             raise RuntimeError(
@@ -554,29 +587,15 @@ def _check_attention_backend_requirements(backend: AttentionBackendName) -> None
                 f"Flash Attention 3 backend '{backend.value}' is not usable because of missing package or the version is too old. Please build FA3 beta release from source."
             )
 
-    elif backend in [
-        AttentionBackendName.FLASH_HUB,
-        AttentionBackendName.FLASH_VARLEN_HUB,
-        AttentionBackendName._FLASH_3_HUB,
-        AttentionBackendName._FLASH_3_VARLEN_HUB,
-        AttentionBackendName.SAGE_HUB,
-        AttentionBackendName.SAGE_BLACKWELL_HUB,
-        AttentionBackendName.FLASH_4_HUB,
-        AttentionBackendName.AITER_FA2_HUB,
-        AttentionBackendName.AITER_SAGE_HUB,
-    ]:
+    elif backend in _HUB_KERNELS_REGISTRY:
         if not is_kernels_available():
             raise RuntimeError(
                 f"Backend '{backend.value}' is not usable because the `kernels` package isn't available. Please install it with `pip install kernels`."
             )
-        if not is_kernels_version(">=", "0.12"):
+        min_version = _HUB_KERNELS_REGISTRY[backend].min_kernels_version
+        if not is_kernels_version(">=", min_version):
             raise RuntimeError(
-                f"Backend '{backend.value}' needs to be used with a `kernels` version of at least 0.12. Please update with `pip install -U kernels`."
-            )
-
-        if backend == AttentionBackendName.FLASH_4_HUB and not is_kernels_version(">=", "0.12.3"):
-            raise RuntimeError(
-                f"Backend '{backend.value}' needs to be used with a `kernels` version of at least 0.12.3. Please update with `pip install -U kernels`."
+                f"Backend '{backend.value}' needs to be used with a `kernels` version of at least {min_version}. Please update with `pip install -U kernels`."
             )
 
     elif backend in [
@@ -770,16 +789,19 @@ def _maybe_download_kernel_for_backend(backend: AttentionBackendName) -> None:
                     "`DIFFUSERS_TRUST_REMOTE_KERNELS=true` to allow it."
                 )
 
-        trust_kwargs = (
+        kernel_kwargs = (
             {"trust_remote_code": DIFFUSERS_TRUST_REMOTE_KERNELS} if is_kernels_version(">=", "0.14.0") else {}
         )
+        # sageattn_varlen uses Triton, so the package’s list of precompiled CUDA architectures doesn’t apply.
+        if backend == AttentionBackendName.SAGE_VARLEN_HUB and is_kernels_version(">=", "0.16.1"):
+            kernel_kwargs["check_arch"] = False
 
         kernel_module = get_kernel(
             repo_id,
             revision=config.revision,
             version=config.version,
             user_agent={"diffusers": __version__},
-            **trust_kwargs,
+            **kernel_kwargs,
         )
         if needs_kernel:
             config.kernel_fn = _resolve_kernel_attr(kernel_module, config.function_attr)
@@ -4341,6 +4363,37 @@ def _sage_varlen_attention(
     return_lse: bool = False,
     _parallel_config: "ParallelConfig" | None = None,
 ) -> torch.Tensor:
+    return _sage_varlen_attention_impl(sageattn_varlen, query, key, value, attn_mask, is_causal, scale, return_lse)
+
+
+@_AttentionBackendRegistry.register(
+    AttentionBackendName.SAGE_VARLEN_HUB,
+    constraints=[_check_device_cuda, _check_qkv_dtype_bf16_or_fp16, _check_shape],
+)
+def _sage_varlen_attention_hub(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: torch.Tensor | None = None,
+    is_causal: bool = False,
+    scale: float | None = None,
+    return_lse: bool = False,
+    _parallel_config: "ParallelConfig" | None = None,
+) -> torch.Tensor:
+    func = _HUB_KERNELS_REGISTRY[AttentionBackendName.SAGE_VARLEN_HUB].kernel_fn
+    return _sage_varlen_attention_impl(func, query, key, value, attn_mask, is_causal, scale, return_lse)
+
+
+def _sage_varlen_attention_impl(
+    func: Callable,
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: torch.Tensor | None,
+    is_causal: bool,
+    scale: float | None,
+    return_lse: bool,
+) -> torch.Tensor:
     if return_lse:
         raise ValueError("Sage varlen backend does not support setting `return_lse=True`.")
 
@@ -4350,24 +4403,20 @@ def _sage_varlen_attention(
     if attn_mask is not None:
         attn_mask = _normalize_attn_mask(attn_mask, batch_size, seq_len_kv)
 
-    (_, seqlens_k), (cu_seqlens_q, cu_seqlens_k), (max_seqlen_q, max_seqlen_k) = (
-        _prepare_for_flash_attn_or_sage_varlen(
-            batch_size, seq_len_q, seq_len_kv, attn_mask=attn_mask, device=query.device
-        )
+    _, (cu_seqlens_q, cu_seqlens_k), (max_seqlen_q, max_seqlen_k) = _prepare_for_flash_attn_or_sage_varlen(
+        batch_size, seq_len_q, seq_len_kv, attn_mask=attn_mask, device=query.device
     )
 
-    key_valid, value_valid = [], []
-    for b in range(batch_size):
-        valid_len = seqlens_k[b]
-        key_valid.append(key[b, :valid_len])
-        value_valid.append(value[b, :valid_len])
+    if attn_mask is None:
+        key_packed = key.flatten(0, 1)
+        value_packed = value.flatten(0, 1)
+    else:
+        indices = attn_mask.nonzero(as_tuple=True)
+        key_packed = key[indices]
+        value_packed = value[indices]
 
-    query_packed = query.flatten(0, 1)
-    key_packed = torch.cat(key_valid, dim=0)
-    value_packed = torch.cat(value_valid, dim=0)
-
-    out = sageattn_varlen(
-        q=query_packed,
+    out = func(
+        q=query.flatten(0, 1),
         k=key_packed,
         v=value_packed,
         cu_seqlens_q=cu_seqlens_q,
@@ -4377,9 +4426,7 @@ def _sage_varlen_attention(
         is_causal=is_causal,
         sm_scale=scale,
     )
-    out = out.unflatten(0, (batch_size, -1))
-
-    return out
+    return out.unflatten(0, (batch_size, -1))
 
 
 @_AttentionBackendRegistry.register(
