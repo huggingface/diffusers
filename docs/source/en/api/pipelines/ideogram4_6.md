@@ -224,6 +224,19 @@ pipe = Ideogram46Pipeline.from_pretrained(
 ).to("cuda")
 ```
 
+The INT8 checkpoint is meant to run attention in INT8 on every layer except 22, 23, 24 and 30 to 33. Diffusers uses the
+default attention backend on all layers, so set the [`comfy_kitchen_int8`](../../optimization/attention_backends)
+backend on those layers to use the checkpoint as it was made and get faster inference.
+
+```python
+for i, layer in enumerate(transformer.layers):
+    if i not in (22, 23, 24, 30, 31, 32, 33):
+        layer.attention.set_attention_backend("comfy_kitchen_int8")
+```
+
+> [!NOTE]
+> INT8 attention changes the output compared to the default attention backend.
+
 ## Ideogram46Pipeline
 
 [[autodoc]] Ideogram46Pipeline
