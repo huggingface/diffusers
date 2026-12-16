@@ -465,7 +465,7 @@ class AnyFlowPipeline(DiffusionPipeline, WanLoraLoaderMixin):
                 [diffusers.models.attention_processor](https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/attention_processor.py).
             callback_on_step_end (`Callable`, *optional*):
                 A function or [`PipelineCallback`] called at the end of each inference step. See
-                [`callbacks`](../callbacks) for details.
+                [`callbacks`](../../using-diffusers/callback) for details.
             callback_on_step_end_tensor_inputs (`List[str]`, *optional*, defaults to `["latents"]`):
                 The tensor inputs forwarded to the callback. Must be a subset of `self._callback_tensor_inputs`.
             max_sequence_length (`int`, defaults to `512`):
