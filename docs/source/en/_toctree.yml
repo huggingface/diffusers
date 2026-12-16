@@ -7,6 +7,10 @@
     title: Quickstart
   - local: using-diffusers/cli
     title: Command line interface
+  - local: using-diffusers/serve
+    title: Serving
+  - local: using-diffusers/gms
+    title: Generative Media Spec
   title: Get started
 - isExpanded: true
   sections:
@@ -379,6 +383,8 @@
         title: HunyuanVideo15Transformer3DModel
       - local: api/models/hunyuan_video_transformer_3d
         title: HunyuanVideoTransformer3DModel
+      - local: api/models/ideogram4_6_transformer2d
+        title: Ideogram46Transformer2DModel
       - local: api/models/ideogram4_transformer2d
         title: Ideogram4Transformer2DModel
       - local: api/models/transformer_joyimage_edit_plus
@@ -629,6 +635,8 @@
         title: HunyuanImage2.1
       - local: api/pipelines/ideogram4
         title: Ideogram 4
+      - local: api/pipelines/ideogram4_6
+        title: Ideogram 4.6 dev
       - local: api/pipelines/pix2pix
         title: InstructPix2Pix
       - local: api/pipelines/joyimage_edit
