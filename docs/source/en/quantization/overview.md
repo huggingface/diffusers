@@ -164,6 +164,6 @@ Check out the resources below to learn more about quantization.
 
 - Refer to the [Contribute new quantization method guide](https://huggingface.co/docs/transformers/main/en/quantization/contribute) if you're interested in adding a new quantization method.
 
-- The Transformers quantization [Overview](https://huggingface.co/docs/transformers/quantization/overview#when-to-use-what) provides an overview of the pros and cons of different quantization backends.
+- The Transformers quantization [Overview](https://huggingface.co/docs/transformers/quantization/overview#choose-a-method) provides an overview of the pros and cons of different quantization backends.
 
 - Read the [Exploring Quantization Backends in Diffusers](https://huggingface.co/blog/diffusers-quantization) blog post for a brief introduction to each quantization backend, how to choose a backend, and combining quantization with other memory optimizations.

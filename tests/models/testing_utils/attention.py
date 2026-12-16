@@ -23,7 +23,7 @@ import torch
 from diffusers.models.attention import AttentionMixin, AttentionModuleMixin
 from diffusers.models.attention_dispatch import AttentionBackendName, _AttentionBackendRegistry, attention_backend
 from diffusers.models.attention_processor import Attention, AttnProcessor
-from diffusers.utils import is_kernels_available, is_torch_version
+from diffusers.utils import is_comfy_kitchen_available, is_kernels_available, is_torch_version
 from diffusers.utils.constants import DIFFUSERS_TRUST_REMOTE_KERNELS
 
 from ...testing_utils import assert_tensors_close, backend_empty_cache, is_attention, is_torch_compile, torch_device
@@ -165,6 +165,18 @@ _PARAM_AITER_SAGE_HUB = pytest.param(
     ],
 )
 
+_PARAM_COMFY_KITCHEN_INT8 = pytest.param(
+    AttentionBackendName.COMFY_KITCHEN_INT8,
+    id="comfy_kitchen_int8",
+    marks=[
+        pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for comfy_kitchen_int8 backend."),
+        pytest.mark.skipif(
+            not is_comfy_kitchen_available(),
+            reason="`comfy-kitchen` is required for comfy_kitchen_int8 backend. Install with `pip install comfy-kitchen`.",
+        ),
+    ],
+)
+
 # All backends under test.
 _ALL_BACKEND_PARAMS = [
     _PARAM_NATIVE_CUDNN,
@@ -175,6 +187,7 @@ _ALL_BACKEND_PARAMS = [
     _PARAM_SAGE_HUB,
     _PARAM_SAGE_BLACKWELL_HUB,
     _PARAM_AITER_SAGE_HUB,
+    _PARAM_COMFY_KITCHEN_INT8,
 ]
 
 # Backends that perform non-deterministic operations and therefore cannot run when
