@@ -87,6 +87,10 @@ if is_comfy_kitchen_available():
                 self.rows_rearranged,
             )
 
+        # `ComfyQuantizedTensor` is a wrapped tensor object, so group offloading moves it with
+        # `_apply_to_inner_tensors`, which runs `__tensor_flatten__` and `__tensor_unflatten__`. Without the
+        # overrides, this would return Comfy-Kitchen's `QuantizedTensor` rather than our version, which has extra
+        # attributes. We override both here to preserve the attributes.
         def __tensor_flatten__(self):
             inner_tensors, ctx = super().__tensor_flatten__()
             for name in ("input_scale", "pre_quant_scale"):
@@ -288,7 +292,13 @@ class ComfyLinear(nn.Linear):
                 if weight._layout_cls == "TensorCoreFP8Layout":
                     quant_kwargs["dtype"] = weight.storage_dtype
                 inputs = QuantizedTensor.from_float(inputs, weight._layout_cls, **quant_kwargs)
-            output = F.linear(inputs, weight, self.bias)
+                # The bias is added separately because MXFP8 pads the weight rows, and `scaled_mm` rejects a bias
+                # that does not match the padded size.
+                output = F.linear(inputs, weight)
+                if self.bias is not None:
+                    output = output + self.bias.to(output.dtype)
+            else:
+                output = F.linear(inputs, weight, self.bias)
         return output.to(weight.dtype).reshape(*shape[:-1], self.out_features)
 
 

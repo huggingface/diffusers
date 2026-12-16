@@ -100,6 +100,7 @@ def padded_checkpoint(quant_format, rows, columns, prefix="linear"):
 
 @is_quantization
 @is_comfy
+@require_accelerator
 @require_comfy_kitchen
 class TestComfyQuantization:
     @pytest.mark.parametrize("quant_format", FORMATS)
@@ -165,7 +166,6 @@ class TestComfyQuantization:
         torch.testing.assert_close(actual._qdata, original._qdata[order], rtol=0, atol=0)
         torch.testing.assert_close(actual.params.scale, original.params.scale[order], rtol=0, atol=0)
 
-    @require_accelerator
     @pytest.mark.parametrize("quant_format", ["nvfp4", "mxfp8"])
     def test_padded_weight_restores_linear_shape(self, quant_format):
         state, reference = padded_checkpoint(quant_format, 100, 50, "0")
@@ -217,7 +217,6 @@ class TestComfyQuantization:
         with pytest.raises(NotImplementedError, match="input features"):
             first.chunk(2, dim=1)
 
-    @require_accelerator
     @pytest.mark.parametrize("quant_format", FORMATS)
     def test_linear_runtime_matches_layout_reference(self, quant_format):
         q = bundle(checkpoint(quant_format, rows=128))["linear.weight"].to(torch_device)

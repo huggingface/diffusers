@@ -2151,6 +2151,7 @@ class ComfyConfigMixin:
     """
 
     COMFY_CONVROT_GROUPSIZE = 4
+    COMFY_DUMMY_FORMATS = ["int8_tensorwise", "float8_e4m3fn", "nvfp4", "mxfp8"]
 
     @property
     def comfy_filename(self):
@@ -2177,8 +2178,10 @@ class ComfyConfigMixin:
         return quantized_modules & linears
 
     @torch.no_grad()
-    def _comfy_quantized_state_dict(self, model):
+    def _comfy_quantized_state_dict(self, model, quant_format):
         from comfy_kitchen.tensor import QuantizedTensor
+
+        from diffusers.quantizers.comfy.comfy_quantizer import COMFY_FORMATS
 
         quantized_modules = self._comfy_quantized_linears(model)
         assert quantized_modules, "the small model has none of the linears the checkpoint quantizes"
@@ -2189,35 +2192,40 @@ class ComfyConfigMixin:
             if not name.endswith(".weight") or module_name not in quantized_modules:
                 state_dict[name] = tensor
                 continue
-            # ConvRot rotates groups of input features, so linears whose width the group does not divide stay unrotated
-            convrot = tensor.shape[1] % self.COMFY_CONVROT_GROUPSIZE == 0
-            quantized = QuantizedTensor.from_float(
-                tensor,
-                "TensorWiseINT8Layout",
-                per_channel=True,
-                convrot=convrot,
-                convrot_groupsize=self.COMFY_CONVROT_GROUPSIZE,
-            )
-            marker = {
-                "format": "int8_tensorwise",
-                "convrot": convrot,
-                "convrot_groupsize": self.COMFY_CONVROT_GROUPSIZE,
-            }
-            state_dict[name] = quantized._qdata
-            state_dict[f"{module_name}.weight_scale"] = quantized.params.scale
+            layout = COMFY_FORMATS[quant_format][0]
+            marker = {"format": quant_format}
+            if quant_format == "int8_tensorwise":
+                # ConvRot rotates groups of input features, so linears whose width the group does not divide stay unrotated
+                convrot = tensor.shape[1] % self.COMFY_CONVROT_GROUPSIZE == 0
+                quantized = QuantizedTensor.from_float(
+                    tensor,
+                    layout,
+                    per_channel=True,
+                    convrot=convrot,
+                    convrot_groupsize=self.COMFY_CONVROT_GROUPSIZE,
+                )
+                marker.update(convrot=convrot, convrot_groupsize=self.COMFY_CONVROT_GROUPSIZE)
+            else:
+                quantized = QuantizedTensor.from_float(tensor.to(torch_device, torch.bfloat16), layout)
+            state_dict[name] = quantized._qdata.cpu()
+            if quant_format == "nvfp4":
+                state_dict[f"{module_name}.weight_scale"] = quantized.params.block_scale.cpu()
+                state_dict[f"{module_name}.weight_scale_2"] = quantized.params.scale.cpu()
+            else:
+                state_dict[f"{module_name}.weight_scale"] = quantized.params.scale.cpu()
             state_dict[f"{module_name}.comfy_quant"] = torch.tensor(
                 list(json.dumps(marker).encode()), dtype=torch.uint8
             )
         return state_dict
 
     def _create_quantized_model(self, config_kwargs=None, **extra_kwargs):
-        if config_kwargs is None:
-            config_kwargs = {"compute_dtype": torch.bfloat16}
+        config_kwargs = dict(config_kwargs or {"compute_dtype": torch.bfloat16})
+        quant_format = config_kwargs.pop("quant_format", "int8_tensorwise")
 
         config = ComfyQuantizationConfig(**config_kwargs)
         torch.manual_seed(0)
         model = self.model_class(**self.get_init_dict()).eval()
-        state_dict = self._comfy_quantized_state_dict(model)
+        state_dict = self._comfy_quantized_state_dict(model, quant_format)
         kwargs = {
             "quantization_config": config,
             "torch_dtype": config.compute_dtype,
@@ -2241,27 +2249,32 @@ class ComfyConfigMixin:
 @require_accelerator
 @require_comfy_kitchen
 class ComfyTesterMixin(ComfyConfigMixin, QuantizationTesterMixin):
-    def test_comfy_quantization_inference(self):
-        self._test_quantization_inference({"compute_dtype": torch.bfloat16})
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    def test_comfy_quantization_inference(self, quant_format):
+        self._test_quantization_inference({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
 
-    def test_comfy_keep_modules_in_fp32(self):
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    def test_comfy_keep_modules_in_fp32(self, quant_format):
         _keep_in_fp32_modules = self.model_class._keep_in_fp32_modules
         self.model_class._keep_in_fp32_modules = ["to_q"]
 
         try:
-            self._test_keep_modules_in_fp32({"compute_dtype": torch.bfloat16})
+            self._test_keep_modules_in_fp32({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
         finally:
             self.model_class._keep_in_fp32_modules = _keep_in_fp32_modules
 
-    def test_comfy_quantization_dtype_assignment(self):
-        self._test_quantization_dtype_assignment({"compute_dtype": torch.bfloat16})
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    def test_comfy_quantization_dtype_assignment(self, quant_format):
+        self._test_quantization_dtype_assignment({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
 
-    def test_comfy_dequantize(self):
-        self._test_dequantize({"compute_dtype": torch.bfloat16})
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    def test_comfy_dequantize(self, quant_format):
+        self._test_dequantize({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
 
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
     @torch.no_grad()
-    def test_comfy_group_offload(self):
-        model = self._create_quantized_model()
+    def test_comfy_group_offload(self, quant_format):
+        model = self._create_quantized_model({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
         model.enable_group_offload(
             onload_device=torch.device(torch_device), offload_device=torch.device("cpu"), offload_type="leaf_level"
         )
@@ -2271,11 +2284,14 @@ class ComfyTesterMixin(ComfyConfigMixin, QuantizationTesterMixin):
         assert output is not None, "Model output is None"
         assert not torch.isnan(output).any(), "Model output contains NaN"
 
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
     @torch.no_grad()
-    def test_comfy_model_cpu_offload(self):
+    def test_comfy_model_cpu_offload(self, quant_format):
         from accelerate import cpu_offload_with_hook
 
-        model = self._create_quantized_model(device_map="cpu")
+        model = self._create_quantized_model(
+            {"compute_dtype": torch.bfloat16, "quant_format": quant_format}, device_map="cpu"
+        )
         _, hook = cpu_offload_with_hook(model, torch_device)
 
         inputs = self.get_dummy_inputs()
