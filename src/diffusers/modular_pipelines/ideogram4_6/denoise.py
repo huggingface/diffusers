@@ -17,7 +17,7 @@ import inspect
 
 import torch
 
-from ...models.transformers.transformer_ideogram4_6 import SEQUENCE_PADDING_INDICATOR, Ideogram46Transformer2DModel
+from ...models.transformers.transformer_ideogram4_6 import Ideogram46Transformer2DModel
 from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import logging
 from ..modular_pipeline import (
@@ -110,9 +110,8 @@ class Ideogram46LoopDenoiser(ModularPipelineBlocks):
             ),
             InputParam(
                 name="segment_ids",
-                required=True,
                 type_hint=torch.Tensor,
-                description="Block-diagonal segment ids.",
+                description="Block-diagonal segment ids. `None` when the batch has no padding.",
             ),
             InputParam(
                 name="indicator",
@@ -140,19 +139,13 @@ class Ideogram46LoopDenoiser(ModularPipelineBlocks):
             if k in transformer_args
         }
 
-        # Prompts of different lengths are left-padded to a common length. The attention only needs a mask to keep
-        # that padding apart from the real tokens, so without padding it runs unmasked.
-        segment_ids = block_state.segment_ids
-        if not (segment_ids == SEQUENCE_PADDING_INDICATOR).any():
-            segment_ids = None
-
         # The transformer operates on the full packed sequence; the velocity is the image-token region.
         model_out = transformer(
             hidden_states=block_state.packed_latents.to(transformer.dtype),
             timestep=block_state.t_model.to(transformer.dtype),
             encoder_hidden_states=block_state.prompt_embeds.to(transformer.dtype),
             position_ids=block_state.position_ids,
-            segment_ids=segment_ids,
+            segment_ids=block_state.segment_ids,
             indicator=block_state.indicator,
             attention_kwargs=block_state.attention_kwargs,
             return_dict=False,
@@ -215,8 +208,8 @@ class Ideogram46DenoiseStep(LoopSequentialPipelineBlocks):
               Packed encoder_hidden_states.
           position_ids (`Tensor`):
               3-axis MRoPE position ids.
-          segment_ids (`Tensor`):
-              Block-diagonal segment ids.
+          segment_ids (`Tensor`, *optional*):
+              Block-diagonal segment ids. `None` when the batch has no padding.
           indicator (`Tensor`):
               Per-token text/image/pad role.
           attention_kwargs (`dict`, *optional*):
