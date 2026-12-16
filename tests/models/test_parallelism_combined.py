@@ -77,11 +77,11 @@ def _check_shared_mesh(rank, world_size, rendezvous):
             "cpu", (2, 1, 2), mesh_dim_names=("tp", "ring", "ulysses")
         )
 
-        # The mesh may be given on either config. Both configs get it, and `tp_degree` is read from its "tp"
-        # dimension, not from the argument or from the size of the whole mesh.
+        # The mesh may be given on either config. Both configs get it, and degrees left at 1 are read from its
+        # dimensions, not from the size of the whole mesh.
         for config in (
             ParallelConfig(
-                context_parallel_config=ContextParallelConfig(ulysses_degree=2, mesh=mesh),
+                context_parallel_config=ContextParallelConfig(mesh=mesh),
                 tensor_parallel_config=TensorParallelConfig(),
             ),
             ParallelConfig(
@@ -91,14 +91,17 @@ def _check_shared_mesh(rank, world_size, rendezvous):
         ):
             assert config.context_parallel_config.mesh is mesh
             assert config.tensor_parallel_config.mesh is mesh
+            assert config.context_parallel_config.mesh_shape == (1, 2)
             assert config.tensor_parallel_config.tp_degree == 2
 
-        # CP degrees that disagree with the mesh raise instead of being used for the checks.
-        with pytest.raises(ValueError, match="must match the sizes"):
+        # Degrees that disagree with the mesh raise instead of being used for the checks.
+        with pytest.raises(ValueError, match="`ulysses_degree` \\(4\\) must match"):
             ParallelConfig(
                 context_parallel_config=ContextParallelConfig(ulysses_degree=4),
                 tensor_parallel_config=TensorParallelConfig(mesh=mesh),
             )
+        with pytest.raises(ValueError, match="`tp_degree` \\(4\\) must match"):
+            TensorParallelConfig(tp_degree=4, mesh=mesh)
 
         other = torch.distributed.device_mesh.init_device_mesh(
             "cpu", (2, 1, 2), mesh_dim_names=("tp", "ring", "ulysses")

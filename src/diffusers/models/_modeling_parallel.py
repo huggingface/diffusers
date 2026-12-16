@@ -16,7 +16,7 @@
 # limitations under the License.
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import torch
 import torch.distributed as dist
@@ -37,8 +37,32 @@ logger = get_logger(__name__)  # pylint: disable=invalid-name
 # - CFG/Data Parallel
 
 
+class _MeshConfigMixin:
+    """Mesh handling shared by the parallel configs. Each maps the mesh dimensions it uses to its degree attributes."""
+
+    _mesh_degree_attrs: ClassVar[dict[str, str]]
+
+    def _set_mesh(self, mesh: torch.distributed.device_mesh.DeviceMesh):
+        """Use `mesh`. A degree left at 1 is read from the mesh, any other degree must match it."""
+        dim_names = tuple(self._mesh_degree_attrs)
+        if mesh.ndim == 1 and len(dim_names) == 1:
+            sizes = (mesh.size(),)  # A one-dimensional mesh may be unnamed.
+        else:
+            missing = [d for d in dim_names if d not in (mesh.mesh_dim_names or ())]
+            if missing:
+                raise ValueError(f"The device mesh needs the dimensions {missing} (got {mesh.mesh_dim_names}).")
+            sizes = tuple(mesh[d].size() for d in dim_names)
+        for dim, size in zip(dim_names, sizes):
+            attr = self._mesh_degree_attrs[dim]
+            degree = getattr(self, attr)
+            if degree not in (1, size):
+                raise ValueError(f"`{attr}` ({degree}) must match the size of the mesh's '{dim}' dimension ({size}).")
+            setattr(self, attr, size)
+        self.mesh = mesh
+
+
 @dataclass
-class ContextParallelConfig:
+class ContextParallelConfig(_MeshConfigMixin):
     """
     Configuration for context parallelism.
 
@@ -71,7 +95,8 @@ class ContextParallelConfig:
             creating a new one. This is useful when combining context parallelism with other parallelism strategies
             (e.g., FSDP, tensor parallelism) that share the same device mesh. The mesh must have both "ring" and
             "ulysses" dimensions. Use size 1 for dimensions not being used (e.g., `mesh_shape=(2, 1, 4)` with
-            `mesh_dim_names=("ring", "ulysses", "fsdp")` for ring attention only with FSDP).
+            `mesh_dim_names=("ring", "ulysses", "fsdp")` for ring attention only with FSDP). Degrees left at 1 are
+            read from the mesh, and the others must match it.
 
     """
 
@@ -90,6 +115,7 @@ class ContextParallelConfig:
     _rank: int = None
     _world_size: int = None
     _device: torch.device = None
+    _mesh_degree_attrs: ClassVar[dict[str, str]] = {"ring": "ring_degree", "ulysses": "ulysses_degree"}
     _mesh: torch.distributed.device_mesh.DeviceMesh = None
     _flattened_mesh: torch.distributed.device_mesh.DeviceMesh = None
     _ring_mesh: torch.distributed.device_mesh.DeviceMesh = None
@@ -102,6 +128,8 @@ class ContextParallelConfig:
             self.ring_degree = 1
         if self.ulysses_degree is None:
             self.ulysses_degree = 1
+        if self.mesh is not None:
+            self._set_mesh(self.mesh)
 
         if self.ring_degree == 1 and self.ulysses_degree == 1:
             raise ValueError(
@@ -125,25 +153,6 @@ class ContextParallelConfig:
                 raise ValueError("ring_anything cannot be enabled when ulysses_degree > 1.")
         if self.ulysses_anything and self.ring_anything:
             raise ValueError("ulysses_anything and ring_anything cannot both be enabled.")
-        if self.mesh is not None:
-            self._set_mesh(self.mesh)
-
-    def _set_mesh(self, mesh: torch.distributed.device_mesh.DeviceMesh):
-        """Use `mesh`, whose "ring" and "ulysses" dimensions must match `ring_degree` and `ulysses_degree`."""
-        dim_names = mesh.mesh_dim_names or ()
-        missing = [d for d in ("ring", "ulysses") if d not in dim_names]
-        if missing:
-            raise ValueError(
-                f"A context parallel mesh needs 'ring' and 'ulysses' dimensions, but {missing} "
-                f"{'is' if len(missing) == 1 else 'are'} missing (got {mesh.mesh_dim_names})."
-            )
-        mesh_degrees = (mesh["ring"].size(), mesh["ulysses"].size())
-        if mesh_degrees != self.mesh_shape:
-            raise ValueError(
-                f"`ring_degree` ({self.ring_degree}) and `ulysses_degree` ({self.ulysses_degree}) must match the "
-                f"sizes of the mesh's 'ring' and 'ulysses' dimensions {mesh_degrees}."
-            )
-        self.mesh = mesh
 
     @property
     def mesh_shape(self) -> tuple[int, int]:
@@ -173,7 +182,7 @@ class ContextParallelConfig:
 
 
 @dataclass
-class TensorParallelConfig:
+class TensorParallelConfig(_MeshConfigMixin):
     """
     Configuration for tensor parallelism.
 
@@ -187,12 +196,15 @@ class TensorParallelConfig:
             Number of devices to shard across. Must be a divisor of the number of attention heads (and FFN hidden
             dimensions) of the model being parallelised.
         mesh (`torch.distributed.device_mesh.DeviceMesh`, *optional*):
-            A custom device mesh to use. If provided, `tp_degree` is read from the mesh and the argument is ignored:
-            the size of a one-dimensional mesh, else the size of its "tp" dimension (e.g. a mesh shared with CP).
+            A custom device mesh to use. If `tp_degree` is left at 1, it is read from the mesh: the size of a
+            one-dimensional mesh, else the size of its "tp" dimension (e.g. a mesh shared with CP). Otherwise it must
+            match that size.
     """
 
     tp_degree: int = 1
     mesh: torch.distributed.device_mesh.DeviceMesh | None = None
+
+    _mesh_degree_attrs: ClassVar[dict[str, str]] = {"tp": "tp_degree"}
 
     _rank: int = None
     _world_size: int = None
@@ -204,18 +216,6 @@ class TensorParallelConfig:
             self._set_mesh(self.mesh)
         if self.tp_degree < 1:
             raise ValueError("`tp_degree` must be >= 1.")
-
-    def _set_mesh(self, mesh: torch.distributed.device_mesh.DeviceMesh):
-        """Use `mesh` and read `tp_degree` from it: all of a one-dimensional mesh, else its "tp" dimension."""
-        if mesh.ndim > 1:
-            if "tp" not in (mesh.mesh_dim_names or ()):
-                raise ValueError(
-                    f"A tensor parallel mesh with several dimensions needs a 'tp' dimension (got {mesh.mesh_dim_names})."
-                )
-            self.tp_degree = mesh["tp"].size()
-        else:
-            self.tp_degree = mesh.size()
-        self.mesh = mesh
 
     def setup(self, rank: int, world_size: int, device: torch.device, mesh: torch.distributed.device_mesh.DeviceMesh):
         # Like CP, select this config's own dimension of a mesh shared with other parallelism strategies.
