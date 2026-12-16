@@ -172,7 +172,7 @@ class SkipLayerGuidance(BaseGuidance):
             tuple_indices = [0]
             input_predictions = ["pred_cond"]
         elif self.num_conditions == 2:
-            tuple_indices = [0, 1]
+            tuple_indices = [0, 1] if self._is_cfg_enabled() else [0, 0]
             input_predictions = (
                 ["pred_cond", "pred_uncond"] if self._is_cfg_enabled() else ["pred_cond", "pred_cond_skip"]
             )
@@ -192,7 +192,7 @@ class SkipLayerGuidance(BaseGuidance):
             tuple_indices = [0]
             input_predictions = ["pred_cond"]
         elif self.num_conditions == 2:
-            tuple_indices = [0, 1]
+            tuple_indices = [0, 1] if self._is_cfg_enabled() else [0, 0]
             input_predictions = (
                 ["pred_cond", "pred_uncond"] if self._is_cfg_enabled() else ["pred_cond", "pred_cond_skip"]
             )
@@ -236,7 +236,7 @@ class SkipLayerGuidance(BaseGuidance):
 
     @property
     def is_conditional(self) -> bool:
-        return self._count_prepared == 1 or self._count_prepared == 3
+        return self._count_prepared == 1 or (self._is_slg_enabled() and self._count_prepared == self.num_conditions)
 
     @property
     def num_conditions(self) -> int:

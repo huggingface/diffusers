@@ -3,7 +3,9 @@ import unittest
 import torch
 
 from diffusers.guiders import AutoGuidance, PerturbedAttentionGuidance, SkipLayerGuidance, SmoothedEnergyGuidance
+from diffusers.hooks import LayerSkipConfig
 from diffusers.models.attention_processor import Attention
+from diffusers.models.transformers.transformer_wan import WanAttention, WanAttnProcessor
 from diffusers.modular_pipelines.modular_pipeline import BlockState
 
 
@@ -19,6 +21,42 @@ class GuidanceLayersTests(unittest.TestCase):
             )
             for config in configs:
                 self.assertEqual([index for entry in config for index in entry.indices], expected)
+
+    @torch.no_grad()
+    def test_skip_and_perturbed_passes_with_and_without_cfg(self):
+        denoiser = torch.nn.Module()
+        attention = WanAttention(dim=2, heads=1, dim_head=2, processor=WanAttnProcessor())
+        denoiser.blocks = torch.nn.ModuleList([attention])
+        torch.nn.init.zeros_(attention.to_q.weight)
+        torch.nn.init.zeros_(attention.to_q.bias)
+        torch.nn.init.eye_(attention.to_v.weight)
+        torch.nn.init.zeros_(attention.to_v.bias)
+        torch.nn.init.eye_(attention.to_out[0].weight)
+        torch.nn.init.zeros_(attention.to_out[0].bias)
+        inputs = torch.eye(2).unsqueeze(0)
+        averaged = inputs.mean(dim=1, keepdim=True).expand_as(inputs)
+        state = BlockState(positive=inputs, negative=-inputs)
+
+        for scale, expected in [(1.0, [inputs, inputs]), (7.5, [inputs, -inputs, inputs])]:
+            for guider in (
+                SkipLayerGuidance(guidance_scale=scale, skip_layer_config=LayerSkipConfig(indices=[0], skip_ff=False)),
+                PerturbedAttentionGuidance(guidance_scale=scale, perturbed_guidance_layers=[0]),
+            ):
+                with self.subTest(guider=type(guider).__name__, scale=scale):
+                    guider.set_state(step=1, num_inference_steps=10, timestep=torch.tensor(1))
+                    batches = guider.prepare_inputs({"context": (inputs, -inputs)})
+                    state_batches = guider.prepare_inputs_from_block_state(
+                        state, {"context": ("positive", "negative")}
+                    )
+                    self.assertEqual(len(batches), len(expected))
+                    self.assertEqual(len(state_batches), len(expected))
+                    for i, context in enumerate(expected):
+                        torch.testing.assert_close(batches[i].context, context)
+                        torch.testing.assert_close(state_batches[i].context, context)
+                        guider.prepare_models(denoiser)
+                        torch.testing.assert_close(attention(inputs), inputs if i == len(expected) - 1 else averaged)
+                        guider.cleanup_models(denoiser)
+                        torch.testing.assert_close(attention(inputs), averaged)
 
     @torch.no_grad()
     def test_smoothed_energy_hook_lifecycle(self):
