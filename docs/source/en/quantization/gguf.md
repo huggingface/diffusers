@@ -81,7 +81,7 @@ The GGUF kernels are downloaded from the [`Isotr0py/ggml`](https://huggingface.c
 
 ## Convert to GGUF
 
-Use the Space below to convert a Diffusers checkpoint into the GGUF format for inference.
+Use the [Space](https://huggingface.co/spaces/diffusers-internal-dev/diffusers-to-gguf/) below to convert a Diffusers checkpoint into the GGUF format for inference.
 run conversion:
 
 <iframe
