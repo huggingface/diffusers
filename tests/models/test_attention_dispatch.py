@@ -221,40 +221,12 @@ class TestAttentionModuleSetAttentionBackend:
         assert attn.processor._attention_backend == backend
         assert config.kernel_fn is fake_sageattn
 
-    @pytest.mark.parametrize("entrypoint", ["set_attention_backend", "attention_backend"])
-    @pytest.mark.parametrize(
-        "backend, hub_backend",
-        [
-            ("flash", "flash_hub"),
-            ("flash_varlen", "flash_varlen_hub"),
-            ("_flash_3", "_flash_3_hub"),
-            ("_flash_varlen_3", "_flash_3_varlen_hub"),
-            ("sage", "sage_hub"),
-            ("sage_varlen", "sage_varlen_hub"),
-        ],
-    )
-    def test_deprecated_attention_backend(self, monkeypatch, backend, hub_backend, entrypoint):
-        attention_dispatch._warn_deprecated_attention_backend.cache_clear()
-        monkeypatch.setattr(attention_dispatch, "_CAN_USE_FLASH_ATTN", True)
-        monkeypatch.setattr(attention_dispatch, "_CAN_USE_FLASH_ATTN_3", True)
-        monkeypatch.setattr(attention_dispatch, "_CAN_USE_SAGE_ATTN", True)
-        message = rf"`{backend}` is deprecated.*1\.0\.0.*`{hub_backend}`"
-
-        if entrypoint == "attention_backend":
-            initial_backend, _ = _AttentionBackendRegistry.get_active_backend()
-            with pytest.warns(FutureWarning, match=message), attention_backend_ctx(backend):
-                active_backend, _ = _AttentionBackendRegistry.get_active_backend()
-                assert active_backend == backend
-            restored_backend, _ = _AttentionBackendRegistry.get_active_backend()
-            assert restored_backend == initial_backend
-        else:
-            attn = FluxAttention(query_dim=8, heads=2, dim_head=4)
-            with pytest.warns(FutureWarning, match=message):
-                attn.set_attention_backend(backend)
-            assert attn.processor._attention_backend == backend
-
     def test_backend_requirements_are_checked(self, monkeypatch):
         attn = FluxAttention(query_dim=8, heads=2, dim_head=4)
+
+        monkeypatch.setattr(attention_dispatch, "_CAN_USE_FLASH_ATTN", False)
+        with pytest.raises(RuntimeError, match="Flash Attention backend 'flash' is not usable"):
+            attn.set_attention_backend("flash")
 
         monkeypatch.setattr(attention_dispatch, "is_kernels_available", lambda: False)
         with pytest.raises(RuntimeError, match="Backend 'sage_hub' is not usable because the `kernels` package"):

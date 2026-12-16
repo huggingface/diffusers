@@ -55,7 +55,7 @@ pipeline(prompt).images[0]
 ```
 
 > [!NOTE]
-> The local FlashAttention and SageAttention backends marked deprecated in the [table](#available-backends) will be removed in Diffusers 1.0.0. Use the listed Hub replacements instead.
+> The non-Hub FlashAttention-3 backends (`_flash_3`, `_flash_varlen_3`) require building FlashAttention-3 from source and will be deprecated soon. Use `_flash_3_hub` or `_flash_3_varlen_hub` instead.
 
 ## Try a backend temporarily
 
@@ -122,7 +122,7 @@ key = torch.randn(1, 10, 8, 64, dtype=torch.bfloat16, device="cuda")
 value = torch.randn(1, 10, 8, 64, dtype=torch.bfloat16, device="cuda")
 
 try:
-    with attention_backend("flash_hub"):
+    with attention_backend("flash"):
         output = dispatch_attention_fn(query, key, value)
         print("✓ Flash Attention works with checks enabled")
 except Exception as e:
@@ -143,20 +143,20 @@ Refer to the table below for a complete list of available attention backends and
 | `_native_math` | [PyTorch native](https://docs.pytorch.org/docs/stable/generated/torch.nn.attention.SDPBackend.html#torch.nn.attention.SDPBackend) | Math-based attention (fallback) | None |
 | `_native_npu` | [PyTorch native](https://docs.pytorch.org/docs/stable/generated/torch.nn.attention.SDPBackend.html#torch.nn.attention.SDPBackend) | NPU-optimized attention | `torch_npu` |
 | `_native_xla` | [PyTorch native](https://docs.pytorch.org/docs/stable/generated/torch.nn.attention.SDPBackend.html#torch.nn.attention.SDPBackend) | XLA-optimized attention | `torch_xla>=2.2` |
-| `flash` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | Deprecated. Use `flash_hub` instead. | `flash-attn>=2.6.3` |
+| `flash` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | FlashAttention-2 | `flash-attn>=2.6.3` |
 | `flash_hub` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | FlashAttention-2 from Hub kernels | `kernels>=0.12` |
-| `flash_varlen` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | Deprecated. Use `flash_varlen_hub` instead. | `flash-attn>=2.6.3` |
+| `flash_varlen` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | Variable length FlashAttention | `flash-attn>=2.6.3` |
 | `flash_varlen_hub` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | Variable length FlashAttention from Hub kernels | `kernels>=0.12` |
 | `aiter_fa2_hub` | [AI Tensor Engine for ROCm](https://github.com/ROCm/aiter) | FlashAttention-2 for AMD ROCm from Hub kernels (`bfloat16`) | `kernels>=0.12`, ROCm |
 | `flash_4_hub` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | FlashAttention-4 from Hub kernels | `kernels>=0.12.3` |
-| `_flash_3` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | Deprecated. Use `_flash_3_hub` instead. | Build FA3 from source |
-| `_flash_varlen_3` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | Deprecated. Use `_flash_3_varlen_hub` instead. | Build FA3 from source |
+| `_flash_3` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | FlashAttention-3 (local; deprecated soon) | Build FA3 from source |
+| `_flash_varlen_3` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | Variable length FlashAttention-3 (local; deprecated soon) | Build FA3 from source |
 | `_flash_3_hub` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | FlashAttention-3 from Hub kernels | `kernels>=0.12` |
 | `_flash_3_varlen_hub` | [FlashAttention](https://github.com/Dao-AILab/flash-attention) | Variable length FlashAttention-3 from Hub kernels | `kernels>=0.12` |
-| `sage` | [SageAttention](https://github.com/thu-ml/SageAttention) | Deprecated. Use `sage_hub` instead. | `sageattention>=2.1.1` |
-| `sage_hub` | [SageAttention](https://github.com/thu-ml/SageAttention) | Quantized attention (INT8 QK) from Hub kernels | `kernels>=0.14.0`, `DIFFUSERS_TRUST_REMOTE_KERNELS=true` |
+| `sage` | [SageAttention](https://github.com/thu-ml/SageAttention) | Quantized attention (INT8 QK) | `sageattention>=2.1.1` |
+| `sage_hub` | [SageAttention](https://github.com/thu-ml/SageAttention) | Quantized attention (INT8 QK) from Hub kernels | `kernels>=0.12`, `DIFFUSERS_TRUST_REMOTE_KERNELS=true` |
 | `sage_blackwell_hub` | [SageAttention](https://github.com/thu-ml/SageAttention) | SageAttention3 FP4 attention for SM120 Blackwell GPUs from Hub kernels | `kernels>=0.12`, `DIFFUSERS_TRUST_REMOTE_KERNELS=true` |
-| `sage_varlen` | [SageAttention](https://github.com/thu-ml/SageAttention) | Deprecated. Use `sage_varlen_hub` instead. | `sageattention>=2.1.1` |
+| `sage_varlen` | [SageAttention](https://github.com/thu-ml/SageAttention) | Variable length SageAttention | `sageattention>=2.1.1` |
 | `sage_varlen_hub` | [SageAttention](https://github.com/thu-ml/SageAttention) | Variable length SageAttention from Hub kernels | `kernels>=0.14.0`, `DIFFUSERS_TRUST_REMOTE_KERNELS=true` |
 | `_sage_qk_int8_pv_fp8_cuda` | [SageAttention](https://github.com/thu-ml/SageAttention) | INT8 QK + FP8 PV (CUDA) | `sageattention>=2.1.1` |
 | `_sage_qk_int8_pv_fp8_cuda_sm90` | [SageAttention](https://github.com/thu-ml/SageAttention) | INT8 QK + FP8 PV (SM90) | `sageattention>=2.1.1`; SM90 |
