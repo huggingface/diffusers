@@ -24,5 +24,6 @@ jobs:
 
     - name: Notify Slack about the release
       env:
-        SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-      run: pip install requests && python utils/notify_slack_about_release.py
+        SLACK_API_TOKEN: ${{ secrets.SLACK_CIFEEDBACK_BOT_TOKEN }}
+        SLACK_CHANNEL_ID: C065E480NN9
+      run: pip install requests slack_sdk && python utils/notify_slack_about_release.py
