@@ -117,7 +117,11 @@ class PerturbedAttentionGuidance(BaseGuidance):
                     "`perturbed_guidance_layers` must be provided if `perturbed_guidance_config` is not specified."
                 )
             perturbed_guidance_config = LayerSkipConfig(
-                indices=perturbed_guidance_layers,
+                indices=(
+                    [perturbed_guidance_layers]
+                    if isinstance(perturbed_guidance_layers, int)
+                    else perturbed_guidance_layers
+                ),
                 fqn="auto",
                 skip_attention=False,
                 skip_attention_scores=True,
