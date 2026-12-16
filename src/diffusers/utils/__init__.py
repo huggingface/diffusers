@@ -180,7 +180,7 @@ def check_min_version(min_version):
         if "dev" in min_version:
             error_message = (
                 "This example requires a source install from HuggingFace diffusers (see "
-                "`https://huggingface.co/docs/diffusers/installation#install-from-source`),"
+                "`https://huggingface.co/docs/diffusers/installation`),"
             )
         else:
             error_message = f"This example requires a minimum version of {min_version},"

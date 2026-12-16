@@ -16,12 +16,12 @@
 import os
 
 import requests
+from slack_sdk import WebClient
 
 
 # Configuration
 LIBRARY_NAME = "diffusers"
 GITHUB_REPO = "huggingface/diffusers"
-SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL")
 
 
 def check_pypi_for_latest_release(library_name):
@@ -49,20 +49,16 @@ def get_github_release_info(github_repo):
         return None
 
 
-def notify_slack(webhook_url, library_name, version, release_info):
+def notify_slack(channel, library_name, version, release_info):
     """Send a notification to a Slack channel."""
     message = (
         f"🚀 New release for {library_name} available: version **{version}** 🎉\n"
         f"📜 Release Notes: {release_info['url']}\n"
         f"⏱️ Release time: {release_info['release_time']}"
     )
-    payload = {"text": message}
-    response = requests.post(webhook_url, json=payload)
-
-    if response.status_code == 200:
-        print("Notification sent to Slack successfully.")
-    else:
-        print("Failed to send notification to Slack.")
+    client = WebClient(token=os.environ["SLACK_API_TOKEN"])
+    client.chat_postMessage(channel=channel, text=message)
+    print("Notification sent to Slack successfully.")
 
 
 def main():
@@ -71,7 +67,7 @@ def main():
     parsed_version = release_info["tag_name"].replace("v", "")
 
     if latest_version and release_info and latest_version == parsed_version:
-        notify_slack(SLACK_WEBHOOK_URL, LIBRARY_NAME, latest_version, release_info)
+        notify_slack(os.environ["SLACK_CHANNEL_ID"], LIBRARY_NAME, latest_version, release_info)
     else:
         print(f"{latest_version=}, {release_info=}, {parsed_version=}")
         raise ValueError("There were some problems.")
