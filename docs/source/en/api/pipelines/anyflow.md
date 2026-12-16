@@ -110,7 +110,7 @@ pipe = AnyFlowFARPipeline.from_pretrained(
 
 # Example conditioning image from the AnyFlow repo.
 first_frame = load_image(
-    "https://raw.githubusercontent.com/NVlabs/AnyFlow/main/assets/evaluation/example/images/1.jpg"
+    "https://raw.githubusercontent.com/NVlabs/AnyFlow/main/AnyFlow1.0/assets/evaluation/example/images/1.jpg"
 ).resize((832, 480))
 arr = np.asarray(first_frame).astype("float32") / 255.0  # (480, 832, 3)
 context_tensor = torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0).unsqueeze(1).to("cuda")  # (1, 1, 3, 480, 832)
@@ -144,7 +144,7 @@ pipe = AnyFlowFARPipeline.from_pretrained(
 
 # Example conditioning clip from the AnyFlow repo — take the first 9 frames (3 latent frames at VAE temporal stride 4).
 context_frames = load_video(
-    "https://raw.githubusercontent.com/NVlabs/AnyFlow/main/assets/evaluation/example/videos/2.mp4"
+    "https://raw.githubusercontent.com/NVlabs/AnyFlow/main/AnyFlow1.0/assets/evaluation/example/videos/2.mp4"
 )[:9]
 arr = np.stack([np.asarray(f.resize((832, 480))) for f in context_frames]).astype("float32") / 255.0
 context_tensor = torch.from_numpy(arr).permute(0, 3, 1, 2).unsqueeze(0).to("cuda")  # (1, 9, 3, 480, 832)
