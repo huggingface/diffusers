@@ -264,6 +264,121 @@ class TestHunyuanVideoImageToVideoPipeline(HunyuanVideoImageToVideoPipelineTeste
     def test_encode_prompt_works_in_isolation(self):
         pass
 
+    def test_num_videos_per_prompt_with_image_conditioning(self):
+        pipe = self.get_pipeline()
+        pipe.set_progress_bar_config(disable=True)
+        num_videos_per_prompt = 2
+
+        # 1. Single prompt + single image + generator list matches separate single-video runs
+        singles = []
+        for idx in range(num_videos_per_prompt):
+            inputs = self.get_dummy_inputs()
+            inputs["generator"] = self.get_generator(idx)
+            singles.append(pipe(**inputs).frames[0])
+        expected = torch.stack(singles)
+
+        batched_inputs = self.get_dummy_inputs()
+        batched_inputs.update(
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(num_videos_per_prompt)],
+        )
+        batched = pipe(**batched_inputs).frames
+        assert batched.shape == (num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(batched).all()
+        torch.testing.assert_close(batched, expected, atol=1e-2, rtol=1e-2)
+
+        # 2. Single generator with num_videos_per_prompt > 1
+        single_gen_inputs = self.get_dummy_inputs()
+        single_gen_inputs.update(num_videos_per_prompt=num_videos_per_prompt, generator=self.get_generator(0))
+        single_gen_out = pipe(**single_gen_inputs).frames
+        assert single_gen_out.shape == (num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(single_gen_out).all()
+
+        # 3. Multiple prompts + distinct images + num_videos_per_prompt > 1 + generator list
+        prompts = ["a", "b"]
+        images = [Image.new("RGB", (16, 16), (32, 64, 96)), Image.new("RGB", (16, 16), (192, 128, 64))]
+        multi_singles = []
+        gen_idx = 0
+        for p, img in zip(prompts, images):
+            for _ in range(num_videos_per_prompt):
+                inputs = self.get_dummy_inputs()
+                inputs.update(prompt=p, image=img, generator=self.get_generator(gen_idx))
+                multi_singles.append(pipe(**inputs).frames[0])
+                gen_idx += 1
+        expected_multi = torch.stack(multi_singles)
+
+        multi_inputs = self.get_dummy_inputs()
+        multi_inputs.update(
+            prompt=prompts,
+            image=images,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(len(prompts) * num_videos_per_prompt)],
+        )
+        multi_out = pipe(**multi_inputs).frames
+        assert multi_out.shape == (len(prompts) * num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(multi_out).all()
+        torch.testing.assert_close(multi_out, expected_multi, atol=1e-2, rtol=1e-2)
+
+        # 4. True CFG enabled with batched prompts + negative prompts + num_videos_per_prompt > 1
+        cfg_inputs = self.get_dummy_inputs()
+        cfg_inputs.update(
+            prompt=prompts,
+            negative_prompt=["a", "b"],
+            image=images,
+            true_cfg_scale=2.0,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(len(prompts) * num_videos_per_prompt)],
+        )
+        cfg_out = pipe(**cfg_inputs).frames
+        assert cfg_out.shape == (len(prompts) * num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(cfg_out).all()
+
+        # 5. token_replace image condition type with num_videos_per_prompt > 1
+        torch.manual_seed(0)
+        token_replace_transformer = HunyuanVideoTransformer3DModel(
+            in_channels=4,
+            out_channels=4,
+            num_attention_heads=2,
+            attention_head_dim=10,
+            num_layers=1,
+            num_single_layers=1,
+            num_refiner_layers=1,
+            patch_size=1,
+            patch_size_t=1,
+            guidance_embeds=False,
+            text_embed_dim=16,
+            pooled_projection_dim=8,
+            rope_axes_dim=(2, 4, 4),
+            image_condition_type="token_replace",
+        )
+        components = dict(pipe.components)
+        components["transformer"] = token_replace_transformer
+        token_replace_pipe = self.pipeline_class(**components).to(pipe.device)
+        token_replace_pipe.set_progress_bar_config(disable=True)
+
+        tr_singles = []
+        for idx in range(num_videos_per_prompt):
+            inputs = self.get_dummy_inputs()
+            inputs["generator"] = self.get_generator(idx)
+            tr_singles.append(token_replace_pipe(**inputs).frames[0])
+        expected_tr = torch.stack(tr_singles)
+
+        tr_inputs = self.get_dummy_inputs()
+        tr_inputs.update(
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(num_videos_per_prompt)],
+        )
+        tr_out = token_replace_pipe(**tr_inputs).frames
+        assert tr_out.shape == (num_videos_per_prompt, 9, 3, 16, 16)
+        assert torch.isfinite(tr_out).all()
+        torch.testing.assert_close(tr_out, expected_tr, atol=1e-2, rtol=1e-2)
+
+        # 6. Generator list length mismatch still raises ValueError
+        bad_inputs = self.get_dummy_inputs()
+        bad_inputs.update(num_videos_per_prompt=num_videos_per_prompt, generator=[self.get_generator(0)])
+        with pytest.raises(ValueError, match="Make sure the batch size matches the length of the generators"):
+            pipe(**bad_inputs)
+
 
 class TestHunyuanVideoImageToVideoPipelineMemory(HunyuanVideoImageToVideoPipelineTesterConfig, MemoryTesterMixin):
     """Memory optimization tests (CPU offload, group offload, layerwise casting) for the HunyuanVideo I2V pipeline."""
