@@ -529,7 +529,9 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
           position_ids (`Tensor`):
               3-axis MRoPE position ids.
           segment_ids (`Tensor`):
-              Block-diagonal segment ids. `None` when the batch has no padding.
+              Block-diagonal segment ids.
+          has_padding (`bool`):
+              Whether the batch has padding.
           indicator (`Tensor`):
               Per-token text/image/pad role.
     """
@@ -570,11 +572,8 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
                 description="Text features for the conditioning region of the packed sequence (B, cond_len, dim).",
             ),
             OutputParam(name="position_ids", type_hint=torch.Tensor, description="3-axis MRoPE position ids."),
-            OutputParam(
-                name="segment_ids",
-                type_hint=torch.Tensor,
-                description="Block-diagonal segment ids. `None` when the batch has no padding.",
-            ),
+            OutputParam(name="segment_ids", type_hint=torch.Tensor, description="Block-diagonal segment ids."),
+            OutputParam(name="has_padding", type_hint=bool, description="Whether the batch has padding."),
             OutputParam(name="indicator", type_hint=torch.Tensor, description="Per-token text/image/pad role."),
         ]
 
@@ -653,10 +652,7 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
         position_ids, segment_ids, indicator = self._prepare_ids(
             text_lengths, reference_grids, grid_h, grid_w, cond_len, device
         )
-        # Prompts of different lengths are left-padded to a common length. The attention only needs a mask to keep
-        # that padding apart from the real tokens, so without padding it runs unmasked.
-        if min(text_lengths) == cond_len:
-            segment_ids = None
+        has_padding = min(text_lengths) < cond_len
 
         # The text features cover the conditioning region only; the image positions after it carry none.
         prompt_embeds = torch.zeros(
@@ -668,6 +664,7 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
         block_state.prompt_embeds = prompt_embeds
         block_state.position_ids = position_ids
         block_state.segment_ids = segment_ids
+        block_state.has_padding = has_padding
         block_state.indicator = indicator
 
         self.set_block_state(state, block_state)
@@ -705,7 +702,9 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
           position_ids (`Tensor`):
               3-axis MRoPE position ids.
           segment_ids (`Tensor`):
-              Block-diagonal segment ids. `None` when the batch has no padding.
+              Block-diagonal segment ids.
+          has_padding (`bool`):
+              Whether the batch has padding.
           indicator (`Tensor`):
               Per-token text/image/pad role.
           reference_hidden_states (`Tensor`):
@@ -760,11 +759,8 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
                 description="Text features for the text positions (B, text_len, dim).",
             ),
             OutputParam(name="position_ids", type_hint=torch.Tensor, description="3-axis MRoPE position ids."),
-            OutputParam(
-                name="segment_ids",
-                type_hint=torch.Tensor,
-                description="Block-diagonal segment ids. `None` when the batch has no padding.",
-            ),
+            OutputParam(name="segment_ids", type_hint=torch.Tensor, description="Block-diagonal segment ids."),
+            OutputParam(name="has_padding", type_hint=bool, description="Whether the batch has padding."),
             OutputParam(name="indicator", type_hint=torch.Tensor, description="Per-token text/image/pad role."),
             OutputParam(
                 name="reference_hidden_states",
@@ -883,10 +879,9 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
         position_ids, segment_ids, indicator = self._prepare_ids(
             block_state.text_lengths, reference_grids, grid_h, grid_w, cond_len, device
         )
-        # Prompts of different lengths are left-padded to a common length. The attention only needs a mask to keep
-        # that padding apart from the real tokens, so without padding it runs unmasked.
-        if all(n_text + n_ref == cond_len for n_text, n_ref in zip(block_state.text_lengths, reference_lengths)):
-            segment_ids = None
+        has_padding = any(
+            n_text + n_ref < cond_len for n_text, n_ref in zip(block_state.text_lengths, reference_lengths)
+        )
 
         # Place the text features and reference latents at their positions in the packed sequence, which is ordered
         # [text][reference latents][image]. `prompt_embeds` covers the [text] positions and `reference_hidden_states`
@@ -907,6 +902,7 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
         block_state.reference_hidden_states = reference_hidden_states
         block_state.position_ids = position_ids
         block_state.segment_ids = segment_ids
+        block_state.has_padding = has_padding
         block_state.indicator = indicator
 
         self.set_block_state(state, block_state)
