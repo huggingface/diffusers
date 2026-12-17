@@ -300,7 +300,8 @@ class VaeImageProcessor(ConfigMixin):
 
         Returns:
             tuple: (x1, y1, x2, y2) represent a rectangular region that contains all masked ares in an image and
-            matches the original aspect ratio.
+            matches the original aspect ratio. Returns the full image region `(0, 0, mask_width, mask_height)` if the
+            mask is empty.
         """
 
         mask_image = mask_image.convert("L")
@@ -308,6 +309,8 @@ class VaeImageProcessor(ConfigMixin):
 
         # 1. find a rectangular region that contains all masked ares in an image
         h, w = mask.shape
+        if not np.any(mask):
+            return 0, 0, w, h
         crop_left = 0
         for i in range(w):
             if not (mask[:, i] == 0).all():
