@@ -167,6 +167,20 @@ The single-GPU and Ulysses-only timings average eight forward passes after two w
 
 On eight GPUs, TP=2 × Ulysses=4 was 1.6× faster than TP=8 on RTX PRO 6000 over PCIe and 1.2× faster on H200 over NVLink. The advantage was larger over PCIe, where TP's per-layer all-reduce costs more. Eight-way Ulysses delivered 7.3× the single-GPU throughput on H200 and 5.0× on RTX PRO 6000 while keeping a full copy of the weights on each GPU. Use the smallest `tp_degree` that fits the weights in memory, and the remaining devices for context parallelism. Once the head count caps `tp_degree`, raise the context parallel degree to use more devices.
 
+The table below shows the [FLUX.2-dev](https://huggingface.co/black-forest-labs/FLUX.2-dev) transformer (32B, 48 heads) on 8 H200 GPUs. Every row uses the forward-pass timing described above, with PyTorch 2.10 and 512 synthetic text tokens. 1024×1024 is 4,608 packed tokens and 2048×2048 is 16,896.
+
+| GPUs | config | weights / GPU | peak GiB / GPU (1024² / 2048²) | s / step (1024²) | s / step (2048²) |
+|---|---|---|---|---|---|
+| 1 | Single GPU | 60.02 GiB | 61.2 / 64.2 | 0.569 | 2.915 |
+| 4 | Ulysses=4 | 60.02 GiB | 60.4 / 61.1 | 0.181 | 0.807 |
+| 8 | Ulysses=8 | 60.02 GiB | 60.2 / 60.6 | 0.100 | 0.416 |
+| 4 | TP=4 | 16.15 GiB | 16.7 / 17.9 | 0.343 | 0.872 |
+| 8 | TP=8 | 8.90 GiB | 9.3 / 10.5 | 0.343 | 0.555 |
+| 8 | TP=4 × Ulysses=2 | 16.15 GiB | 16.4 / 17.0 | 0.387 | 0.540 |
+| 8 | TP=2 × Ulysses=4 | 30.77 GiB | 31.0 / 31.5 | 0.390 | 0.517 |
+
+At 2048×2048, TP=2 × Ulysses=4 was 1.07× faster than TP=8. At 1024×1024 the sequence is too short for TP to scale: TP=8 was no faster than TP=4, and the hybrid configurations were slower than both, because the per-layer all-reduce dominates. Eight-way Ulysses delivered 5.7× the single-GPU throughput at 1024×1024 and 7.0× at 2048×2048.
+
 ## Limitations
 
 Tensor parallelism doesn't work with some loading options and features, and you can't save a sharded model.
