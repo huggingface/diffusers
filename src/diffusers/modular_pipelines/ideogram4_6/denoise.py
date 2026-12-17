@@ -115,6 +115,12 @@ class Ideogram46LoopDenoiser(ModularPipelineBlocks):
                 description="Block-diagonal segment ids.",
             ),
             InputParam(
+                name="has_padding",
+                required=True,
+                type_hint=bool,
+                description="Whether the batch has padding.",
+            ),
+            InputParam(
                 name="indicator",
                 required=True,
                 type_hint=torch.Tensor,
@@ -140,13 +146,17 @@ class Ideogram46LoopDenoiser(ModularPipelineBlocks):
             if k in transformer_args
         }
 
+        # Prompts of different lengths are left-padded to a common length. The attention only needs a mask to keep
+        # that padding apart from the real tokens, so without padding it runs unmasked.
+        segment_ids = block_state.segment_ids if block_state.has_padding else None
+
         # The transformer operates on the full packed sequence; the velocity is the image-token region.
         model_out = transformer(
             hidden_states=block_state.packed_latents.to(transformer.dtype),
             timestep=block_state.t_model.to(transformer.dtype),
             encoder_hidden_states=block_state.prompt_embeds.to(transformer.dtype),
             position_ids=block_state.position_ids,
-            segment_ids=block_state.segment_ids,
+            segment_ids=segment_ids,
             indicator=block_state.indicator,
             attention_kwargs=block_state.attention_kwargs,
             return_dict=False,
@@ -211,6 +221,8 @@ class Ideogram46DenoiseStep(LoopSequentialPipelineBlocks):
               3-axis MRoPE position ids.
           segment_ids (`Tensor`):
               Block-diagonal segment ids.
+          has_padding (`bool`):
+              Whether the batch has padding.
           indicator (`Tensor`):
               Per-token text/image/pad role.
           attention_kwargs (`dict`, *optional*):
