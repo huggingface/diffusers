@@ -233,7 +233,8 @@ class DiffusersBackend:
                 )
             # Worker threads start on GPU 0, and with --data-parallel this pipeline may sit on another one.
             device = self.pipeline.device
-            with torch.cuda.device(device) if device.type == "cuda" else contextlib.nullcontext():
+            device_module = torch.get_device_module(device.type)
+            with device_module.device(device) if device.type in ("cuda", "xpu") else contextlib.nullcontext():
                 result = self.pipeline(**kwargs)
         except _Canceled:
             return {}
