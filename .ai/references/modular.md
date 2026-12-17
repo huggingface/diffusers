@@ -6,8 +6,6 @@ Shared reference for modular pipeline conventions, patterns, and gotchas.
 
 When adding a new modular pipeline (or reviewing one), skim `src/diffusers/modular_pipelines/qwenimage/`, `src/diffusers/modular_pipelines/flux2/`, `src/diffusers/modular_pipelines/wan/`, and `src/diffusers/modular_pipelines/helios/` first to establish the pattern. Most conventions (file split between `encoders.py` / `before_denoise.py` / `denoise.py` / `decoders.py`, how `expected_components` / `inputs` / `intermediate_outputs` are declared, the denoise-loop wrapping with `LoopSequentialPipelineBlocks`, top-level assembly via `AutoPipelineBlocks` / `SequentialPipelineBlocks` in `modular_blocks_<model>.py`, the `ModularPipeline` subclass shape, the guider-abstracted denoise body, `kwargs_type="denoiser_input_fields"` plumbing) are easiest to internalize by comparison rather than from a fixed list.
 
-**Device handling.** Don't use hardcoded "cuda" inside pipeline implementations to specify the execution device. Use `components._execution_device`, instead. For cache cleanup, use `empty_device_cache(device.type)` from `diffusers.utils.torch_utils` in place of `torch.cuda.empty_cache()`.
-
 ## Running a modular pipeline
 
 This section provides guidance on how to execute pipelines and blocks — in scripts, debugging sessions, and tests alike.
@@ -342,6 +340,8 @@ ComponentSpec(
 11. **Raw `torch.randn(device=...)` for noise.** Use `randn_tensor(...)` from `utils/torch_utils`: it draws on the generator's device and moves the result, so CPU generators (what the test mixins pass) work, and a single generator already on the target device produces the same draw as `torch.randn` with the same arguments.
 
 12. **Helpers taking `components`.** Prefer explicit args, for example, `get_xx_prompt_embeds(text_encoder, tokenizer, prompt)` instead of `get_xx_prompt_embeds(components, prompt)`. Helpers and block methods should take only what they use so dependencies are visible and they can run without an assembled pipeline. Leave the full `components` object to `__call__`, which unpacks what its helpers need. See `get_qwen_prompt_embeds` in `qwenimage/encoders.py`.
+
+13. **Device handling.** Don't use hardcoded "cuda" inside pipeline implementations to specify the execution device. Use `components._execution_device`, instead. For cache cleanup, use `empty_device_cache(device.type)` from `diffusers.utils.torch_utils` in place of `torch.cuda.empty_cache()`.
 
 ## Conversion checklist
 

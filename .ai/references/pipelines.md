@@ -8,9 +8,6 @@ Shared reference for pipeline-related conventions, patterns, and gotchas.
 
 When adding a new pipeline (or reviewing one), skim `pipeline_flux.py`, `pipeline_flux2.py`, `pipeline_qwenimage.py`, `pipeline_wan.py` first to establish the pattern. Most conventions (class structure, mixin set, `__call__` shape — input validation → encode prompt → timesteps → latent prep → denoise loop → decode — `encode_prompt` / `prepare_latents` shape, `output_type` / `generator` / `progress_bar` plumbing, `@torch.no_grad()` on `__call__`, LoRA mixin, `from_single_file` support, etc.) are easiest to internalize by comparison rather than from a fixed list.
 
-**Device handling.** Don't use hardcoded "cuda" inside pipeline implementations to specify
-the execution device. Use `self._execution_device`, instead.
-
 ## File structure
 
 ```
@@ -111,3 +108,5 @@ for i, t in enumerate(timesteps):
 10. **Raw `torch.randn(device=...)` for noise.** Use `randn_tensor(...)` from `utils/torch_utils`: it draws on the generator's device and moves the result, so CPU generators work, and a single generator already on the target device produces the same draw as `torch.randn` with the same arguments.
 
 11. **Bundling `__call__` inputs into a dict.** Pass inputs by name — a dict hides what the signature takes and makes you validate the keys by hand. There are a few exceptions: `attention_kwargs` is a standard dict input across our pipelines, and `RFD4ProteinaPipeline` takes its ~30 optional annotation tensors as one `conditioning_features` mapping because the checkpoint's config decides which are read. Use your judgment, and bring it up in review if your case genuinely needs one. The same rule for models is in [models.md](models.md).
+
+12. **Device handling.** Don't use hardcoded "cuda" inside pipeline implementations to specify the execution device. Use `self._execution_device`, instead.
