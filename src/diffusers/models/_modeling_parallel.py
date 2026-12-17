@@ -95,8 +95,8 @@ class ContextParallelConfig(_MeshConfigMixin):
             creating a new one. This is useful when combining context parallelism with other parallelism strategies
             (e.g., FSDP, tensor parallelism) that share the same device mesh. The mesh must have both "ring" and
             "ulysses" dimensions. Use size 1 for dimensions not being used (e.g., `mesh_shape=(2, 1, 4)` with
-            `mesh_dim_names=("ring", "ulysses", "fsdp")` for ring attention only with FSDP). Degrees left at 1 are
-            read from the mesh, and the others must match it.
+            `mesh_dim_names=("ring", "ulysses", "fsdp")` for ring attention only with FSDP). Degrees left at 1 are read
+            from the mesh, and the others must match it.
 
     """
 
