@@ -183,8 +183,10 @@ class SingleFileTesterMixin:
         model_single_file = self.model_class.from_single_file(
             self.get_dummy_single_file_state_dict(), device="meta", dtype=dtype
         )
+        fp32_modules = self.model_class._keep_in_fp32_modules or []
         for name, param in model_single_file.named_parameters():
-            assert param.dtype == dtype, f"Parameter {name} should be {dtype} but got {param.dtype}"
+            expected_dtype = torch.float32 if any(module in name.split(".") for module in fp32_modules) else dtype
+            assert param.dtype == expected_dtype, f"Parameter {name} should be {expected_dtype} but got {param.dtype}"
 
     @nightly
     def test_single_file_model_parameters(self):
