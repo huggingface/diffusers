@@ -239,6 +239,20 @@ class TestComfyQuantization:
         relative_error = (actual.float() - reference.float()).norm() / reference.float().norm()
         assert relative_error < (0.25 if quant_format == "convrot_w4a4" else 0.04), relative_error.item()
 
+    @pytest.mark.parametrize(("in_features", "out_features"), [(24, 32), (32, 24)])
+    def test_fp8_linear_unaligned_features(self, in_features, out_features):
+        state = checkpoint("float8_e4m3fn", rows=out_features, columns=in_features)
+        state["linear.input_scale"] = torch.tensor(0.01)
+        weight = bundle(state)["linear.weight"].to(torch_device)
+        linear = ComfyLinear(in_features, out_features, dtype=torch.bfloat16, device=torch_device)
+        linear.weight = nn.Parameter(weight, requires_grad=False)
+        inputs = torch.randn(18, in_features, dtype=torch.bfloat16, device=torch_device)
+        with torch.inference_mode(), kitchen.use_backend("eager"):
+            actual = linear(inputs)
+            quantized = QuantizedTensor.from_float(inputs, weight._layout_cls, scale=weight.input_scale)
+            expected = F.linear(quantized.dequantize(), weight.dequantize()) + linear.bias
+        torch.testing.assert_close(actual, expected)
+
     def test_full_precision_mm_keeps_input_scaling(self):
         state = checkpoint("float8_e4m3fn", full_precision_matrix_mult=True)
         state["linear.pre_quant_scale"] = torch.full((256,), 0.5)

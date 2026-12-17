@@ -289,9 +289,17 @@ class ComfyLinear(nn.Linear):
         else:
             if weight._layout_cls in ("TensorCoreFP8Layout", "TensorCoreNVFP4Layout", "TensorCoreMXFP8Layout"):
                 quant_kwargs = {"scale": weight.input_scale}
-                if weight._layout_cls == "TensorCoreFP8Layout":
+                is_fp8 = weight._layout_cls == "TensorCoreFP8Layout"
+                if is_fp8:
                     quant_kwargs["dtype"] = weight.storage_dtype
                 inputs = QuantizedTensor.from_float(inputs, weight._layout_cls, **quant_kwargs)
+                if (
+                    is_fp8
+                    and inputs.is_cuda
+                    and (weight.storage_dtype == torch.float8_e5m2 or self.in_features % 16 or self.out_features % 16)
+                ):
+                    inputs = inputs.dequantize()
+                    weight = weight.dequantize()
                 # The bias is added separately because MXFP8 pads the weight rows, and `scaled_mm` rejects a bias
                 # that does not match the padded size.
                 output = F.linear(inputs, weight)
