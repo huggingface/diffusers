@@ -74,7 +74,7 @@ To create the package for PyPI.
    twine upload dist/* -r pypi
 
 10. Prepare the release notes and publish them on GitHub once everything is looking hunky-dory. You can use the following
-    Space to fetch all the commits applicable for the release: https://huggingface.co/spacmes/sayakpaul/auto-release-notes-diffusers.
+    Space to fetch all the commits applicable for the release: https://huggingface.co/spaces/sayakpaul/auto-release-notes-diffusers.
     It automatically fetches the correct tag and branch but also provides the option to configure them.
     `tag` should be the previous release tag (v0.26.1, for example), and `branch` should be
     the latest release branch (v0.27.0-release, for example). It denotes all commits that have happened on branch
@@ -148,6 +148,8 @@ _deps = [
     "opencv-python",
     "timm",
     "flashpack",
+    "fastapi",
+    "uvicorn",
 ]
 
 # this is a lookup table with items like:
@@ -257,6 +259,7 @@ extras["nvidia_modelopt"] = deps_list("nvidia_modelopt[hf]")
 extras["sdnq"] = deps_list("sdnq")
 extras["entropack"] = deps_list("entropack", "accelerate")
 extras["flashpack"] = deps_list("flashpack")
+extras["serve"] = deps_list("fastapi", "uvicorn")
 
 extras["dev"] = extras["quality"] + extras["test"] + extras["training"] + extras["docs"] + extras["torch"]
 
@@ -291,7 +294,12 @@ setup(
     python_requires=">=3.11.0",
     install_requires=list(install_requires),
     extras_require=extras,
-    entry_points={"console_scripts": ["diffusers-cli=diffusers.commands.diffusers_cli:main"]},
+    entry_points={
+        "console_scripts": [
+            "diffusers-cli=diffusers.commands.diffusers_cli:main",
+            "diffusers=diffusers.commands.diffusers_cli:main",
+        ]
+    },
     classifiers=[
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",

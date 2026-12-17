@@ -5,7 +5,7 @@ description: >
   subclass in a local Python file and needs to package it into a Hub-uploadable
   directory. Covers the workflow from a single `block.py` file to a published
   custom-block repo that consumers can load via
-  `ModularPipeline.from_pretrained(<repo>, trust_remote_code=True)`.
+  `ModularPipeline.from_pretrained(repo_id, trust_remote_code=True)`.
 ---
 
 ## What this skill is for
