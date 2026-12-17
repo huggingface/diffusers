@@ -724,7 +724,7 @@ def apply_group_offloading(
     stream = None
     if use_stream:
         backend = TorchDeviceBackend(onload_device)
-        if onload_device.type == "cpu" or not hasattr(backend, "Stream"):
+        if onload_device.type in ("cpu", "mps") or not hasattr(backend, "Stream"):
             raise ValueError(
                 "Using streams for data transfer requires an onload device whose backend implements streams, "
                 f"got `{onload_device.type}`. Pass `use_stream=False`."
