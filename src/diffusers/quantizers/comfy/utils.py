@@ -19,8 +19,10 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from ...utils import is_accelerate_available, is_comfy_kitchen_available
+from ...utils import is_accelerate_available, is_comfy_kitchen_available, logging
 
+
+logger = logging.get_logger(__name__)
 
 if is_accelerate_available():
     from accelerate.hooks import add_hook_to_module, remove_hook_from_module
@@ -294,7 +296,17 @@ class ComfyLinear(nn.Linear):
                 inputs = QuantizedTensor.from_float(inputs, weight._layout_cls, **quant_kwargs)
                 # The bias is added separately because MXFP8 pads the weight rows, and `scaled_mm` rejects a bias
                 # that does not match the padded size.
-                output = F.linear(inputs, weight)
+                try:
+                    output = F.linear(inputs, weight)
+                except ValueError:
+                    # `scaled_mm` raises `ValueError` for operands it cannot multiply, such as FP8 sizes that are not
+                    # multiples of 16 or two `float8_e5m2` matrices. Comfy-Kitchen only falls back to a dequantized
+                    # matmul on `RuntimeError` and `TypeError`, so we do the same fallback here.
+                    logger.warning_once(
+                        f"`scaled_mm` does not support some `{weight._layout_cls}` layers in this model. These layers"
+                        " run a dequantized matmul instead."
+                    )
+                    output = F.linear(inputs.dequantize(), weight.dequantize().to(weight.dtype))
                 if self.bias is not None:
                     output = output + self.bias.to(output.dtype)
             else:
