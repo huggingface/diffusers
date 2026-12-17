@@ -531,8 +531,8 @@ def _check_tp_supported(
 def _lora_shard_specs(model: torch.nn.Module, tp_plan: dict, tp_degree: int) -> "dict[str, TPShardSpec | None]":
     """Map every planned layer wrapped by a LoRA layer to how its adapter is sharded.
 
-    The adapter's output must have the same layout as its base layer's output, so the adapter is sharded along the
-    same dimension and blocks as the base weight, and the returned spec is the base weight's:
+    The adapter's output must have the same layout as its base layer's output, so the adapter is sharded along the same
+    dimension and blocks as the base weight, and the returned spec is the base weight's:
 
     - colwise (`dim` 0): `lora_B` and its bias are sharded along the output features, and `lora_A` is replicated.
     - rowwise (`dim` 1): `lora_A` is sharded along the input features, and `lora_B` is replicated. Each rank's `lora_A`
