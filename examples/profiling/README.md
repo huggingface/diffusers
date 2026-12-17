@@ -14,7 +14,7 @@ Thanks to Claude Code for paircoding! We acknowledge the [Claude of OSS](https:/
 * [How the tooling works](#how-the-tooling-works)
 * [Verification](#verification)
 * [Interpretation of profiling traces](#interpreting-traces-in-perfetto-ui)
-* [Taking profiling-guided steps for improvements](#afterwards)
+* [Taking profiling-guided steps for improvements](#what-profiling-revealed-and-fixes)
 
 Jump to the "Verification" section to get started right away.
 
