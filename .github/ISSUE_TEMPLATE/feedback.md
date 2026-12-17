@@ -2,7 +2,7 @@
 name: "💬 Feedback about API Design"
 about: Give feedback about the current API design
 title: ''
-labels: ''
+labels: 'feedback'
 assignees: ''
 
 ---
