@@ -186,7 +186,8 @@ def generate_captions(
     if generator is not None:
         gen = generator[0] if isinstance(generator, list) else generator
         sampling_seed = int(torch.randint(0, 2**63 - 1, (1,), generator=gen, device=gen.device).item())
-    fork_devices = [device] if getattr(device, "type", None) == "cuda" else []
+    fork_device_type = getattr(device, "type", None)
+    fork_devices = [device] if fork_device_type in ("cuda", "xpu") else []
 
     captions = []
     for i, text_prompt in enumerate(prompts):
@@ -209,7 +210,11 @@ def generate_captions(
         if logits_processor is not None:
             logits_processor.reset()
             generate_kwargs["logits_processor"] = [logits_processor]
-        with torch.random.fork_rng(devices=fork_devices, enabled=sampling_seed is not None):
+        with torch.random.fork_rng(
+            devices=fork_devices,
+            enabled=sampling_seed is not None,
+            device_type=fork_device_type if fork_devices else "cuda",
+        ):
             if sampling_seed is not None:
                 torch.manual_seed(sampling_seed + i)
             generated = prompt_enhancer.generate(**inputs, **generate_kwargs)

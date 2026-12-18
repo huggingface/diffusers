@@ -113,6 +113,9 @@ else:
             "PIAPipeline",
             "PaintByExamplePipeline",
             "SemanticStableDiffusionPipeline",
+            "ShapEImg2ImgPipeline",
+            "ShapEPipeline",
+            "shap_e",
             "StableDiffusionAttendAndExcitePipeline",
             "StableDiffusionControlNetXSPipeline",
             "StableDiffusionDiffEditPipeline",
@@ -292,6 +295,7 @@ else:
     _import_structure["hunyuan_video1_5"] = ["HunyuanVideo15Pipeline", "HunyuanVideo15ImageToVideoPipeline"]
     _import_structure["hunyuan_image"] = ["HunyuanImagePipeline", "HunyuanImageRefinerPipeline"]
     _import_structure["ideogram4"] = ["Ideogram4Pipeline", "Ideogram4PromptEnhancerHead"]
+    _import_structure["ideogram4_6"] = ["Ideogram46Pipeline"]
     _import_structure["kandinsky"] = [
         "KandinskyCombinedPipeline",
         "KandinskyImg2ImgCombinedPipeline",
@@ -394,7 +398,6 @@ else:
         "SanaWMLTX2Refiner",
         "SanaWMPipelineOutput",
     ]
-    _import_structure["shap_e"] = ["ShapEImg2ImgPipeline", "ShapEPipeline"]
     _import_structure["stable_audio"] = [
         "StableAudioProjectionModel",
         "StableAudioPipeline",
@@ -658,6 +661,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PaintByExamplePipeline,
             PIAPipeline,
             SemanticStableDiffusionPipeline,
+            ShapEImg2ImgPipeline,
+            ShapEPipeline,
             StableDiffusionAttendAndExcitePipeline,
             StableDiffusionControlNetXSPipeline,
             StableDiffusionDiffEditPipeline,
@@ -689,6 +694,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             WuerstchenCombinedPipeline,
             WuerstchenDecoderPipeline,
             WuerstchenPriorPipeline,
+            shap_e,
         )
         from .diffusion_gemma import DiffusionGemmaPipeline, DiffusionGemmaPipelineOutput
         from .dreamlite import (
@@ -732,6 +738,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .hunyuan_video1_5 import HunyuanVideo15ImageToVideoPipeline, HunyuanVideo15Pipeline
         from .hunyuandit import HunyuanDiTPipeline
         from .ideogram4 import Ideogram4Pipeline, Ideogram4PromptEnhancerHead
+        from .ideogram4_6 import Ideogram46Pipeline
         from .joyimage import (
             JoyImageEditPipeline,
             JoyImageEditPipelineOutput,
@@ -872,7 +879,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             SanaWMPipeline,
             SanaWMPipelineOutput,
         )
-        from .shap_e import ShapEImg2ImgPipeline, ShapEPipeline
         from .stable_audio import StableAudioPipeline, StableAudioProjectionModel
         from .stable_audio_3 import (
             StableAudio3AudioToAudioPipeline,

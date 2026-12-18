@@ -15,9 +15,10 @@ limitations under the License. -->
 # AutoencoderKLKVAEAudio
 
 A 1D convolutional variational autoencoder (VAE) with KL loss for audio, introduced by the Kandinsky Lab
-Team in [KVAE-Audio](https://huggingface.co/kandinskylab/KVAE-Audio). It compresses raw, full-band (48 kHz)
-waveforms into compact continuous latents and reconstructs them with high fidelity across speech, music, and
-general audio.
+Team. [KVAE-Audio](https://huggingface.co/kandinskylab/KVAE-Audio) is the mono model and has 64 latent channels.
+[KVAE-Audio-Stereo](https://huggingface.co/kandinskylab/KVAE-Audio-Stereo) is the stereo model and has 128 latent
+channels. Both compress raw, full-band (48 kHz) waveforms into compact continuous latents and reconstruct them
+with high fidelity across speech, music, and general audio.
 
 The model can be loaded with the following code snippet.
 
@@ -25,7 +26,11 @@ The model can be loaded with the following code snippet.
 import torch
 from diffusers import AutoencoderKLKVAEAudio
 
-vae = AutoencoderKLKVAEAudio.from_pretrained("kandinskylab/KVAE-Audio", subfolder="diffusers", dtype=torch.float32)
+vae = AutoencoderKLKVAEAudio.from_pretrained(
+    "kandinskylab/KVAE-Audio-Stereo",  # or kandinskylab/KVAE-Audio
+    subfolder="diffusers",
+    dtype=torch.float32,
+)
 ```
 
 ## AutoencoderKLKVAEAudio
