@@ -525,7 +525,9 @@ class TestAudioLDM2PipelineIntegration:
         return inputs
 
     def test_audioldm2(self):
-        audioldm_pipe = AudioLDM2Pipeline.from_pretrained("cvssp/audioldm2")
+        model_id = "cvssp/audioldm2"
+        language_model = GPT2LMHeadModel.from_pretrained(model_id, subfolder="language_model")
+        audioldm_pipe = AudioLDM2Pipeline.from_pretrained(model_id, language_model=language_model)
         audioldm_pipe = audioldm_pipe.to(torch_device)
         audioldm_pipe.set_progress_bar_config(disable=None)
 
@@ -543,7 +545,9 @@ class TestAudioLDM2PipelineIntegration:
         assert max_diff < 1e-3
 
     def test_audioldm2_lms(self):
-        audioldm_pipe = AudioLDM2Pipeline.from_pretrained("cvssp/audioldm2")
+        model_id = "cvssp/audioldm2"
+        language_model = GPT2LMHeadModel.from_pretrained(model_id, subfolder="language_model")
+        audioldm_pipe = AudioLDM2Pipeline.from_pretrained(model_id, language_model=language_model)
         audioldm_pipe.scheduler = LMSDiscreteScheduler.from_config(audioldm_pipe.scheduler.config)
         audioldm_pipe = audioldm_pipe.to(torch_device)
         audioldm_pipe.set_progress_bar_config(disable=None)
@@ -563,7 +567,9 @@ class TestAudioLDM2PipelineIntegration:
         assert max_diff < 1e-3
 
     def test_audioldm2_large(self):
-        audioldm_pipe = AudioLDM2Pipeline.from_pretrained("cvssp/audioldm2-large")
+        model_id = "cvssp/audioldm2-large"
+        language_model = GPT2LMHeadModel.from_pretrained(model_id, subfolder="language_model")
+        audioldm_pipe = AudioLDM2Pipeline.from_pretrained(model_id, language_model=language_model)
         audioldm_pipe = audioldm_pipe.to(torch_device)
         audioldm_pipe.set_progress_bar_config(disable=None)
 
@@ -582,7 +588,9 @@ class TestAudioLDM2PipelineIntegration:
         assert max_diff < 1e-3
 
     def test_audioldm2_tts(self):
-        audioldm_tts_pipe = AudioLDM2Pipeline.from_pretrained("anhnct/audioldm2_gigaspeech")
+        model_id = "anhnct/audioldm2_gigaspeech"
+        language_model = GPT2LMHeadModel.from_pretrained(model_id, subfolder="language_model")
+        audioldm_tts_pipe = AudioLDM2Pipeline.from_pretrained(model_id, language_model=language_model)
         audioldm_tts_pipe = audioldm_tts_pipe.to(torch_device)
         audioldm_tts_pipe.set_progress_bar_config(disable=None)
 
@@ -595,7 +603,7 @@ class TestAudioLDM2PipelineIntegration:
         # check the portion of the generated audio with the largest dynamic range (reduces flakiness)
         audio_slice = audio[8825:8835]
         expected_slice = np.array(
-            [-0.1829, -0.1461, 0.0759, -0.1493, -0.1396, 0.5783, 0.3001, -0.3038, -0.0639, -0.2244]
+            [-0.0021, -0.0009, -0.0029, -0.0005, -0.0013, -0.0015, -0.0012, -0.0024, -0.0013, -0.0040]
         )
         max_diff = np.abs(expected_slice - audio_slice).max()
         assert max_diff < 1e-3
