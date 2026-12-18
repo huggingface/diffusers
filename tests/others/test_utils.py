@@ -427,8 +427,15 @@ class TestTorchDeviceBackend:
             backend.mem_get_info()
         assert backend.Stream is torch.cpu.Stream, "undefined attributes forward to the backend module"
         backend.synchronize()
-        with pytest.raises(AttributeError, match="Stream"):
-            TorchDeviceBackend("mps").Stream()
+        mps_backend = TorchDeviceBackend("mps")
+        if hasattr(torch.mps, "Stream"):
+            assert mps_backend.Stream is torch.mps.Stream, "stream attributes forward to the backend module"
+            if not torch.backends.mps.is_available():
+                with pytest.raises(RuntimeError):
+                    mps_backend.Stream()
+        else:
+            with pytest.raises(AttributeError, match="Stream"):
+                mps_backend.Stream()
         with CaptureLogger(torch_utils.logger) as cl:
             backend.reset_peak_memory_stats()
             assert backend.max_memory_allocated() == 0, "cpu keeps no memory statistics"
