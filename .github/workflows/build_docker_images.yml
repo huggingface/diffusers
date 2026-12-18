@@ -87,7 +87,7 @@ jobs:
   build-and-push-docker-images:
     runs-on:
       group: aws-general-8-plus
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request'
 
     permissions:
       contents: read
