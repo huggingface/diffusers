@@ -81,6 +81,106 @@ Loading with `parallel_config` is faster and uses less CPU memory per rank than 
 | 4 | `from_pretrained(parallel_config=...)` | 12.5s | 6.8GB |
 | 4 | `from_pretrained` + `enable_parallelism` | 30.4s | 64.1GB |
 
+## Combine with context parallelism
+
+Tensor parallelism shards the weights, and context parallelism splits the sequence. When a model's weights don't fit on one device and its sequence is too long for one device's attention, you need both, because neither one splits what the other does.
+
+Set both in one [`ParallelConfig`]. [`~ModelMixin.enable_parallelism`] (or `from_pretrained(..., parallel_config=...)`) builds a single device mesh with a dimension for each, `("tp", "ring", "ulysses")`, so the communication for each strategy stays inside its own process group. The model must define both a `_tp_plan` and a `_cp_plan`. Both [Ring Attention](./context_parallelism#ring-attention) (`ring_degree`) and [Ulysses Attention](./context_parallelism#ulysses-attention) (`ulysses_degree`) work with tensor parallelism.
+
+The example below needs 8 GPUs: `tp_degree` × `ulysses_degree` = 4 × 2.
+
+```py
+import os
+import torch
+from torch import distributed as dist
+from diffusers import (
+    ContextParallelConfig,
+    DiffusionPipeline,
+    Flux2Transformer2DModel,
+    ParallelConfig,
+    TensorParallelConfig,
+)
+
+def main():
+    dist.init_process_group(backend="nccl")
+    rank = dist.get_rank()
+    # torchrun sets LOCAL_RANK to this process's GPU index on its node
+    device = torch.device(f"cuda:{int(os.environ['LOCAL_RANK'])}")
+    torch.cuda.set_device(device)
+
+    # Each weight is sharded 4 ways, and each shard's sequence is split 2 ways with Ulysses.
+    transformer = Flux2Transformer2DModel.from_pretrained(
+        "black-forest-labs/FLUX.2-dev",
+        subfolder="transformer",
+        dtype=torch.bfloat16,
+        parallel_config=ParallelConfig(
+            tensor_parallel_config=TensorParallelConfig(tp_degree=4),
+            context_parallel_config=ContextParallelConfig(ulysses_degree=2),
+        ),
+    )
+
+    pipe = DiffusionPipeline.from_pretrained(
+        "black-forest-labs/FLUX.2-dev", transformer=transformer, dtype=torch.bfloat16
+    )
+    # As with tensor parallelism alone, move the other components individually, not with `pipe.to(device)`.
+    pipe.text_encoder.to(device)
+    pipe.vae.to(device)
+
+    generator = torch.Generator().manual_seed(42)
+    image = pipe(prompt="a cat holding a sign that says hello", generator=generator).images[0]
+    if rank == 0:
+        image.save("output.png")
+    dist.destroy_process_group()
+
+if __name__ == "__main__":
+    main()
+```
+
+Save the script as `tp_cp_flux2.py` and launch it with `torchrun`.
+
+```shell
+torchrun --nproc-per-node 8 tp_cp_flux2.py
+```
+
+`from_pretrained` and `enable_parallelism` check the degrees before sharding any weights. [`ParallelConfig`] also checks the world size when you create it, if `torch.distributed` is already initialized.
+
+- `tp_degree` × `ring_degree` × `ulysses_degree` must not exceed the world size.
+- Ulysses splits the heads that TP left on each rank, so `num_attention_heads` must be divisible by `tp_degree` × `ulysses_degree`. Ring attention doesn't touch the head dimension, so with `ring_degree` only `tp_degree` has to divide the head count. If the heads don't divide evenly and `ring_degree` is 1, pass `ulysses_anything=True` to pad the head dimension instead. `tp_degree` still has to divide the head count.
+
+The default mesh puts `"tp"` outermost, so each Ulysses group is a run of consecutive ranks. To use a different layout, for example to keep TP inside one NVLink domain on multi-node CUDA, build a mesh with `"tp"`, `"ring"`, and `"ulysses"` dimensions and pass it as `mesh=` on either config. The default layout suits runtimes like AWS Neuron, which only accept contiguous replica groups for all-to-all but tolerate strided groups for the all-reduce that TP needs. Only one axis of the mesh can be contiguous.
+
+Which degree to raise first depends on what you are short of. Tensor parallelism lowers weight memory. Context parallelism lowers activation memory and latency, but leaves each device's share of the weights unchanged. The table uses the [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) transformer (a 33B audio-video DiT with 56 heads) in bf16 at 1344×768 and 124 frames. The TP runs loaded sharded weights through `from_pretrained(..., parallel_config=...)`. Peak memory comes from `torch.cuda.max_memory_allocated`.
+
+The single-GPU and Ulysses-only timings average eight forward passes after two warmup passes with PyTorch 2.10 and Flash Attention SDPA. Each pass processes 37,840 packed tokens, including 130 synthetic text tokens. The timings use the slowest rank for each pass, and peak memory is the maximum across ranks.
+
+| GPUs | config | weights / GPU | peak GiB / GPU (H200 / RTX PRO 6000) | s / step (H200) | s / step (RTX PRO 6000) |
+|---|---|---|---|---|---|
+| 1 | Single GPU | 61.73 GiB | 68.3 / 68.2 | 8.63 | 10.90 |
+| 4 | Ulysses=4 | 61.73 GiB | 64.4 / 64.4 | 2.34 | 3.66 |
+| 8 | Ulysses=8 | 61.73 GiB | 63.8 / 63.8 | 1.19 | 2.18 |
+| 4 | TP=4 | 15.59 GiB | 19.1 / 19.1 | 2.02 | 5.08 |
+| 8 | TP=8 | 7.87 GiB | 11.3 / 11.3 | 1.18 | 4.18 |
+| 8 | TP=4 × Ulysses=2 | 15.59 GiB | 17.9 / 17.9 | 1.07 | 3.51 |
+| 8 | TP=2 × Ulysses=4\* | 31.03 GiB | 33.0 / 33.0 | 1.01 | 2.58 |
+
+\* This configuration used `ulysses_anything=True`.
+
+On eight GPUs, TP=2 × Ulysses=4 was 1.6× faster than TP=8 on RTX PRO 6000 over PCIe and 1.2× faster on H200 over NVLink. The advantage was larger over PCIe, where TP's per-layer all-reduce costs more. Eight-way Ulysses delivered 7.3× the single-GPU throughput on H200 and 5.0× on RTX PRO 6000 while keeping a full copy of the weights on each GPU. Use the smallest `tp_degree` that fits the weights in memory, and the remaining devices for context parallelism. Once the head count caps `tp_degree`, raise the context parallel degree to use more devices.
+
+The table below shows the [FLUX.2-dev](https://huggingface.co/black-forest-labs/FLUX.2-dev) transformer (32B, 48 heads) on 8 H200 GPUs. Every row uses the forward-pass timing described above, with PyTorch 2.10 and 512 synthetic text tokens. 1024×1024 is 4,608 packed tokens and 2048×2048 is 16,896.
+
+| GPUs | config | weights / GPU | peak GiB / GPU (1024² / 2048²) | s / step (1024²) | s / step (2048²) |
+|---|---|---|---|---|---|
+| 1 | Single GPU | 60.02 GiB | 61.2 / 64.2 | 0.569 | 2.915 |
+| 4 | Ulysses=4 | 60.02 GiB | 60.4 / 61.1 | 0.181 | 0.807 |
+| 8 | Ulysses=8 | 60.02 GiB | 60.2 / 60.6 | 0.100 | 0.416 |
+| 4 | TP=4 | 16.15 GiB | 16.7 / 17.9 | 0.343 | 0.872 |
+| 8 | TP=8 | 8.90 GiB | 9.3 / 10.5 | 0.343 | 0.555 |
+| 8 | TP=4 × Ulysses=2 | 16.15 GiB | 16.4 / 17.0 | 0.387 | 0.540 |
+| 8 | TP=2 × Ulysses=4 | 30.77 GiB | 31.0 / 31.5 | 0.390 | 0.517 |
+
+At 2048×2048, TP=2 × Ulysses=4 was 1.07× faster than TP=8. At 1024×1024 the sequence is too short for TP to scale: TP=8 was no faster than TP=4, and the hybrid configurations were slower than both, because the per-layer all-reduce dominates. Eight-way Ulysses delivered 5.7× the single-GPU throughput at 1024×1024 and 7.0× at 2048×2048.
+
 ## Limitations
 
 Tensor parallelism doesn't work with some loading options and features, and you can't save a sharded model.
