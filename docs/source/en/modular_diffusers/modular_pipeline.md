@@ -382,16 +382,16 @@ device = "cuda"  # or "mps", "xpu", "cpu"
 dtype = torch.bfloat16
 repo_id = "black-forest-labs/FLUX.2-klein-4B"
 
-# get the blocks and separate out the text encoder
-blocks = ModularPipeline.from_pretrained(repo_id).blocks
-text_block = blocks.sub_blocks.pop("text_encoder")
-
 # use ComponentsManager to handle offloading across multiple pipelines
 manager = ComponentsManager()
 manager.enable_auto_cpu_offload(device=device)
 
-# create separate pipelines for each stage
-text_encoder_pipeline = text_block.init_pipeline(repo_id, components_manager=manager)
+# the text encoder stage, as its own pipeline
+text_encoder_pipeline = ModularPipeline.from_pretrained(repo_id, stage="text_encoder", components_manager=manager)
+
+# the rest of the pipeline: remove the text encoder from the blocks
+blocks = ModularPipeline.from_pretrained(repo_id).blocks
+blocks.sub_blocks.pop("text_encoder")
 pipeline = blocks.init_pipeline(repo_id, components_manager=manager)
 
 # encode text
