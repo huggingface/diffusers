@@ -1863,7 +1863,6 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         blocks_class_name = blocks.__class__.__name__
 
         # `stage` and `workflow` are either passed, or read from the saved index above
-        # TODO: support selecting a workflow within a stage
         if stage is not None and workflow is not None:
             raise ValueError("`stage` and `workflow` cannot be used together.")
 
