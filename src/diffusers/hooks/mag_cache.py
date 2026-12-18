@@ -19,7 +19,7 @@ import torch
 
 from ..utils import get_logger
 from ._common import _ALL_TRANSFORMER_BLOCK_IDENTIFIERS
-from .cache import BlockCacheHook, CacheConfig, CacheState, StateManager
+from .cache import CacheConfig, CacheState, StateManager, TransformerBlockCacheHook
 from .hooks import HookRegistry
 
 
@@ -163,7 +163,7 @@ class MagCacheState:
         self.calibration_ratios: List[float] = []
 
 
-class MagCacheHeadHook(BlockCacheHook):
+class MagCacheHeadHook(TransformerBlockCacheHook):
     def __init__(self, state_manager: StateManager, config: MagCacheConfig):
         super().__init__(state_manager)
         self.config = config
@@ -245,7 +245,7 @@ class MagCacheHeadHook(BlockCacheHook):
         return self.make_output(output, encoder_hidden_states)
 
 
-class MagCacheBlockHook(BlockCacheHook):
+class MagCacheBlockHook(TransformerBlockCacheHook):
     def __init__(self, state_manager: StateManager, is_tail: bool = False, config: MagCacheConfig = None):
         super().__init__(state_manager)
         self.is_tail = is_tail

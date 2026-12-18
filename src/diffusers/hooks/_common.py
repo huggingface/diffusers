@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import functools
+import inspect
+
 import torch
 
 from ..models.attention import AttentionModuleMixin, FeedForward, LuminaFeedForward
@@ -59,3 +62,35 @@ def _get_submodule_from_fqn(module: torch.nn.Module, fqn: str) -> torch.nn.Modul
         if submodule_name == fqn:
             return submodule
     return None
+
+
+@functools.lru_cache(maxsize=None)
+def _forward_parameter_indices(block_cls: type) -> dict[str, int]:
+    parameters = list(inspect.signature(block_cls.forward).parameters)[1:]
+    return {name: index for index, name in enumerate(parameters)}
+
+
+def _get_forward_argument(block_cls: type, name: str, args: tuple, kwargs: dict):
+    if name in kwargs:
+        return kwargs[name]
+    index = _forward_parameter_indices(block_cls).get(name)
+    if index is None or index >= len(args):
+        return None
+    return args[index]
+
+
+def _get_block_inputs(block_cls: type, args: tuple, kwargs: dict) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Return the main and text streams passed to a transformer block.
+
+    Blocks whose forward does not name them `hidden_states` and `encoder_hidden_states` set `_cache_hidden_states_arg`
+    and `_cache_encoder_hidden_states_arg` as class attributes.
+    """
+    hidden_states_arg = getattr(block_cls, "_cache_hidden_states_arg", "hidden_states")
+    encoder_hidden_states_arg = getattr(block_cls, "_cache_encoder_hidden_states_arg", "encoder_hidden_states")
+    hidden_states = _get_forward_argument(block_cls, hidden_states_arg, args, kwargs)
+    if hidden_states is None:
+        raise ValueError(
+            f"`{hidden_states_arg}` was not passed to `{block_cls.__name__}.forward`. If the block names its main stream "
+            "differently, set `_cache_hidden_states_arg` on the block class."
+        )
+    return hidden_states, _get_forward_argument(block_cls, encoder_hidden_states_arg, args, kwargs)

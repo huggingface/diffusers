@@ -25,7 +25,7 @@ from ..attention import AttentionMixin, AttentionModuleMixin, FeedForward
 from ..attention_dispatch import dispatch_attention_fn
 from ..cache_utils import CacheMixin
 from ..embeddings import TimestepEmbedding, Timesteps, apply_rotary_emb, get_1d_rotary_pos_embed
-from ..modeling_outputs import Transformer2DModelOutput
+from ..modeling_outputs import Transformer2DModelOutput, TransformerBlockOutput
 from ..modeling_utils import ModelMixin
 from ..normalization import AdaLayerNormContinuous, AdaLayerNormZero, RMSNorm
 
@@ -319,7 +319,7 @@ class PAN2TransformerBlock(nn.Module):
             encoder_hidden_states
         )
 
-        return hidden_states, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 class PAN2Transformer3DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftAdapterMixin, CacheMixin):

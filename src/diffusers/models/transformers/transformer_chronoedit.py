@@ -28,7 +28,7 @@ from ..attention import AttentionMixin, AttentionModuleMixin, FeedForward
 from ..attention_dispatch import dispatch_attention_fn
 from ..cache_utils import CacheMixin
 from ..embeddings import PixArtAlphaTextProjection, TimestepEmbedding, Timesteps, get_1d_rotary_pos_embed
-from ..modeling_outputs import Transformer2DModelOutput
+from ..modeling_outputs import Transformer2DModelOutput, TransformerBlockOutput
 from ..modeling_utils import ModelMixin
 from ..normalization import FP32LayerNorm
 
@@ -516,7 +516,7 @@ class WanTransformerBlock(nn.Module):
         ff_output = self.ffn(norm_hidden_states)
         hidden_states = (hidden_states.float() + ff_output.float() * c_gate_msa).type_as(hidden_states)
 
-        return hidden_states
+        return TransformerBlockOutput(hidden_states)
 
 
 # modified from diffusers.models.transformers.transformer_wan.WanTransformer3DModel
@@ -711,10 +711,10 @@ class ChronoEditTransformer3DModel(
             for block in self.blocks:
                 hidden_states = self._gradient_checkpointing_func(
                     block, hidden_states, encoder_hidden_states, timestep_proj, rotary_emb
-                )
+                ).hidden_states
         else:
             for block in self.blocks:
-                hidden_states = block(hidden_states, encoder_hidden_states, timestep_proj, rotary_emb)
+                hidden_states = block(hidden_states, encoder_hidden_states, timestep_proj, rotary_emb).hidden_states
 
         # 5. Output norm, projection & unpatchify
         if temb.ndim == 3:

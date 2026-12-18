@@ -33,7 +33,7 @@ from ..embeddings import (
     apply_rotary_emb,
     get_1d_rotary_pos_embed,
 )
-from ..modeling_outputs import Transformer2DModelOutput
+from ..modeling_outputs import Transformer2DModelOutput, TransformerBlockOutput
 from ..modeling_utils import ModelMixin, get_parameter_dtype
 from ..normalization import (
     AdaLayerNormContinuous,
@@ -618,7 +618,7 @@ class MotifVideoSingleTransformerBlock(nn.Module):
             hidden_states[:, :-encoder_seq_length, :],
             hidden_states[:, -encoder_seq_length:, :],
         )
-        return hidden_states, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 class MotifVideoTransformerBlock(nn.Module):
@@ -724,7 +724,7 @@ class MotifVideoTransformerBlock(nn.Module):
         hidden_states = hidden_states + gate_mlp.unsqueeze(1) * ff_output
         encoder_hidden_states = encoder_hidden_states + c_gate_mlp.unsqueeze(1) * context_ff_output
 
-        return hidden_states, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 class MotifVideoTransformer3DModel(

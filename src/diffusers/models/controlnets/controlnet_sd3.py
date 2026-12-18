@@ -339,7 +339,7 @@ class SD3ControlNetModel(ModelMixin, AttentionMixin, ConfigMixin, PeftAdapterMix
         for block in self.transformer_blocks:
             if torch.is_grad_enabled() and self.gradient_checkpointing:
                 if self.context_embedder is not None:
-                    encoder_hidden_states, hidden_states = self._gradient_checkpointing_func(
+                    hidden_states, encoder_hidden_states = self._gradient_checkpointing_func(
                         block,
                         hidden_states,
                         encoder_hidden_states,
@@ -351,7 +351,7 @@ class SD3ControlNetModel(ModelMixin, AttentionMixin, ConfigMixin, PeftAdapterMix
 
             else:
                 if self.context_embedder is not None:
-                    encoder_hidden_states, hidden_states = block(
+                    hidden_states, encoder_hidden_states = block(
                         hidden_states=hidden_states, encoder_hidden_states=encoder_hidden_states, temb=temb
                     )
                 else:

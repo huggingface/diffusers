@@ -34,7 +34,7 @@ from ..embeddings import (
     Timesteps,
     get_1d_rotary_pos_embed,
 )
-from ..modeling_outputs import Transformer2DModelOutput
+from ..modeling_outputs import Transformer2DModelOutput, TransformerBlockOutput
 from ..modeling_utils import ModelMixin
 from ..normalization import AdaLayerNormContinuous, AdaLayerNormZero, AdaLayerNormZeroSingle, FP32LayerNorm
 
@@ -581,7 +581,7 @@ class HunyuanVideoSingleTransformerBlock(nn.Module):
             hidden_states[:, :-text_seq_length, :],
             hidden_states[:, -text_seq_length:, :],
         )
-        return hidden_states, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 class HunyuanVideoTransformerBlock(nn.Module):
@@ -660,7 +660,7 @@ class HunyuanVideoTransformerBlock(nn.Module):
         hidden_states = hidden_states + gate_mlp.unsqueeze(1) * ff_output
         encoder_hidden_states = encoder_hidden_states + c_gate_mlp.unsqueeze(1) * context_ff_output
 
-        return hidden_states, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 class HunyuanVideoTokenReplaceSingleTransformerBlock(nn.Module):
@@ -740,7 +740,7 @@ class HunyuanVideoTokenReplaceSingleTransformerBlock(nn.Module):
             hidden_states[:, :-text_seq_length, :],
             hidden_states[:, -text_seq_length:, :],
         )
-        return hidden_states, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 class HunyuanVideoTokenReplaceTransformerBlock(nn.Module):
@@ -835,7 +835,7 @@ class HunyuanVideoTokenReplaceTransformerBlock(nn.Module):
         hidden_states = torch.cat([hidden_states_zero, hidden_states_orig], dim=1)
         encoder_hidden_states = encoder_hidden_states + c_gate_mlp.unsqueeze(1) * context_ff_output
 
-        return hidden_states, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 class HunyuanVideoTransformer3DModel(

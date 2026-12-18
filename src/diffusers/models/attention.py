@@ -24,6 +24,7 @@ from ..utils.torch_utils import maybe_allow_in_graph
 from .activations import GEGLU, GELU, ApproximateGELU, FP32SiLU, LinearActivation, SwiGLU
 from .attention_processor import Attention, AttentionProcessor, JointAttnProcessor2_0
 from .embeddings import SinusoidalPositionalEmbedding
+from .modeling_outputs import TransformerBlockOutput
 from .normalization import AdaLayerNorm, AdaLayerNormContinuous, AdaLayerNormZero, RMSNorm, SD35AdaLayerNormZeroX
 
 
@@ -751,7 +752,7 @@ class JointTransformerBlock(nn.Module):
                 context_ff_output = self.ff_context(norm_encoder_hidden_states)
             encoder_hidden_states = encoder_hidden_states + c_gate_mlp.unsqueeze(1) * context_ff_output
 
-        return encoder_hidden_states, hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 @maybe_allow_in_graph

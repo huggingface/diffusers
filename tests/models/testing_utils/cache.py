@@ -30,7 +30,6 @@ from diffusers.hooks import (
     SeaCacheConfig,
     TaylorSeerCacheConfig,
 )
-from diffusers.hooks._helpers import TransformerBlockMetadata, TransformerBlockRegistry
 from diffusers.hooks.faster_cache import _FASTER_CACHE_BLOCK_HOOK, _FASTER_CACHE_DENOISER_HOOK
 from diffusers.hooks.first_block_cache import _FBC_BLOCK_HOOK, _FBC_LEADER_BLOCK_HOOK
 from diffusers.hooks.mag_cache import _MAG_CACHE_BLOCK_HOOK, _MAG_CACHE_LEADER_BLOCK_HOOK
@@ -43,6 +42,7 @@ from diffusers.hooks.sea_cache import (
 )
 from diffusers.hooks.taylorseer_cache import _TAYLORSEER_CACHE_HOOK
 from diffusers.models.cache_utils import CacheMixin
+from diffusers.models.modeling_outputs import TransformerBlockOutput
 
 from ...testing_utils import assert_tensors_close, backend_empty_cache, is_cache, torch_device
 
@@ -635,7 +635,7 @@ class SeaCacheTesterMixin(SeaCacheConfigMixin, CacheTesterMixin):
 
             def forward(self, hidden_states):
                 self.calls += 1
-                return hidden_states * 2 + 1
+                return TransformerBlockOutput(hidden_states * 2 + 1)
 
         class SingleStreamTransformer(torch.nn.Module, CacheMixin):
             def __init__(self):
@@ -644,13 +644,9 @@ class SeaCacheTesterMixin(SeaCacheConfigMixin, CacheTesterMixin):
 
             def forward(self, hidden_states, raw_vision):
                 for block in self.transformer_blocks:
-                    hidden_states = block(hidden_states)
+                    hidden_states = block(hidden_states).hidden_states
                 return hidden_states
 
-        TransformerBlockRegistry.register(
-            SingleStreamBlock,
-            TransformerBlockMetadata(return_hidden_states_index=0),
-        )
         runtime = {"step_index": 0, "sigma": 0.9, "num_inference_steps": 2}
         model = SingleStreamTransformer().eval()
         model.enable_cache(

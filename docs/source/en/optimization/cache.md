@@ -214,16 +214,16 @@ image = pipe("A cat holding a sign that says hello world", num_inference_steps=5
 Cache methods attach to a model through hooks, and the hooks depend on the model class, its transformer blocks, and the pipeline's denoising loop. Set up all three before calling `enable_cache` on a new model.
 
 1. Inherit from [`CacheMixin`] in the transformer class. It adds `enable_cache`, `disable_cache`, and `cache_context`.
-2. Register the output layout of the transformer block in `_register_transformer_blocks_metadata` in `hooks/_helpers.py`. Methods that skip or reuse whole blocks, such as FirstBlockCache, MagCache, and SeaCache, use it to find the hidden states in the block's outputs.
+2. Return a `TransformerBlockOutput` from the transformer block. Methods that skip or reuse whole blocks, such as FirstBlockCache, MagCache, and SeaCache, read the hidden states from it. If the block's forward does not call its main stream `hidden_states`, set `_cache_hidden_states_arg` on the block class.
 
     ```py
-    TransformerBlockRegistry.register(
-        model_class=MyTransformerBlock,
-        metadata=TransformerBlockMetadata(
-            return_hidden_states_index=0,
-            return_encoder_hidden_states_index=None,
-        ),
-    )
+    from diffusers.models.modeling_outputs import TransformerBlockOutput
+
+
+    class MyTransformerBlock(nn.Module):
+        def forward(self, hidden_states, encoder_hidden_states, ...):
+            ...
+            return TransformerBlockOutput(hidden_states, encoder_hidden_states)
     ```
 
 3. Wrap each transformer call in the pipeline's denoising loop with `cache_context`. Use separate names, such as `"cond"` and `"uncond"`, when classifier-free guidance runs the conditional and unconditional branches as separate calls, so each branch keeps its own cache state.

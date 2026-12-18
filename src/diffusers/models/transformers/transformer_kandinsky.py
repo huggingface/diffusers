@@ -29,7 +29,7 @@ from ...utils import (
 from ..attention import AttentionMixin, AttentionModuleMixin
 from ..attention_dispatch import _CAN_USE_FLEX_ATTN, dispatch_attention_fn
 from ..cache_utils import CacheMixin
-from ..modeling_outputs import Transformer2DModelOutput
+from ..modeling_outputs import Transformer2DModelOutput, TransformerBlockOutput
 from ..modeling_utils import ModelMixin
 
 
@@ -465,6 +465,8 @@ class Kandinsky5TransformerEncoderBlock(nn.Module):
 
 
 class Kandinsky5TransformerDecoderBlock(nn.Module):
+    _cache_hidden_states_arg = "visual_embed"
+
     def __init__(self, model_dim, time_dim, ff_dim, head_dim):
         super().__init__()
         self.visual_modulation = Kandinsky5Modulation(time_dim, model_dim, 9)
@@ -504,7 +506,7 @@ class Kandinsky5TransformerDecoderBlock(nn.Module):
         visual_out = self.feed_forward(visual_out)
         visual_embed = (visual_embed.float() + gate.float() * visual_out.float()).type_as(visual_embed)
 
-        return visual_embed
+        return TransformerBlockOutput(visual_embed)
 
 
 class Kandinsky5Transformer3DModel(
@@ -653,11 +655,11 @@ class Kandinsky5Transformer3DModel(
                     time_embed,
                     visual_rope,
                     sparse_params,
-                )
+                ).hidden_states
             else:
                 visual_embed = visual_transformer_block(
                     visual_embed, text_embed, time_embed, visual_rope, sparse_params
-                )
+                ).hidden_states
 
         visual_embed = fractal_unflatten(visual_embed, visual_shape, block_mask=to_fractal)
         x = self.out_layer(visual_embed, text_embed, time_embed)

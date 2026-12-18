@@ -18,15 +18,17 @@ from typing import Callable
 
 import torch
 
+from ..models.modeling_outputs import TransformerBlockOutput
 from ..utils import get_logger
 from ..utils.torch_utils import unwrap_module
 from ._common import (
     _ALL_TRANSFORMER_BLOCK_IDENTIFIERS,
     _ATTENTION_CLASSES,
     _FEEDFORWARD_CLASSES,
+    _get_block_inputs,
     _get_submodule_from_fqn,
 )
-from ._helpers import AttentionProcessorRegistry, TransformerBlockRegistry
+from ._helpers import AttentionProcessorRegistry
 from .hooks import HookRegistry, ModelHook
 
 
@@ -154,23 +156,20 @@ class TransformerBlockSkipHook(ModelHook):
         self.dropout = dropout
 
     def initialize_hook(self, module):
-        self._metadata = TransformerBlockRegistry.get(unwrap_module(module).__class__)
+        self._block_cls = unwrap_module(module).__class__
         return module
 
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
         if math.isclose(self.dropout, 1.0):
-            original_hidden_states = self._metadata._get_parameter_from_args_kwargs("hidden_states", args, kwargs)
-            if self._metadata.return_encoder_hidden_states_index is None:
-                output = original_hidden_states
-            else:
-                original_encoder_hidden_states = self._metadata._get_parameter_from_args_kwargs(
-                    "encoder_hidden_states", args, kwargs
-                )
-                output = (original_hidden_states, original_encoder_hidden_states)
-        else:
-            output = self.fn_ref.original_forward(*args, **kwargs)
-            output = torch.nn.functional.dropout(output, p=self.dropout)
-        return output
+            hidden_states, encoder_hidden_states = _get_block_inputs(self._block_cls, args, kwargs)
+            return TransformerBlockOutput(hidden_states, encoder_hidden_states)
+
+        output = self.fn_ref.original_forward(*args, **kwargs)
+        hidden_states = torch.nn.functional.dropout(output.hidden_states, p=self.dropout)
+        encoder_hidden_states = output.encoder_hidden_states
+        if encoder_hidden_states is not None:
+            encoder_hidden_states = torch.nn.functional.dropout(encoder_hidden_states, p=self.dropout)
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 def apply_layer_skip(module: torch.nn.Module, config: LayerSkipConfig) -> None:

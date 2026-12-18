@@ -28,6 +28,7 @@ from ...models.normalization import RMSNorm
 from ...utils.torch_utils import maybe_allow_in_graph
 from ..attention_dispatch import dispatch_attention_fn
 from ..controlnets.controlnet import zero_module
+from ..modeling_outputs import TransformerBlockOutput
 from ..modeling_utils import ModelMixin
 
 
@@ -283,7 +284,7 @@ class ZImageTransformerBlock(nn.Module):
             # FFN block
             x = x + self.ffn_norm2(self.feed_forward(self.ffn_norm1(x)))
 
-        return x
+        return TransformerBlockOutput(x)
 
 
 # Copied from diffusers.models.transformers.transformer_z_image.RopeEmbedder
@@ -426,7 +427,7 @@ class ZImageControlTransformerBlock(nn.Module):
         c_skip = self.after_proj(c)
         all_c += [c_skip, c]
         c = torch.stack(all_c)
-        return c
+        return TransformerBlockOutput(c)
 
 
 class ZImageControlNetModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOriginalModelMixin):
@@ -758,9 +759,9 @@ class ZImageControlNetModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
                 if torch.is_grad_enabled() and self.gradient_checkpointing:
                     control_context = self._gradient_checkpointing_func(
                         layer, control_context, x, x_attn_mask, x_freqs_cis, adaln_input
-                    )
+                    ).hidden_states
                 else:
-                    control_context = layer(control_context, x, x_attn_mask, x_freqs_cis, adaln_input)
+                    control_context = layer(control_context, x, x_attn_mask, x_freqs_cis, adaln_input).hidden_states
 
             hints = torch.unbind(control_context)[:-1]
             control_context = torch.unbind(control_context)[-1]
@@ -773,13 +774,13 @@ class ZImageControlNetModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
 
         if torch.is_grad_enabled() and self.gradient_checkpointing:
             for layer_idx, layer in enumerate(self.noise_refiner):
-                x = self._gradient_checkpointing_func(layer, x, x_attn_mask, x_freqs_cis, adaln_input)
+                x = self._gradient_checkpointing_func(layer, x, x_attn_mask, x_freqs_cis, adaln_input).hidden_states
                 if noise_refiner_block_samples is not None:
                     if layer_idx in noise_refiner_block_samples:
                         x = x + noise_refiner_block_samples[layer_idx]
         else:
             for layer_idx, layer in enumerate(self.noise_refiner):
-                x = layer(x, x_attn_mask, x_freqs_cis, adaln_input)
+                x = layer(x, x_attn_mask, x_freqs_cis, adaln_input).hidden_states
                 if noise_refiner_block_samples is not None:
                     if layer_idx in noise_refiner_block_samples:
                         x = x + noise_refiner_block_samples[layer_idx]
@@ -807,10 +808,12 @@ class ZImageControlNetModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
 
         if torch.is_grad_enabled() and self.gradient_checkpointing:
             for layer in self.context_refiner:
-                cap_feats = self._gradient_checkpointing_func(layer, cap_feats, cap_attn_mask, cap_freqs_cis)
+                cap_feats = self._gradient_checkpointing_func(
+                    layer, cap_feats, cap_attn_mask, cap_freqs_cis
+                ).hidden_states
         else:
             for layer in self.context_refiner:
-                cap_feats = layer(cap_feats, cap_attn_mask, cap_freqs_cis)
+                cap_feats = layer(cap_feats, cap_attn_mask, cap_freqs_cis).hidden_states
 
         # unified
         unified = []
@@ -836,10 +839,10 @@ class ZImageControlNetModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
                 for layer in self.control_noise_refiner:
                     control_context = self._gradient_checkpointing_func(
                         layer, control_context, x_attn_mask, x_freqs_cis, adaln_input
-                    )
+                    ).hidden_states
             else:
                 for layer in self.control_noise_refiner:
-                    control_context = layer(control_context, x_attn_mask, x_freqs_cis, adaln_input)
+                    control_context = layer(control_context, x_attn_mask, x_freqs_cis, adaln_input).hidden_states
 
         # unified
         control_context_unified = []
@@ -853,11 +856,11 @@ class ZImageControlNetModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
             if torch.is_grad_enabled() and self.gradient_checkpointing:
                 control_context_unified = self._gradient_checkpointing_func(
                     layer, control_context_unified, unified, unified_attn_mask, unified_freqs_cis, adaln_input
-                )
+                ).hidden_states
             else:
                 control_context_unified = layer(
                     control_context_unified, unified, unified_attn_mask, unified_freqs_cis, adaln_input
-                )
+                ).hidden_states
 
         hints = torch.unbind(control_context_unified)[:-1]
         controlnet_block_samples = {

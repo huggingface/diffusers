@@ -356,7 +356,7 @@ class WanVACETransformer3DModel(
             for i, block in enumerate(self.blocks):
                 hidden_states = self._gradient_checkpointing_func(
                     block, hidden_states, encoder_hidden_states, timestep_proj, rotary_emb
-                )
+                ).hidden_states
                 if i in self.config.vace_layers:
                     control_hint, scale = control_hidden_states_list.pop()
                     hidden_states = hidden_states + control_hint.to(hidden_states.device) * scale
@@ -371,7 +371,7 @@ class WanVACETransformer3DModel(
             control_hidden_states_list = control_hidden_states_list[::-1]
 
             for i, block in enumerate(self.blocks):
-                hidden_states = block(hidden_states, encoder_hidden_states, timestep_proj, rotary_emb)
+                hidden_states = block(hidden_states, encoder_hidden_states, timestep_proj, rotary_emb).hidden_states
                 if i in self.config.vace_layers:
                     control_hint, scale = control_hidden_states_list.pop()
                     hidden_states = hidden_states + control_hint.to(hidden_states.device) * scale

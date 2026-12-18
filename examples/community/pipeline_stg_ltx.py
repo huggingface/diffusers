@@ -23,6 +23,7 @@ from transformers import T5EncoderModel, T5TokenizerFast
 from diffusers.callbacks import MultiPipelineCallbacks, PipelineCallback
 from diffusers.loaders import FromSingleFileMixin, LTXVideoLoraLoaderMixin
 from diffusers.models.autoencoders import AutoencoderKLLTXVideo
+from diffusers.models.modeling_outputs import TransformerBlockOutput
 from diffusers.models.transformers import LTXVideoTransformer3DModel
 from diffusers.pipelines.ltx.pipeline_output import LTXPipelineOutput
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
@@ -116,7 +117,7 @@ def forward_with_stg(
     hidden_states[2:] = hidden_states_ptb
     encoder_hidden_states[2:] = encoder_hidden_states_ptb
 
-    return hidden_states
+    return TransformerBlockOutput(hidden_states)
 
 
 # Copied from diffusers.pipelines.flux.pipeline_flux.calculate_shift

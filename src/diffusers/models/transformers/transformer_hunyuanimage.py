@@ -35,7 +35,7 @@ from ..embeddings import (
     Timesteps,
     get_1d_rotary_pos_embed,
 )
-from ..modeling_outputs import Transformer2DModelOutput
+from ..modeling_outputs import Transformer2DModelOutput, TransformerBlockOutput
 from ..modeling_utils import ModelMixin
 from ..normalization import AdaLayerNormContinuous, AdaLayerNormZero, AdaLayerNormZeroSingle
 
@@ -531,7 +531,7 @@ class HunyuanImageSingleTransformerBlock(nn.Module):
             hidden_states[:, :-text_seq_length, :],
             hidden_states[:, -text_seq_length:, :],
         )
-        return hidden_states, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 @maybe_allow_in_graph
@@ -611,7 +611,7 @@ class HunyuanImageTransformerBlock(nn.Module):
         hidden_states = hidden_states + gate_mlp.unsqueeze(1) * ff_output
         encoder_hidden_states = encoder_hidden_states + c_gate_mlp.unsqueeze(1) * context_ff_output
 
-        return hidden_states, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 class HunyuanImageTransformer2DModel(

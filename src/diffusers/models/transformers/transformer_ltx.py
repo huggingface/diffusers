@@ -29,7 +29,7 @@ from ..attention import AttentionMixin, AttentionModuleMixin, FeedForward
 from ..attention_dispatch import dispatch_attention_fn
 from ..cache_utils import CacheMixin
 from ..embeddings import PixArtAlphaTextProjection
-from ..modeling_outputs import Transformer2DModelOutput
+from ..modeling_outputs import Transformer2DModelOutput, TransformerBlockOutput
 from ..modeling_utils import ModelMixin
 from ..normalization import AdaLayerNormSingle, RMSNorm
 
@@ -372,7 +372,7 @@ class LTXVideoTransformerBlock(nn.Module):
         ff_output = self.ff(norm_hidden_states)
         hidden_states = hidden_states + ff_output * gate_mlp
 
-        return hidden_states
+        return TransformerBlockOutput(hidden_states)
 
 
 @maybe_allow_in_graph
@@ -565,7 +565,7 @@ class LTXVideoTransformer3DModel(
                     temb,
                     image_rotary_emb,
                     encoder_attention_mask,
-                )
+                ).hidden_states
             else:
                 hidden_states = block(
                     hidden_states=hidden_states,
@@ -573,7 +573,7 @@ class LTXVideoTransformer3DModel(
                     temb=temb,
                     image_rotary_emb=image_rotary_emb,
                     encoder_attention_mask=encoder_attention_mask,
-                )
+                ).hidden_states
 
         scale_shift_values = self.scale_shift_table[None, None] + embedded_timestep[:, :, None]
         shift, scale = scale_shift_values[:, :, 0], scale_shift_values[:, :, 1]

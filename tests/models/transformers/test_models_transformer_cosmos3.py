@@ -18,7 +18,6 @@ import torch
 
 from diffusers import Cosmos3OmniTransformer, SeaCacheConfig
 from diffusers.hooks import sea_cache as sea_cache_module
-from diffusers.hooks._helpers import TransformerBlockRegistry
 from diffusers.hooks.sea_cache import _SEA_CACHE_ROOT_HOOK
 from diffusers.models.cache_utils import CacheMixin
 from diffusers.models.transformers.transformer_cosmos3 import (
@@ -525,12 +524,8 @@ class TestCosmos3OmniTransformerSeaCache(Cosmos3OmniTransformerTesterConfig, Sea
 
 class TestCosmos3OmniTransformerModel(Cosmos3OmniTransformerTesterConfig, ModelTesterMixin):
     def test_cosmos3_decoder_layer_cache_metadata_tracks_generation_stream(self):
-        metadata = TransformerBlockRegistry.get(Cosmos3VLTextMoTDecoderLayer)
-
-        assert metadata.return_hidden_states_index == 1
-        assert metadata.return_encoder_hidden_states_index == 0
-        assert metadata.hidden_states_argument_name == "gen_seq"
-        assert metadata.encoder_hidden_states_argument_name == "und_seq"
+        assert Cosmos3VLTextMoTDecoderLayer._cache_hidden_states_arg == "gen_seq"
+        assert Cosmos3VLTextMoTDecoderLayer._cache_encoder_hidden_states_arg == "und_seq"
 
     def test_output_format(self):
         model = self.model_class(**self.get_init_dict()).to(torch_device).eval()

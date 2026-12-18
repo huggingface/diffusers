@@ -25,6 +25,7 @@ from ..attention import AttentionMixin, AttentionModuleMixin
 from ..attention_dispatch import dispatch_attention_fn
 from ..cache_utils import CacheMixin
 from ..embeddings import TimestepEmbedding, Timesteps
+from ..modeling_outputs import TransformerBlockOutput
 from ..modeling_utils import ModelMixin
 from ..normalization import RMSNorm
 
@@ -304,6 +305,9 @@ class Cosmos3PackedMoTAttention(nn.Module, AttentionModuleMixin):
 class Cosmos3VLTextMoTDecoderLayer(nn.Module):
     """Cosmos3 text MoT decoder layer for the Qwen3 and Nemotron dense backbones."""
 
+    _cache_hidden_states_arg = "gen_seq"
+    _cache_encoder_hidden_states_arg = "und_seq"
+
     def __init__(
         self,
         hidden_size: int,
@@ -368,7 +372,9 @@ class Cosmos3VLTextMoTDecoderLayer(nn.Module):
         mlp_out_und = self.mlp(self.post_attention_layernorm(residual_und))
         mlp_out_gen = self.mlp_moe_gen(self.post_attention_layernorm_moe_gen(residual_gen))
 
-        return residual_und + mlp_out_und, residual_gen + mlp_out_gen
+        return TransformerBlockOutput(
+            hidden_states=residual_gen + mlp_out_gen, encoder_hidden_states=residual_und + mlp_out_und
+        )
 
 
 class Cosmos3OmniTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin, AttentionMixin, CacheMixin):
@@ -655,11 +661,11 @@ class Cosmos3OmniTransformer(ModelMixin, ConfigMixin, PeftAdapterMixin, Attentio
     ) -> tuple[torch.Tensor, torch.Tensor]:
         for decoder_layer in self.layers:
             if torch.is_grad_enabled() and self.gradient_checkpointing:
-                und_seq, gen_seq = self._gradient_checkpointing_func(
+                gen_seq, und_seq = self._gradient_checkpointing_func(
                     decoder_layer.__call__, und_seq, gen_seq, rotary_emb
                 )
             else:
-                und_seq, gen_seq = decoder_layer(und_seq, gen_seq, rotary_emb)
+                gen_seq, und_seq = decoder_layer(und_seq, gen_seq, rotary_emb)
 
         return self.norm(und_seq), self.norm_moe_gen(gen_seq)
 

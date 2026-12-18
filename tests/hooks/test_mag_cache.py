@@ -17,8 +17,8 @@ import pytest
 import torch
 
 from diffusers import MagCacheConfig, apply_mag_cache
-from diffusers.hooks._helpers import TransformerBlockMetadata, TransformerBlockRegistry
 from diffusers.models import ModelMixin
+from diffusers.models.modeling_outputs import TransformerBlockOutput
 from diffusers.utils import logging
 
 
@@ -32,7 +32,7 @@ class DummyBlock(torch.nn.Module):
     def forward(self, hidden_states, encoder_hidden_states=None, **kwargs):
         # Output is double input
         # This ensures Residual = 2*Input - Input = Input
-        return hidden_states * 2.0
+        return TransformerBlockOutput(hidden_states * 2.0)
 
 
 class DummyTransformer(ModelMixin):
@@ -42,7 +42,7 @@ class DummyTransformer(ModelMixin):
 
     def forward(self, hidden_states, encoder_hidden_states=None):
         for block in self.transformer_blocks:
-            hidden_states = block(hidden_states, encoder_hidden_states=encoder_hidden_states)
+            hidden_states = block(hidden_states, encoder_hidden_states=encoder_hidden_states).hidden_states
         return hidden_states
 
 
@@ -52,7 +52,7 @@ class TupleOutputBlock(torch.nn.Module):
 
     def forward(self, hidden_states, encoder_hidden_states=None, **kwargs):
         # Returns a tuple
-        return hidden_states * 2.0, encoder_hidden_states
+        return TransformerBlockOutput(hidden_states * 2.0, encoder_hidden_states)
 
 
 class TupleTransformer(ModelMixin):
@@ -62,25 +62,8 @@ class TupleTransformer(ModelMixin):
 
     def forward(self, hidden_states, encoder_hidden_states=None):
         for block in self.transformer_blocks:
-            # Emulate Flux-like behavior
-            output = block(hidden_states, encoder_hidden_states=encoder_hidden_states)
-            hidden_states = output[0]
-            encoder_hidden_states = output[1]
+            hidden_states, encoder_hidden_states = block(hidden_states, encoder_hidden_states=encoder_hidden_states)
         return hidden_states, encoder_hidden_states
-
-
-@pytest.fixture(autouse=True)
-def register_dummy_blocks():
-    # Register standard dummy block
-    TransformerBlockRegistry.register(
-        DummyBlock,
-        TransformerBlockMetadata(return_hidden_states_index=None, return_encoder_hidden_states_index=None),
-    )
-    # Register tuple block (Flux style)
-    TransformerBlockRegistry.register(
-        TupleOutputBlock,
-        TransformerBlockMetadata(return_hidden_states_index=0, return_encoder_hidden_states_index=1),
-    )
 
 
 def _set_context(model, context_name):

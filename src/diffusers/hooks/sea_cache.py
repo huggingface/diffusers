@@ -22,7 +22,7 @@ import torch
 from ..utils import logging
 from ..utils.torch_utils import unwrap_module
 from ._common import _ALL_TRANSFORMER_BLOCK_IDENTIFIERS
-from .cache import BlockCacheHook, CacheConfig, CacheHook, CacheState, StateManager
+from .cache import CacheConfig, CacheHook, CacheState, StateManager, TransformerBlockCacheHook
 from .hooks import HookRegistry, ModelHook
 
 
@@ -721,7 +721,7 @@ class SeaCacheRootHook(CacheHook):
         return output
 
 
-class SeaCacheLeaderBlockHook(BlockCacheHook):
+class SeaCacheLeaderBlockHook(TransformerBlockCacheHook):
     def __init__(
         self,
         config: SeaCacheConfig,
@@ -785,7 +785,7 @@ class SeaCacheLeaderBlockHook(BlockCacheHook):
 
         residual_history = state.history[-(self.config.residual_order + 1) :]
         _, cached_und, cached_residual = residual_history[-1]
-        expects_auxiliary_stream = self._metadata.return_encoder_hidden_states_index is not None
+        expects_auxiliary_stream = cached_und is not None
         if expects_auxiliary_stream:
             auxiliary_stream_mismatch = encoder_hidden_states is None or cached_und is None
         else:
@@ -829,7 +829,7 @@ class SeaCacheLeaderBlockHook(BlockCacheHook):
         return self.make_output(hidden_states + cached_residual, cached_und)
 
 
-class SeaCacheBlockHook(BlockCacheHook):
+class SeaCacheBlockHook(TransformerBlockCacheHook):
     def __init__(
         self,
         config: SeaCacheConfig,
@@ -865,7 +865,7 @@ class SeaCacheBlockHook(BlockCacheHook):
             state,
             gen_output=hidden_states,
             und_output=encoder_hidden_states,
-            requires_und_output=self._metadata.return_encoder_hidden_states_index is not None,
+            requires_und_output=encoder_hidden_states is not None,
         )
         return output
 

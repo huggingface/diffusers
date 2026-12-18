@@ -28,7 +28,7 @@ from ...models.normalization import RMSNorm
 from ...utils import apply_lora_scale
 from ...utils.torch_utils import maybe_allow_in_graph
 from ..attention_dispatch import dispatch_attention_fn
-from ..modeling_outputs import Transformer2DModelOutput
+from ..modeling_outputs import Transformer2DModelOutput, TransformerBlockOutput
 
 
 ADALN_EMBED_DIM = 256
@@ -279,7 +279,7 @@ class ZImageTransformerBlock(nn.Module):
             # FFN block
             x = x + self.ffn_norm2(self.feed_forward(self.ffn_norm1(x)))
 
-        return x
+        return TransformerBlockOutput(x)
 
 
 class FinalLayer(nn.Module):
@@ -999,7 +999,7 @@ class ZImageTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOr
                 )
                 if torch.is_grad_enabled() and self.gradient_checkpointing
                 else layer(x, x_mask, x_freqs, adaln_input, x_noise_tensor, t_noisy, t_clean)
-            )
+            ).hidden_states
 
         # Cap embed & refine
         cap_seqlens = [len(ci) for ci in cap_feats]
@@ -1013,7 +1013,7 @@ class ZImageTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOr
                 self._gradient_checkpointing_func(layer, cap_feats, cap_mask, cap_freqs)
                 if torch.is_grad_enabled() and self.gradient_checkpointing
                 else layer(cap_feats, cap_mask, cap_freqs)
-            )
+            ).hidden_states
 
         # Siglip embed & refine
         siglip_seqlens = siglip_freqs = None
@@ -1034,7 +1034,7 @@ class ZImageTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOr
                     self._gradient_checkpointing_func(layer, siglip_feats, siglip_mask, siglip_freqs)
                     if torch.is_grad_enabled() and self.gradient_checkpointing
                     else layer(siglip_feats, siglip_mask, siglip_freqs)
-                )
+                ).hidden_states
 
         # Unified sequence
         unified, unified_freqs, unified_mask, unified_noise_tensor = self._build_unified_sequence(
@@ -1062,7 +1062,7 @@ class ZImageTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOr
                 )
                 if torch.is_grad_enabled() and self.gradient_checkpointing
                 else layer(unified, unified_mask, unified_freqs, adaln_input, unified_noise_tensor, t_noisy, t_clean)
-            )
+            ).hidden_states
             if controlnet_block_samples is not None and layer_idx in controlnet_block_samples:
                 unified = unified + controlnet_block_samples[layer_idx]
 

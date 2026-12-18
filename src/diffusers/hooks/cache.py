@@ -17,8 +17,9 @@ from typing import Callable, ClassVar
 
 import torch
 
+from ..models.modeling_outputs import TransformerBlockOutput
 from ..utils.torch_utils import unwrap_module
-from ._helpers import TransformerBlockMetadata, TransformerBlockRegistry
+from ._common import _get_block_inputs
 from .hooks import ModelHook
 
 
@@ -109,39 +110,24 @@ class CacheHook(ModelHook):
         return self.fn_ref.original_forward(*args, **kwargs)
 
 
-class BlockCacheHook(CacheHook):
-    """Cache hook on a transformer block. Reads the block's input and output layout from `TransformerBlockRegistry`."""
-
-    _metadata: TransformerBlockMetadata = None
+class TransformerBlockCacheHook(CacheHook):
+    """Cache hook on a transformer block. The block returns `TransformerBlockOutput`; `get_inputs` reads the same two
+    streams from the block's forward arguments."""
 
     def initialize_hook(self, module: torch.nn.Module) -> torch.nn.Module:
-        self._metadata = TransformerBlockRegistry.get(unwrap_module(module).__class__)
+        self._block_cls = unwrap_module(module).__class__
         return module
 
     def get_inputs(self, args, kwargs) -> tuple[torch.Tensor, torch.Tensor | None]:
-        metadata = self._metadata
-        hidden_states = metadata._get_parameter_from_args_kwargs(metadata.hidden_states_argument_name, args, kwargs)
-        encoder_hidden_states = None
-        if metadata.return_encoder_hidden_states_index is not None:
-            encoder_hidden_states = metadata._get_parameter_from_args_kwargs(
-                metadata.encoder_hidden_states_argument_name, args, kwargs
-            )
-        return hidden_states, encoder_hidden_states
+        return _get_block_inputs(self._block_cls, args, kwargs)
 
     def get_outputs(self, output) -> tuple[torch.Tensor, torch.Tensor | None]:
-        metadata = self._metadata
-        if not isinstance(output, tuple):
-            return output, None
-        encoder_hidden_states = None
-        if metadata.return_encoder_hidden_states_index is not None:
-            encoder_hidden_states = output[metadata.return_encoder_hidden_states_index]
-        return output[metadata.return_hidden_states_index], encoder_hidden_states
+        if not isinstance(output, TransformerBlockOutput):
+            raise TypeError(
+                f"`{self._block_cls.__name__}` returned {type(output).__name__}; cache hooks require transformer blocks "
+                "to return `TransformerBlockOutput`."
+            )
+        return output.hidden_states, output.encoder_hidden_states
 
     def make_output(self, hidden_states: torch.Tensor, encoder_hidden_states: torch.Tensor | None = None):
-        metadata = self._metadata
-        if metadata.return_encoder_hidden_states_index is None:
-            return hidden_states
-        output = [None] * (max(metadata.return_hidden_states_index, metadata.return_encoder_hidden_states_index) + 1)
-        output[metadata.return_hidden_states_index] = hidden_states
-        output[metadata.return_encoder_hidden_states_index] = encoder_hidden_states
-        return tuple(output)
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)

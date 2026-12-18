@@ -19,7 +19,7 @@ import torch
 
 from ..utils import get_logger
 from ._common import _ALL_TRANSFORMER_BLOCK_IDENTIFIERS
-from .cache import BlockCacheHook, CacheConfig, CacheState, StateManager
+from .cache import CacheConfig, CacheState, StateManager, TransformerBlockCacheHook
 from .hooks import HookRegistry
 
 
@@ -63,7 +63,7 @@ class FBCSharedBlockState:
         self.should_compute: bool = True
 
 
-class FBCHeadBlockHook(BlockCacheHook):
+class FBCHeadBlockHook(TransformerBlockCacheHook):
     def __init__(self, state_manager: StateManager, threshold: float):
         super().__init__(state_manager)
         self.threshold = threshold
@@ -101,7 +101,7 @@ class FBCHeadBlockHook(BlockCacheHook):
         return diff > self.threshold
 
 
-class FBCBlockHook(BlockCacheHook):
+class FBCBlockHook(TransformerBlockCacheHook):
     def __init__(self, state_manager: StateManager, is_tail: bool = False):
         super().__init__(state_manager)
         self.is_tail = is_tail

@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+import torch
+
 from ..utils import BaseOutput
 
 
@@ -29,3 +31,25 @@ class Transformer2DModelOutput(BaseOutput):
     """
 
     sample: "torch.Tensor"  # noqa: F821
+
+
+@dataclass(frozen=True)
+class TransformerBlockOutput:
+    """
+    The output of a transformer block.
+
+    Iterates as `(hidden_states, encoder_hidden_states)`, so `hidden_states, encoder_hidden_states = block(...)` works
+    for every block regardless of how many streams it carries.
+
+    Args:
+        hidden_states (`torch.Tensor`):
+            The main (image or video) stream.
+        encoder_hidden_states (`torch.Tensor`, *optional*):
+            The text stream, for dual-stream blocks. `None` for single-stream blocks.
+    """
+
+    hidden_states: torch.Tensor
+    encoder_hidden_states: torch.Tensor | None = None
+
+    def __iter__(self):
+        return iter((self.hidden_states, self.encoder_hidden_states))

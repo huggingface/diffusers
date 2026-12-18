@@ -35,6 +35,7 @@ from ..embeddings import (
     apply_rotary_emb,
     get_1d_rotary_pos_embed,
 )
+from ..modeling_outputs import TransformerBlockOutput
 from ..modeling_utils import ModelMixin
 from ..normalization import AdaLayerNormContinuous
 
@@ -868,9 +869,9 @@ class Flux2SingleTransformerBlock(nn.Module):
 
         if split_hidden_states:
             encoder_hidden_states, hidden_states = hidden_states[:, :text_seq_len], hidden_states[:, text_seq_len:]
-            return encoder_hidden_states, hidden_states
+            return TransformerBlockOutput(hidden_states, encoder_hidden_states)
         else:
-            return hidden_states
+            return TransformerBlockOutput(hidden_states)
 
 
 class Flux2TransformerBlock(nn.Module):
@@ -965,7 +966,7 @@ class Flux2TransformerBlock(nn.Module):
         if encoder_hidden_states.dtype == torch.float16:
             encoder_hidden_states = encoder_hidden_states.clip(-65504, 65504)
 
-        return encoder_hidden_states, hidden_states
+        return TransformerBlockOutput(hidden_states, encoder_hidden_states)
 
 
 class Flux2PosEmbed(nn.Module):
@@ -1355,7 +1356,7 @@ class Flux2Transformer2DModel(
                 kv_attn_kwargs["kv_cache"] = kv_cache.get_double(index_block)
 
             if torch.is_grad_enabled() and self.gradient_checkpointing:
-                encoder_hidden_states, hidden_states = self._gradient_checkpointing_func(
+                hidden_states, encoder_hidden_states = self._gradient_checkpointing_func(
                     block,
                     hidden_states,
                     encoder_hidden_states,
@@ -1365,7 +1366,7 @@ class Flux2Transformer2DModel(
                     kv_attn_kwargs,
                 )
             else:
-                encoder_hidden_states, hidden_states = block(
+                hidden_states, encoder_hidden_states = block(
                     hidden_states=hidden_states,
                     encoder_hidden_states=encoder_hidden_states,
                     temb_mod_img=double_stream_mod_img,
@@ -1403,7 +1404,7 @@ class Flux2Transformer2DModel(
                     single_stream_mod,
                     concat_rotary_emb,
                     kv_attn_kwargs_single,
-                )
+                ).hidden_states
             else:
                 hidden_states = block(
                     hidden_states=hidden_states,
@@ -1411,7 +1412,7 @@ class Flux2Transformer2DModel(
                     temb_mod=single_stream_mod,
                     image_rotary_emb=concat_rotary_emb,
                     joint_attention_kwargs=kv_attn_kwargs_single,
-                )
+                ).hidden_states
 
         # Remove text tokens (and ref tokens in extract mode) from concatenated stream
         if kv_cache_mode == "extract" and num_ref_tokens > 0:
