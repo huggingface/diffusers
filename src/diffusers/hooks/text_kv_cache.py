@@ -13,10 +13,12 @@
 # limitations under the License.
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 import torch
 
-from .hooks import BaseState, CacheContext, HookRegistry, ModelHook, StateManager
+from .cache import CacheConfig, CacheHook, CacheState, StateManager
+from .hooks import HookRegistry
 
 
 _TEXT_KV_CACHE_TRANSFORMER_HOOK = "text_kv_cache_transformer"
@@ -24,7 +26,7 @@ _TEXT_KV_CACHE_BLOCK_HOOK = "text_kv_cache_block"
 
 
 @dataclass
-class TextKVCacheConfig:
+class TextKVCacheConfig(CacheConfig):
     """Enable exact (lossless) text K/V caching for transformer models.
 
     Pre-computes per-block text key and value projections once before the denoising loop and reuses them across all
@@ -32,10 +34,13 @@ class TextKVCacheConfig:
     before any intermediate tensor allocations.
     """
 
-    pass
+    _hook_names: ClassVar[tuple[str, ...]] = (_TEXT_KV_CACHE_TRANSFORMER_HOOK, _TEXT_KV_CACHE_BLOCK_HOOK)
+
+    def apply(self, module: torch.nn.Module) -> None:
+        apply_text_kv_cache(module, self)
 
 
-class TextKVCacheState(BaseState):
+class TextKVCacheState:
     """Shared state between the transformer-level and block-level hooks.
 
     The transformer hook writes the stable ``encoder_hidden_states`` ``data_ptr()`` (captured *before* ``txt_norm``) so
@@ -45,64 +50,39 @@ class TextKVCacheState(BaseState):
     def __init__(self):
         self.key: int | None = None
 
-    def reset(self):
-        self.key = None
 
-
-class TextKVCacheBlockState(BaseState):
+class TextKVCacheBlockState:
     """Per-block state holding cached text key/value projections."""
 
     def __init__(self):
         self.kv_cache: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
 
-    def reset(self):
-        self.kv_cache.clear()
 
-
-class TextKVCacheTransformerHook(ModelHook):
+class TextKVCacheTransformerHook(CacheHook):
     """Captures ``encoder_hidden_states.data_ptr()`` before ``txt_norm``
     and writes it to shared state for the block hooks to read."""
 
-    _is_stateful = True
-
     def __init__(self, state_manager: StateManager):
-        super().__init__()
-        self.state_manager = state_manager
+        super().__init__(state_manager)
 
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
-        if self.state_manager._context is None:
-            self.state_manager.set_context(CacheContext(name="inference"))
-
         encoder_hidden_states = kwargs.get("encoder_hidden_states")
         if encoder_hidden_states is not None:
             state: TextKVCacheState = self.state_manager.get_state()
             state.key = encoder_hidden_states.data_ptr()
-        return self.fn_ref.original_forward(*args, **kwargs)
-
-    def reset_state(self, module: torch.nn.Module):
-        self.state_manager.reset()
-        return module
+        return self.compute(*args, **kwargs)
 
 
-class TextKVCacheBlockHook(ModelHook):
+class TextKVCacheBlockHook(CacheHook):
     """Caches ``(txt_key, txt_value)`` per block per unique prompt using
     the stable cache key from the shared state."""
 
-    _is_stateful = True
-
     def __init__(self, state_manager: StateManager, block_state_manager: StateManager):
-        super().__init__()
-        self.state_manager = state_manager
+        super().__init__(state_manager)
         self.block_state_manager = block_state_manager
 
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
         from ..models.transformers.transformer_nucleusmoe_image import _apply_rotary_emb_nucleus
-
-        if self.state_manager._context is None:
-            self.state_manager.set_context(CacheContext(name="inference"))
-
-        if self.block_state_manager._context is None:
-            self.block_state_manager.set_context(CacheContext(name="inference"))
 
         if "encoder_hidden_states" in kwargs:
             encoder_hidden_states = kwargs["encoder_hidden_states"]
@@ -147,19 +127,14 @@ class TextKVCacheBlockHook(ModelHook):
         attn_kwargs["cached_txt_value"] = txt_value
         kwargs["attention_kwargs"] = attn_kwargs
 
-        return self.fn_ref.original_forward(*args, **kwargs)
-
-    def reset_state(self, module: torch.nn.Module):
-        self.block_state_manager.reset()
-        return module
+        return self.compute(*args, **kwargs)
 
 
 def apply_text_kv_cache(module: torch.nn.Module, config: TextKVCacheConfig) -> None:
     from ..models.transformers.transformer_nucleusmoe_image import NucleusMoEImageTransformerBlock
 
-    HookRegistry.check_if_exists_or_initialize(module)
-
-    state_manager = StateManager(TextKVCacheState)
+    cache_state = CacheState.get(module)
+    state_manager = StateManager(cache_state, TextKVCacheState)
 
     transformer_hook = TextKVCacheTransformerHook(state_manager)
     registry = HookRegistry.check_if_exists_or_initialize(module)
@@ -167,7 +142,7 @@ def apply_text_kv_cache(module: torch.nn.Module, config: TextKVCacheConfig) -> N
 
     for _, submodule in module.named_modules():
         if isinstance(submodule, NucleusMoEImageTransformerBlock):
-            block_state_manager = StateManager(TextKVCacheBlockState)
+            block_state_manager = StateManager(cache_state, TextKVCacheBlockState)
             hook = TextKVCacheBlockHook(state_manager, block_state_manager)
             block_registry = HookRegistry.check_if_exists_or_initialize(submodule)
             block_registry.register_hook(hook, _TEXT_KV_CACHE_BLOCK_HOOK)

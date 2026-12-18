@@ -13,15 +13,14 @@
 # limitations under the License.
 
 from dataclasses import dataclass
-from typing import List, Optional, Tuple, Union
+from typing import ClassVar, List, Optional, Tuple, Union
 
 import torch
 
 from ..utils import get_logger
-from ..utils.torch_utils import unwrap_module
 from ._common import _ALL_TRANSFORMER_BLOCK_IDENTIFIERS
-from ._helpers import TransformerBlockRegistry
-from .hooks import BaseState, CacheContext, HookRegistry, ModelHook, StateManager
+from .cache import BlockCacheHook, CacheConfig, CacheState, StateManager
+from .hooks import HookRegistry
 
 
 logger = get_logger(__name__)  # pylint: disable=invalid-name
@@ -81,7 +80,7 @@ def nearest_interp(src_array: torch.Tensor, target_length: int) -> torch.Tensor:
 
 
 @dataclass
-class MagCacheConfig:
+class MagCacheConfig(CacheConfig):
     r"""
     Configuration for [MagCache](https://github.com/Zehong-Ma/MagCache).
 
@@ -136,8 +135,13 @@ class MagCacheConfig:
                 )
                 self.mag_ratios = nearest_interp(self.mag_ratios, self.num_inference_steps)
 
+    _hook_names: ClassVar[tuple[str, ...]] = (_MAG_CACHE_LEADER_BLOCK_HOOK, _MAG_CACHE_BLOCK_HOOK)
 
-class MagCacheState(BaseState):
+    def apply(self, module: torch.nn.Module) -> None:
+        apply_mag_cache(module, self)
+
+
+class MagCacheState:
     def __init__(self) -> None:
         super().__init__()
         # Cache for the residual (output - input) from the *previous* timestep
@@ -158,36 +162,15 @@ class MagCacheState(BaseState):
         # Calibration storage
         self.calibration_ratios: List[float] = []
 
-    def reset(self):
-        self.previous_residual = None
-        self.should_compute = True
-        self.accumulated_ratio = 1.0
-        self.accumulated_err = 0.0
-        self.accumulated_steps = 0
-        self.step_index = 0
-        self.calibration_ratios = []
 
-
-class MagCacheHeadHook(ModelHook):
-    _is_stateful = True
-
+class MagCacheHeadHook(BlockCacheHook):
     def __init__(self, state_manager: StateManager, config: MagCacheConfig):
-        self.state_manager = state_manager
+        super().__init__(state_manager)
         self.config = config
-        self._metadata = None
-
-    def initialize_hook(self, module):
-        unwrapped_module = unwrap_module(module)
-        self._metadata = TransformerBlockRegistry.get(unwrapped_module.__class__)
-        return module
 
     @torch.compiler.disable
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
-        if self.state_manager._context is None:
-            self.state_manager.set_context(CacheContext(name="inference"))
-
-        arg_name = self._metadata.hidden_states_argument_name
-        hidden_states = self._metadata._get_parameter_from_args_kwargs(arg_name, args, kwargs)
+        hidden_states, encoder_hidden_states = self.get_inputs(args, kwargs)
 
         state: MagCacheState = self.state_manager.get_state()
         state.head_block_input = hidden_states
@@ -225,114 +208,65 @@ class MagCacheHeadHook(ModelHook):
 
         state.should_compute = should_compute
 
-        if not should_compute:
-            logger.debug(f"MagCache: Skipping step {state.step_index}")
-            # Apply MagCache: Output = Input + Previous Residual
+        if should_compute:
+            return self.compute(*args, **kwargs)
 
-            output = hidden_states
-            res = state.previous_residual
+        logger.debug(f"MagCache: Skipping step {state.step_index}")
+        # Apply MagCache: Output = Input + Previous Residual
 
-            if res.device != output.device:
-                res = res.to(output.device)
+        output = hidden_states
+        res = state.previous_residual
 
-            # Attempt to apply residual handling shape mismatches (e.g., text+image vs image only)
-            if res.shape == output.shape:
-                output = output + res
-            elif (
-                output.ndim == 3
-                and res.ndim == 3
-                and output.shape[0] == res.shape[0]
-                and output.shape[2] == res.shape[2]
-            ):
-                # Assuming concatenation where image part is at the end (standard in Flux/SD3)
-                diff = output.shape[1] - res.shape[1]
-                if diff > 0:
-                    output = output.clone()
-                    output[:, diff:, :] = output[:, diff:, :] + res
-                else:
-                    logger.warning(
-                        f"MagCache: Dimension mismatch. Input {output.shape}, Residual {res.shape}. "
-                        "Cannot apply residual safely. Returning input without residual."
-                    )
+        if res.device != output.device:
+            res = res.to(output.device)
+
+        # Attempt to apply residual handling shape mismatches (e.g., text+image vs image only)
+        if res.shape == output.shape:
+            output = output + res
+        elif (
+            output.ndim == 3 and res.ndim == 3 and output.shape[0] == res.shape[0] and output.shape[2] == res.shape[2]
+        ):
+            # Assuming concatenation where image part is at the end (standard in Flux/SD3)
+            diff = output.shape[1] - res.shape[1]
+            if diff > 0:
+                output = output.clone()
+                output[:, diff:, :] = output[:, diff:, :] + res
             else:
                 logger.warning(
                     f"MagCache: Dimension mismatch. Input {output.shape}, Residual {res.shape}. "
                     "Cannot apply residual safely. Returning input without residual."
                 )
-
-            if self._metadata.return_encoder_hidden_states_index is not None:
-                original_encoder_hidden_states = self._metadata._get_parameter_from_args_kwargs(
-                    "encoder_hidden_states", args, kwargs
-                )
-                max_idx = max(
-                    self._metadata.return_hidden_states_index, self._metadata.return_encoder_hidden_states_index
-                )
-                ret_list = [None] * (max_idx + 1)
-                ret_list[self._metadata.return_hidden_states_index] = output
-                ret_list[self._metadata.return_encoder_hidden_states_index] = original_encoder_hidden_states
-                return tuple(ret_list)
-            else:
-                return output
-
         else:
-            # Compute original forward
-            output = self.fn_ref.original_forward(*args, **kwargs)
-            return output
+            logger.warning(
+                f"MagCache: Dimension mismatch. Input {output.shape}, Residual {res.shape}. "
+                "Cannot apply residual safely. Returning input without residual."
+            )
 
-    def reset_state(self, module):
-        self.state_manager.reset()
-        return module
+        return self.make_output(output, encoder_hidden_states)
 
 
-class MagCacheBlockHook(ModelHook):
+class MagCacheBlockHook(BlockCacheHook):
     def __init__(self, state_manager: StateManager, is_tail: bool = False, config: MagCacheConfig = None):
-        super().__init__()
-        self.state_manager = state_manager
+        super().__init__(state_manager)
         self.is_tail = is_tail
         self.config = config
-        self._metadata = None
-
-    def initialize_hook(self, module):
-        unwrapped_module = unwrap_module(module)
-        self._metadata = TransformerBlockRegistry.get(unwrapped_module.__class__)
-        return module
 
     @torch.compiler.disable
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
-        if self.state_manager._context is None:
-            self.state_manager.set_context(CacheContext(name="inference"))
         state: MagCacheState = self.state_manager.get_state()
 
         if not state.should_compute:
-            arg_name = self._metadata.hidden_states_argument_name
-            hidden_states = self._metadata._get_parameter_from_args_kwargs(arg_name, args, kwargs)
-
+            hidden_states, encoder_hidden_states = self.get_inputs(args, kwargs)
             if self.is_tail:
                 # Still need to advance step index even if we skip
                 self._advance_step(state)
+            return self.make_output(hidden_states, encoder_hidden_states)
 
-            if self._metadata.return_encoder_hidden_states_index is not None:
-                encoder_hidden_states = self._metadata._get_parameter_from_args_kwargs(
-                    "encoder_hidden_states", args, kwargs
-                )
-                max_idx = max(
-                    self._metadata.return_hidden_states_index, self._metadata.return_encoder_hidden_states_index
-                )
-                ret_list = [None] * (max_idx + 1)
-                ret_list[self._metadata.return_hidden_states_index] = hidden_states
-                ret_list[self._metadata.return_encoder_hidden_states_index] = encoder_hidden_states
-                return tuple(ret_list)
-
-            return hidden_states
-
-        output = self.fn_ref.original_forward(*args, **kwargs)
+        output = self.compute(*args, **kwargs)
 
         if self.is_tail:
             # Calculate residual for next steps
-            if isinstance(output, tuple):
-                out_hidden = output[self._metadata.return_hidden_states_index]
-            else:
-                out_hidden = output
+            out_hidden, _ = self.get_outputs(output)
 
             in_hidden = state.head_block_input
 
@@ -405,10 +339,7 @@ def apply_mag_cache(module: torch.nn.Module, config: MagCacheConfig) -> None:
         config (`MagCacheConfig`):
             The configuration for MagCache.
     """
-    # Initialize registry on the root module so the Pipeline can set context.
-    HookRegistry.check_if_exists_or_initialize(module)
-
-    state_manager = StateManager(MagCacheState, (), {})
+    state_manager = StateManager(CacheState.get(module), MagCacheState)
     remaining_blocks = []
 
     for name, submodule in module.named_children():

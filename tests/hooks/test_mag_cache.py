@@ -85,9 +85,9 @@ def register_dummy_blocks():
 
 def _set_context(model, context_name):
     """Helper to set context on all hooks in the model."""
-    from diffusers.hooks.hooks import CacheContext, _set_cache_context
+    from diffusers.hooks.cache import CacheContext, CacheState
 
-    _set_cache_context(model, CacheContext(name=context_name))
+    CacheState.get(model).context = CacheContext(name=context_name)
 
 
 def _get_calibration_data(model):

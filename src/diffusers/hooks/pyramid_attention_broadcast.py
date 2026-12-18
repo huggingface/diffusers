@@ -14,7 +14,7 @@
 
 import re
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, ClassVar
 
 import torch
 
@@ -27,7 +27,8 @@ from ._common import (
     _SPATIAL_TRANSFORMER_BLOCK_IDENTIFIERS,
     _TEMPORAL_TRANSFORMER_BLOCK_IDENTIFIERS,
 )
-from .hooks import CacheContext, HookRegistry, ModelHook, StateManager
+from .cache import CacheConfig, CacheHook, CacheState, StateManager
+from .hooks import HookRegistry
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -37,7 +38,7 @@ _PYRAMID_ATTENTION_BROADCAST_HOOK = "pyramid_attention_broadcast"
 
 
 @dataclass
-class PyramidAttentionBroadcastConfig:
+class PyramidAttentionBroadcastConfig(CacheConfig):
     r"""
     Configuration for Pyramid Attention Broadcast.
 
@@ -116,6 +117,11 @@ class PyramidAttentionBroadcastConfig:
             ")"
         )
 
+    _hook_names: ClassVar[tuple[str, ...]] = (_PYRAMID_ATTENTION_BROADCAST_HOOK,)
+
+    def apply(self, module: torch.nn.Module) -> None:
+        apply_pyramid_attention_broadcast(module, self)
+
 
 class PyramidAttentionBroadcastState:
     r"""
@@ -134,10 +140,6 @@ class PyramidAttentionBroadcastState:
         self.iteration = 0
         self.cache = None
 
-    def reset(self):
-        self.iteration = 0
-        self.cache = None
-
     def __repr__(self):
         cache_repr = ""
         if self.cache is None:
@@ -147,30 +149,23 @@ class PyramidAttentionBroadcastState:
         return f"PyramidAttentionBroadcastState(iteration={self.iteration}, cache={cache_repr})"
 
 
-class PyramidAttentionBroadcastHook(ModelHook):
+class PyramidAttentionBroadcastHook(CacheHook):
     r"""A hook that applies Pyramid Attention Broadcast to a given module."""
-
-    _is_stateful = True
 
     def __init__(
         self,
+        state_manager: StateManager,
         timestep_skip_range: tuple[int, int],
         block_skip_range: int,
         current_timestep_callback: Callable[[], int] | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(state_manager)
 
         self.timestep_skip_range = timestep_skip_range
         self.block_skip_range = block_skip_range
         self.current_timestep_callback = current_timestep_callback
 
-    def initialize_hook(self, module):
-        self.state_manager = StateManager(PyramidAttentionBroadcastState)
-        return module
-
     def new_forward(self, module: torch.nn.Module, *args, **kwargs) -> Any:
-        if self.state_manager._context is None and self.current_timestep_callback is not None:
-            self.state_manager.set_context(CacheContext(name="inference"))
         timestep = self.state_manager.context.timestep
         if timestep is None and self.current_timestep_callback is not None:
             timestep = self.current_timestep_callback()
@@ -186,17 +181,13 @@ class PyramidAttentionBroadcastHook(ModelHook):
         )
 
         if should_compute_attention:
-            output = self.fn_ref.original_forward(*args, **kwargs)
+            output = self.compute(*args, **kwargs)
         else:
             output = state.cache
 
         state.cache = output
         state.iteration += 1
         return output
-
-    def reset_state(self, module: torch.nn.Module) -> None:
-        self.state_manager.reset()
-        return module
 
 
 def apply_pyramid_attention_broadcast(module: torch.nn.Module, config: PyramidAttentionBroadcastConfig):
@@ -244,17 +235,18 @@ def apply_pyramid_attention_broadcast(module: torch.nn.Module, config: PyramidAt
         )
         config.spatial_attention_block_skip_range = 2
 
+    cache_state = CacheState.get(module)
     for name, submodule in module.named_modules():
         if not isinstance(submodule, (*_ATTENTION_CLASSES, AttentionModuleMixin)):
             # PAB has been implemented specific to Diffusers' Attention classes. However, this does not mean that PAB
             # cannot be applied to this layer. For custom layers, users can extend this functionality and implement
             # their own PAB logic similar to `_apply_pyramid_attention_broadcast_on_attention_class`.
             continue
-        _apply_pyramid_attention_broadcast_on_attention_class(name, submodule, config)
+        _apply_pyramid_attention_broadcast_on_attention_class(name, submodule, cache_state, config)
 
 
 def _apply_pyramid_attention_broadcast_on_attention_class(
-    name: str, module: Attention, config: PyramidAttentionBroadcastConfig
+    name: str, module: Attention, cache_state: CacheState, config: PyramidAttentionBroadcastConfig
 ) -> bool:
     is_spatial_self_attention = (
         any(re.search(identifier, name) is not None for identifier in config.spatial_attention_block_identifiers)
@@ -297,13 +289,14 @@ def _apply_pyramid_attention_broadcast_on_attention_class(
 
     logger.debug(f"Enabling Pyramid Attention Broadcast ({block_type}) in layer: {name}")
     _apply_pyramid_attention_broadcast_hook(
-        module, timestep_skip_range, block_skip_range, config.current_timestep_callback
+        module, cache_state, timestep_skip_range, block_skip_range, config.current_timestep_callback
     )
     return True
 
 
 def _apply_pyramid_attention_broadcast_hook(
     module: Attention | MochiAttention,
+    cache_state: CacheState,
     timestep_skip_range: tuple[int, int],
     block_skip_range: int,
     current_timestep_callback: Callable[[], int] | None = None,
@@ -323,5 +316,8 @@ def _apply_pyramid_attention_broadcast_hook(
             attention states will be reused) before computing the new attention states again.
     """
     registry = HookRegistry.check_if_exists_or_initialize(module)
-    hook = PyramidAttentionBroadcastHook(timestep_skip_range, block_skip_range, current_timestep_callback)
+    state_manager = StateManager(cache_state, PyramidAttentionBroadcastState)
+    hook = PyramidAttentionBroadcastHook(
+        state_manager, timestep_skip_range, block_skip_range, current_timestep_callback
+    )
     registry.register_hook(hook, _PYRAMID_ATTENTION_BROADCAST_HOOK)

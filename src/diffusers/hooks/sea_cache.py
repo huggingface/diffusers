@@ -15,15 +15,15 @@
 import inspect
 import math
 from dataclasses import dataclass
-from typing import Any, Callable, Literal
+from typing import Any, Callable, ClassVar, Literal
 
 import torch
 
 from ..utils import logging
 from ..utils.torch_utils import unwrap_module
 from ._common import _ALL_TRANSFORMER_BLOCK_IDENTIFIERS
-from ._helpers import TransformerBlockMetadata, TransformerBlockRegistry
-from .hooks import BaseState, HookRegistry, ModelHook, StateManager
+from .cache import BlockCacheHook, CacheConfig, CacheHook, CacheState, StateManager
+from .hooks import HookRegistry, ModelHook
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -35,7 +35,7 @@ _SEA_CACHE_POST_NORM_HOOK = "sea_cache_post_norm"
 
 
 @dataclass
-class SeaCacheConfig:
+class SeaCacheConfig(CacheConfig):
     r"""
     Configuration for [SeaCache](https://huggingface.co/papers/2602.18993).
 
@@ -112,6 +112,16 @@ class SeaCacheConfig:
             if callback is not None and not callable(callback):
                 raise TypeError(f"`{name}` must be callable or `None`.")
 
+    _hook_names: ClassVar[tuple[str, ...]] = (
+        _SEA_CACHE_POST_NORM_HOOK,
+        _SEA_CACHE_BLOCK_HOOK,
+        _SEA_CACHE_LEADER_BLOCK_HOOK,
+        _SEA_CACHE_ROOT_HOOK,
+    )
+
+    def apply(self, module: torch.nn.Module) -> None:
+        apply_sea_cache(module, self)
+
 
 @dataclass
 class _SeaCacheForwardMetadata:
@@ -121,7 +131,7 @@ class _SeaCacheForwardMetadata:
     raw_vision: list[torch.Tensor] | None = None
 
 
-class SeaCacheContextState(BaseState):
+class SeaCacheContextState:
     def __init__(self):
         self.history: list[tuple[int, torch.Tensor | None, torch.Tensor]] = []
         self.gate_key: tuple[int, float] | None = None
@@ -157,10 +167,6 @@ class SeaCacheContextState(BaseState):
         self.previous_indicator = None
         self.accumulated_distance = 0.0
         self.consecutive_cached = 0
-
-    def reset(self):
-        self.reset_trajectory()
-        self.reset_forward()
 
 
 class SeaCacheSharedState:
@@ -243,46 +249,6 @@ class SeaCacheSharedState:
         state.gate_should_compute = should_compute
         state.previous_indicator = None if indicator is None else [value.detach() for value in indicator]
         return should_compute
-
-
-def _get_block_inputs(
-    metadata: TransformerBlockMetadata, args: tuple[Any, ...], kwargs: dict[str, Any]
-) -> tuple[torch.Tensor, torch.Tensor | None]:
-    hidden_states = metadata._get_parameter_from_args_kwargs(metadata.hidden_states_argument_name, args, kwargs)
-    encoder_hidden_states = None
-    if metadata.return_encoder_hidden_states_index is not None:
-        encoder_hidden_states = metadata._get_parameter_from_args_kwargs(
-            metadata.encoder_hidden_states_argument_name, args, kwargs
-        )
-    return hidden_states, encoder_hidden_states
-
-
-def _build_block_output(
-    metadata: TransformerBlockMetadata,
-    hidden_states: torch.Tensor,
-    encoder_hidden_states: torch.Tensor | None,
-) -> torch.Tensor | tuple[torch.Tensor, ...]:
-    if metadata.return_encoder_hidden_states_index is None:
-        return hidden_states
-
-    output = [None] * (max(metadata.return_hidden_states_index, metadata.return_encoder_hidden_states_index) + 1)
-    output[metadata.return_hidden_states_index] = hidden_states
-    output[metadata.return_encoder_hidden_states_index] = encoder_hidden_states
-    return tuple(output)
-
-
-def _get_block_outputs(
-    metadata: TransformerBlockMetadata, output: torch.Tensor | tuple[torch.Tensor, ...]
-) -> tuple[torch.Tensor, torch.Tensor | None]:
-    if isinstance(output, tuple):
-        hidden_states = output[metadata.return_hidden_states_index]
-        encoder_hidden_states = (
-            output[metadata.return_encoder_hidden_states_index]
-            if metadata.return_encoder_hidden_states_index is not None
-            else None
-        )
-        return hidden_states, encoder_hidden_states
-    return output, None
 
 
 def _record_full_execution(
@@ -450,9 +416,7 @@ def _synchronize_compute_decision(should_compute: bool, device: torch.device) ->
     return bool(votes[0].item()), bool(votes[0].item() and votes[1].item())
 
 
-class SeaCacheRootHook(ModelHook):
-    _is_stateful = True
-
+class SeaCacheRootHook(CacheHook):
     def __init__(
         self,
         config: SeaCacheConfig,
@@ -461,9 +425,8 @@ class SeaCacheRootHook(ModelHook):
         raw_vision_callback: Callable,
         use_stack_boundary: bool = False,
     ):
-        super().__init__()
+        super().__init__(state_manager)
         self.config = config
-        self.state_manager = state_manager
         self.shared_state = shared_state
         self.raw_vision_callback = raw_vision_callback
         self.use_stack_boundary = use_stack_boundary
@@ -506,7 +469,7 @@ class SeaCacheRootHook(ModelHook):
 
     def pre_forward(self, module: torch.nn.Module, *args, **kwargs):
         self.shared_state.forward_metadata = None
-        if self.state_manager._context is not None:
+        if self.state_manager.has_context:
             self.state_manager.get_state().reset_forward()
         if torch.is_grad_enabled():
             self.shared_state.mark_fail_open(
@@ -515,12 +478,12 @@ class SeaCacheRootHook(ModelHook):
             return args, kwargs
         # Scheduler coordinates come from the cache context the denoising loop attaches:
         # `transformer.cache_context(name, step_index=..., sigma=..., num_inference_steps=...)`.
-        context = self.state_manager._context
-        if context is None:
+        if not self.state_manager.has_context:
             self.shared_state.mark_fail_open(
                 "SeaCache requires a cache context for each transformer call; running in fail-open mode."
             )
             return args, kwargs
+        context = self.state_manager.context
         step_index = context.step_index
         sigma = context.sigma
         num_inference_steps = context.num_inference_steps
@@ -623,10 +586,10 @@ class SeaCacheRootHook(ModelHook):
         )
 
         forward_metadata = self.shared_state.forward_metadata
-        if self.state_manager._context is None or forward_metadata is None:
+        if not self.state_manager.has_context or forward_metadata is None:
             if synchronize_decision:
                 _, disagreed = _synchronize_compute_decision(True, gen_seq.device)
-                if disagreed and self.state_manager._context is not None:
+                if disagreed and self.state_manager.has_context:
                     self.state_manager.get_state().reset_trajectory()
             return und_seq, gen_seq, True
 
@@ -730,7 +693,7 @@ class SeaCacheRootHook(ModelHook):
         gen_seq: torch.Tensor,
     ) -> None:
         """Record post-normalization Cosmos 3 decoder outputs after a full step."""
-        if self.state_manager._context is None:
+        if not self.state_manager.has_context:
             return
         state: SeaCacheContextState = self.state_manager.get_state()
         if state.full_execution_pending:
@@ -739,7 +702,7 @@ class SeaCacheRootHook(ModelHook):
 
     def post_forward(self, module: torch.nn.Module, output: Any) -> Any:
         self.shared_state.forward_metadata = None
-        if self.state_manager._context is not None:
+        if self.state_manager.has_context:
             state: SeaCacheContextState = self.state_manager.get_state()
             if (
                 self.use_stack_boundary
@@ -757,13 +720,8 @@ class SeaCacheRootHook(ModelHook):
                 state.reset_forward()
         return output
 
-    def reset_state(self, module: torch.nn.Module):
-        self.state_manager.reset()
-        self.shared_state.reset()
-        return module
 
-
-class SeaCacheLeaderBlockHook(ModelHook):
+class SeaCacheLeaderBlockHook(BlockCacheHook):
     def __init__(
         self,
         config: SeaCacheConfig,
@@ -771,25 +729,18 @@ class SeaCacheLeaderBlockHook(ModelHook):
         shared_state: SeaCacheSharedState,
         post_norm_boundary: bool = False,
     ):
-        super().__init__()
+        super().__init__(state_manager)
         self.config = config
-        self.state_manager = state_manager
         self.shared_state = shared_state
         self.post_norm_boundary = post_norm_boundary
-        self._metadata = None
-
-    def initialize_hook(self, module: torch.nn.Module):
-        module = unwrap_module(module)
-        self._metadata = TransformerBlockRegistry.get(module.__class__)
-        return module
 
     def _build_indicator(self, forward_metadata: _SeaCacheForwardMetadata) -> list[torch.Tensor] | None:
         return _build_indicator(self.config, forward_metadata)
 
     @torch.compiler.disable
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
-        hidden_states, encoder_hidden_states = _get_block_inputs(self._metadata, args, kwargs)
-        context_is_set = self.state_manager._context is not None
+        hidden_states, encoder_hidden_states = self.get_inputs(args, kwargs)
+        context_is_set = self.state_manager.has_context
         state = self.state_manager.get_state() if context_is_set else None
         if state is not None:
             state.reset_forward()
@@ -798,7 +749,7 @@ class SeaCacheLeaderBlockHook(ModelHook):
 
         forward_metadata = self.shared_state.forward_metadata
         if state is None or forward_metadata is None:
-            return self.fn_ref.original_forward(*args, **kwargs)
+            return self.compute(*args, **kwargs)
 
         state.step_index = forward_metadata.step_index
         state.cacheable_execution = True
@@ -830,7 +781,7 @@ class SeaCacheLeaderBlockHook(ModelHook):
                 self.shared_state.mark_fail_open(
                     "SeaCache selected a cache hit without residual history; running in fail-open mode."
                 )
-            return self.fn_ref.original_forward(*args, **kwargs)
+            return self.compute(*args, **kwargs)
 
         residual_history = state.history[-(self.config.residual_order + 1) :]
         _, cached_und, cached_residual = residual_history[-1]
@@ -859,7 +810,7 @@ class SeaCacheLeaderBlockHook(ModelHook):
             self.shared_state.mark_fail_open(
                 "SeaCache residual history changed shape, device, or dtype; running in fail-open mode."
             )
-            return self.fn_ref.original_forward(*args, **kwargs)
+            return self.compute(*args, **kwargs)
 
         if self.config.residual_order == 1 and len(residual_history) >= 2:
             previous_step, _, previous_residual = residual_history[-2]
@@ -874,11 +825,11 @@ class SeaCacheLeaderBlockHook(ModelHook):
         state.cached_gen_residual = cached_residual
         state.consecutive_cached += 1
         if self.post_norm_boundary:
-            return _build_block_output(self._metadata, hidden_states, encoder_hidden_states)
-        return _build_block_output(self._metadata, hidden_states + cached_residual, cached_und)
+            return self.make_output(hidden_states, encoder_hidden_states)
+        return self.make_output(hidden_states + cached_residual, cached_und)
 
 
-class SeaCacheBlockHook(ModelHook):
+class SeaCacheBlockHook(BlockCacheHook):
     def __init__(
         self,
         config: SeaCacheConfig,
@@ -887,34 +838,28 @@ class SeaCacheBlockHook(ModelHook):
         is_tail: bool = False,
         post_norm_boundary: bool = False,
     ):
-        super().__init__()
+        super().__init__(state_manager)
         self.config = config
-        self.state_manager = state_manager
         self.shared_state = shared_state
         self.is_tail = is_tail
         self.post_norm_boundary = post_norm_boundary
-        self._metadata = None
-
-    def initialize_hook(self, module: torch.nn.Module):
-        self._metadata = TransformerBlockRegistry.get(unwrap_module(module).__class__)
-        return module
 
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
-        if self.state_manager._context is None:
-            return self.fn_ref.original_forward(*args, **kwargs)
+        if not self.state_manager.has_context:
+            return self.compute(*args, **kwargs)
 
         state: SeaCacheContextState = self.state_manager.get_state()
         if state.skip_remaining:
-            hidden_states, encoder_hidden_states = _get_block_inputs(self._metadata, args, kwargs)
-            return _build_block_output(self._metadata, hidden_states, encoder_hidden_states)
+            hidden_states, encoder_hidden_states = self.get_inputs(args, kwargs)
+            return self.make_output(hidden_states, encoder_hidden_states)
 
-        output = self.fn_ref.original_forward(*args, **kwargs)
+        output = self.compute(*args, **kwargs)
         if not self.is_tail or state.skip_remaining or not state.full_execution_pending:
             return output
         if self.post_norm_boundary:
             return output
 
-        hidden_states, encoder_hidden_states = _get_block_outputs(self._metadata, output)
+        hidden_states, encoder_hidden_states = self.get_outputs(output)
         _record_full_execution(
             self.config,
             state,
@@ -925,7 +870,7 @@ class SeaCacheBlockHook(ModelHook):
         return output
 
 
-class SeaCachePostNormHook(ModelHook):
+class SeaCachePostNormHook(CacheHook):
     def __init__(
         self,
         config: SeaCacheConfig,
@@ -933,16 +878,15 @@ class SeaCachePostNormHook(ModelHook):
         shared_state: SeaCacheSharedState,
         pathway: Literal["und", "gen"],
     ):
-        super().__init__()
+        super().__init__(state_manager)
         self.config = config
-        self.state_manager = state_manager
         self.shared_state = shared_state
         self.pathway = pathway
 
     @torch.compiler.disable
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
-        if self.state_manager._context is None:
-            return self.fn_ref.original_forward(*args, **kwargs)
+        if not self.state_manager.has_context:
+            return self.compute(*args, **kwargs)
 
         state: SeaCacheContextState = self.state_manager.get_state()
         if state.skip_remaining:
@@ -957,11 +901,11 @@ class SeaCachePostNormHook(ModelHook):
             self.shared_state.mark_fail_open(
                 "SeaCache post-normalization state is incomplete after the decoder stack was skipped."
             )
-            output = self.fn_ref.original_forward(*args, **kwargs)
+            output = self.compute(*args, **kwargs)
             state.reset_forward()
             return output
 
-        output = self.fn_ref.original_forward(*args, **kwargs)
+        output = self.compute(*args, **kwargs)
         if not state.full_execution_pending:
             return output
         if self.pathway == "und":
@@ -1027,7 +971,7 @@ def apply_sea_cache(module: torch.nn.Module, config: SeaCacheConfig) -> None:
     if not blocks:
         raise ValueError("SeaCache found no repeated transformer blocks on the model.")
 
-    state_manager = StateManager(SeaCacheContextState)
+    state_manager = StateManager(CacheState.get(module), SeaCacheContextState)
     shared_state = SeaCacheSharedState()
     root_registry = HookRegistry.check_if_exists_or_initialize(module)
     registrations: list[tuple[HookRegistry, str]] = []

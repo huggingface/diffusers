@@ -1,12 +1,15 @@
+import functools
 import math
 import re
 from dataclasses import dataclass
+from typing import ClassVar
 
 import torch
 import torch.nn as nn
 
 from ..utils import logging
-from .hooks import HookRegistry, ModelHook, StateManager
+from .cache import CacheConfig, CacheHook, CacheState, StateManager
+from .hooks import HookRegistry
 
 
 logger = logging.get_logger(__name__)
@@ -23,7 +26,7 @@ _PROJ_OUT_IDENTIFIERS = ("^proj_out$",)
 
 
 @dataclass
-class TaylorSeerCacheConfig:
+class TaylorSeerCacheConfig(CacheConfig):
     """
     Configuration for TaylorSeer cache. See: https://huggingface.co/papers/2503.06923
 
@@ -101,6 +104,11 @@ class TaylorSeerCacheConfig:
             f"use_lite_mode={self.use_lite_mode})"
         )
 
+    _hook_names: ClassVar[tuple[str, ...]] = (_TAYLORSEER_CACHE_HOOK,)
+
+    def apply(self, module: torch.nn.Module) -> None:
+        apply_taylorseer_cache(module, self)
+
 
 class TaylorSeerState:
     def __init__(
@@ -119,13 +127,6 @@ class TaylorSeerState:
         self.inactive_shapes: tuple[tuple[int, ...], ...] | None = None
         self.device: torch.device | None = None
         self.current_step: int = -1
-
-    def reset(self) -> None:
-        self.current_step = -1
-        self.last_update_step = None
-        self.taylor_factors = {}
-        self.inactive_shapes = None
-        self.device = None
 
     def update(
         self,
@@ -197,9 +198,7 @@ class TaylorSeerState:
         return outputs
 
 
-class TaylorSeerCacheHook(ModelHook):
-    _is_stateful = True
-
+class TaylorSeerCacheHook(CacheHook):
     def __init__(
         self,
         cache_interval: int,
@@ -208,21 +207,11 @@ class TaylorSeerCacheHook(ModelHook):
         state_manager: StateManager,
         disable_cache_after_step: int | None = None,
     ):
-        super().__init__()
+        super().__init__(state_manager)
         self.cache_interval = cache_interval
         self.disable_cache_before_step = disable_cache_before_step
         self.disable_cache_after_step = disable_cache_after_step
         self.taylor_factors_dtype = taylor_factors_dtype
-        self.state_manager = state_manager
-
-    def initialize_hook(self, module: torch.nn.Module):
-        return module
-
-    def reset_state(self, module: torch.nn.Module) -> None:
-        """
-        Reset state between sampling runs.
-        """
-        self.state_manager.reset()
 
     @torch.compiler.disable
     def _measure_should_compute(self) -> bool:
@@ -238,7 +227,7 @@ class TaylorSeerCacheHook(ModelHook):
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
         should_compute, state = self._measure_should_compute()
         if should_compute:
-            outputs = self.fn_ref.original_forward(*args, **kwargs)
+            outputs = self.compute(*args, **kwargs)
             wrapped_outputs = (outputs,) if isinstance(outputs, torch.Tensor) else outputs
             state.update(wrapped_outputs)
             return outputs
@@ -300,6 +289,7 @@ def apply_taylorseer_cache(module: torch.nn.Module, config: TaylorSeerCacheConfi
         if config.skip_predict_identifiers or config.cache_identifiers:
             logger.warning("Lite mode overrides user patterns.")
 
+    cache_state = CacheState.get(module)
     for name, submodule in module.named_modules():
         matches_inactive = any(re.fullmatch(pattern, name) for pattern in inactive_patterns)
         matches_active = any(re.fullmatch(pattern, name) for pattern in active_patterns)
@@ -307,6 +297,7 @@ def apply_taylorseer_cache(module: torch.nn.Module, config: TaylorSeerCacheConfi
             continue
         _apply_taylorseer_cache_hook(
             module=submodule,
+            cache_state=cache_state,
             config=config,
             is_inactive=matches_inactive,
         )
@@ -314,6 +305,7 @@ def apply_taylorseer_cache(module: torch.nn.Module, config: TaylorSeerCacheConfi
 
 def _apply_taylorseer_cache_hook(
     module: nn.Module,
+    cache_state: CacheState,
     config: TaylorSeerCacheConfig,
     is_inactive: bool,
 ):
@@ -327,12 +319,13 @@ def _apply_taylorseer_cache_hook(
         is_inactive: Whether this module should operate in "inactive" mode.
     """
     state_manager = StateManager(
-        TaylorSeerState,
-        init_kwargs={
-            "taylor_factors_dtype": config.taylor_factors_dtype,
-            "max_order": config.max_order,
-            "is_inactive": is_inactive,
-        },
+        cache_state,
+        functools.partial(
+            TaylorSeerState,
+            taylor_factors_dtype=config.taylor_factors_dtype,
+            max_order=config.max_order,
+            is_inactive=is_inactive,
+        ),
     )
 
     registry = HookRegistry.check_if_exists_or_initialize(module)

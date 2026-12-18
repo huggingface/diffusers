@@ -14,7 +14,7 @@
 
 import re
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, ClassVar
 
 import torch
 
@@ -22,7 +22,8 @@ from ..models.attention import AttentionModuleMixin
 from ..models.modeling_outputs import Transformer2DModelOutput
 from ..utils import deprecate, logging
 from ._common import _ATTENTION_CLASSES
-from .hooks import CacheContext, HookRegistry, ModelHook, StateManager
+from .cache import CacheConfig, CacheHook, CacheState, StateManager
+from .hooks import HookRegistry
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -47,7 +48,7 @@ _UNCOND_COND_INPUT_KWARGS_IDENTIFIERS = (
 
 
 @dataclass
-class FasterCacheConfig:
+class FasterCacheConfig(CacheConfig):
     r"""
     Configuration for [FasterCache](https://huggingface.co/papers/2410.19355).
 
@@ -196,6 +197,11 @@ class FasterCacheConfig:
             f")"
         )
 
+    _hook_names: ClassVar[tuple[str, ...]] = (_FASTER_CACHE_DENOISER_HOOK, _FASTER_CACHE_BLOCK_HOOK)
+
+    def apply(self, module: torch.nn.Module) -> None:
+        apply_faster_cache(module, self)
+
 
 class FasterCacheDenoiserState:
     r"""
@@ -206,11 +212,6 @@ class FasterCacheDenoiserState:
         self.iteration: int = 0
         self.low_frequency_delta: torch.Tensor = None
         self.high_frequency_delta: torch.Tensor = None
-
-    def reset(self):
-        self.iteration = 0
-        self.low_frequency_delta = None
-        self.high_frequency_delta = None
 
 
 class FasterCacheBlockState:
@@ -224,17 +225,11 @@ class FasterCacheBlockState:
         self.batch_size: int = None
         self.cache: tuple[torch.Tensor, torch.Tensor] = None
 
-    def reset(self):
-        self.iteration = 0
-        self.batch_size = None
-        self.cache = None
 
-
-class FasterCacheDenoiserHook(ModelHook):
-    _is_stateful = True
-
+class FasterCacheDenoiserHook(CacheHook):
     def __init__(
         self,
+        state_manager: StateManager,
         unconditional_batch_skip_range: int,
         unconditional_batch_timestep_skip_range: tuple[int, int],
         tensor_format: str,
@@ -244,7 +239,7 @@ class FasterCacheDenoiserHook(ModelHook):
         high_frequency_weight_callback: Callable[[torch.nn.Module], torch.Tensor],
         current_timestep_callback: Callable[[], int] | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(state_manager)
 
         self.unconditional_batch_skip_range = unconditional_batch_skip_range
         self.unconditional_batch_timestep_skip_range = unconditional_batch_timestep_skip_range
@@ -260,10 +255,6 @@ class FasterCacheDenoiserHook(ModelHook):
         self.low_frequency_weight_callback = low_frequency_weight_callback
         self.high_frequency_weight_callback = high_frequency_weight_callback
 
-    def initialize_hook(self, module):
-        self.state_manager = StateManager(FasterCacheDenoiserState)
-        return module
-
     @staticmethod
     def _get_cond_input(input: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         # Note: this method assumes that the input tensor is batchwise-concatenated with unconditional inputs
@@ -272,8 +263,6 @@ class FasterCacheDenoiserHook(ModelHook):
         return cond
 
     def _get_timestep(self):
-        if self.state_manager._context is None and self.current_timestep_callback is not None:
-            self.state_manager.set_context(CacheContext(name="inference"))
         timestep = self.state_manager.context.timestep
         if timestep is None and self.current_timestep_callback is not None:
             timestep = self.current_timestep_callback()
@@ -315,7 +304,7 @@ class FasterCacheDenoiserHook(ModelHook):
                     for k, v in kwargs.items()
                 }
 
-        output = self.fn_ref.original_forward(*args, **kwargs)
+        output = self.compute(*args, **kwargs)
 
         if self.is_guidance_distilled:
             state.iteration += 1
@@ -381,23 +370,18 @@ class FasterCacheDenoiserHook(ModelHook):
 
         return output
 
-    def reset_state(self, module: torch.nn.Module) -> torch.nn.Module:
-        self.state_manager.reset()
-        return module
 
-
-class FasterCacheBlockHook(ModelHook):
-    _is_stateful = True
-
+class FasterCacheBlockHook(CacheHook):
     def __init__(
         self,
+        state_manager: StateManager,
         block_skip_range: int,
         timestep_skip_range: tuple[int, int],
         is_guidance_distilled: bool,
         weight_callback: Callable[[torch.nn.Module], float],
         current_timestep_callback: Callable[[], int] | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(state_manager)
 
         self.block_skip_range = block_skip_range
         self.timestep_skip_range = timestep_skip_range
@@ -405,10 +389,6 @@ class FasterCacheBlockHook(ModelHook):
 
         self.weight_callback = weight_callback
         self.current_timestep_callback = current_timestep_callback
-
-    def initialize_hook(self, module):
-        self.state_manager = StateManager(FasterCacheBlockState)
-        return module
 
     def _compute_approximated_attention_output(
         self, t_2_output: torch.Tensor, t_output: torch.Tensor, weight: float, batch_size: int
@@ -426,8 +406,6 @@ class FasterCacheBlockHook(ModelHook):
         return t_output + (t_output - t_2_output) * weight
 
     def new_forward(self, module: torch.nn.Module, *args, **kwargs) -> Any:
-        if self.state_manager._context is None and self.current_timestep_callback is not None:
-            self.state_manager.set_context(CacheContext(name="inference"))
         timestep = self.state_manager.context.timestep
         if timestep is None and self.current_timestep_callback is not None:
             timestep = self.current_timestep_callback()
@@ -480,7 +458,7 @@ class FasterCacheBlockHook(ModelHook):
                     output += (result,)
         else:
             logger.debug("FasterCache - Computing attention")
-            output = self.fn_ref.original_forward(*args, **kwargs)
+            output = self.compute(*args, **kwargs)
 
         # Note that the following condition for getting hidden_states should suffice since Diffusers blocks either return
         # a single hidden_states tensor, or a tuple of (hidden_states, encoder_hidden_states) tensors. We need to handle
@@ -506,10 +484,6 @@ class FasterCacheBlockHook(ModelHook):
 
         state.iteration += 1
         return output
-
-    def reset_state(self, module: torch.nn.Module) -> torch.nn.Module:
-        self.state_manager.reset()
-        return module
 
 
 def apply_faster_cache(module: torch.nn.Module, config: FasterCacheConfig) -> None:
@@ -594,17 +568,21 @@ def apply_faster_cache(module: torch.nn.Module, config: FasterCacheConfig) -> No
     if config.tensor_format not in supported_tensor_formats:
         raise ValueError(f"`tensor_format` must be one of {supported_tensor_formats}, but got {config.tensor_format}.")
 
-    _apply_faster_cache_on_denoiser(module, config)
+    cache_state = CacheState.get(module)
+    _apply_faster_cache_on_denoiser(module, cache_state, config)
 
     for name, submodule in module.named_modules():
         if not isinstance(submodule, _ATTENTION_CLASSES):
             continue
         if any(re.search(identifier, name) is not None for identifier in _TRANSFORMER_BLOCK_IDENTIFIERS):
-            _apply_faster_cache_on_attention_class(name, submodule, config)
+            _apply_faster_cache_on_attention_class(name, submodule, cache_state, config)
 
 
-def _apply_faster_cache_on_denoiser(module: torch.nn.Module, config: FasterCacheConfig) -> None:
+def _apply_faster_cache_on_denoiser(
+    module: torch.nn.Module, cache_state: CacheState, config: FasterCacheConfig
+) -> None:
     hook = FasterCacheDenoiserHook(
+        StateManager(cache_state, FasterCacheDenoiserState),
         config.unconditional_batch_skip_range,
         config.unconditional_batch_timestep_skip_range,
         config.tensor_format,
@@ -618,7 +596,9 @@ def _apply_faster_cache_on_denoiser(module: torch.nn.Module, config: FasterCache
     registry.register_hook(hook, _FASTER_CACHE_DENOISER_HOOK)
 
 
-def _apply_faster_cache_on_attention_class(name: str, module: AttentionModuleMixin, config: FasterCacheConfig) -> None:
+def _apply_faster_cache_on_attention_class(
+    name: str, module: AttentionModuleMixin, cache_state: CacheState, config: FasterCacheConfig
+) -> None:
     is_spatial_self_attention = (
         any(re.search(identifier, name) is not None for identifier in config.spatial_attention_block_identifiers)
         and config.spatial_attention_block_skip_range is not None
@@ -652,6 +632,7 @@ def _apply_faster_cache_on_attention_class(name: str, module: AttentionModuleMix
 
     logger.debug(f"Enabling FasterCache ({block_type}) for layer: {name}")
     hook = FasterCacheBlockHook(
+        StateManager(cache_state, FasterCacheBlockState),
         block_skip_range,
         timestep_skip_range,
         config.is_guidance_distilled,

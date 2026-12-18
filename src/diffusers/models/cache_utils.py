@@ -67,115 +67,37 @@ class CacheMixin:
         ```
         """
 
-        from ..hooks import (
-            FasterCacheConfig,
-            FirstBlockCacheConfig,
-            HookRegistry,
-            MagCacheConfig,
-            PyramidAttentionBroadcastConfig,
-            SeaCacheConfig,
-            TaylorSeerCacheConfig,
-            TextKVCacheConfig,
-            apply_faster_cache,
-            apply_first_block_cache,
-            apply_mag_cache,
-            apply_pyramid_attention_broadcast,
-            apply_sea_cache,
-            apply_taylorseer_cache,
-            apply_text_kv_cache,
-        )
+        from ..hooks.cache import CacheConfig
 
         if self.is_cache_enabled:
             raise ValueError(
                 f"Caching has already been enabled with {type(self._cache_config)}. To apply a new caching technique, please disable the existing one first."
             )
+        if not isinstance(config, CacheConfig):
+            raise ValueError(
+                f"Cache config {type(config)} is not supported. Cache configs must subclass `CacheConfig`."
+            )
 
-        if isinstance(config, FasterCacheConfig):
-            apply_faster_cache(self, config)
-        elif isinstance(config, FirstBlockCacheConfig):
-            apply_first_block_cache(self, config)
-        elif isinstance(config, MagCacheConfig):
-            apply_mag_cache(self, config)
-        elif isinstance(config, TextKVCacheConfig):
-            apply_text_kv_cache(self, config)
-        elif isinstance(config, PyramidAttentionBroadcastConfig):
-            apply_pyramid_attention_broadcast(self, config)
-        elif isinstance(config, SeaCacheConfig):
-            apply_sea_cache(self, config)
-        elif isinstance(config, TaylorSeerCacheConfig):
-            apply_taylorseer_cache(self, config)
-        else:
-            raise ValueError(f"Cache config {type(config)} is not supported.")
-
-        # Applying a cache technique registers hooks on child blocks, which stales any
-        # `_child_registries_cache` built earlier (e.g. by a prior `cache_context`). Invalidate it
-        # so later context updates reach the freshly-registered block hooks.
-        HookRegistry.check_if_exists_or_initialize(self).invalidate_child_registries_cache()
-
+        config.apply(self)
         self._cache_config = config
 
     def disable_cache(self) -> None:
-        from ..hooks import (
-            FasterCacheConfig,
-            FirstBlockCacheConfig,
-            HookRegistry,
-            MagCacheConfig,
-            PyramidAttentionBroadcastConfig,
-            SeaCacheConfig,
-            TaylorSeerCacheConfig,
-            TextKVCacheConfig,
-        )
-        from ..hooks.faster_cache import _FASTER_CACHE_BLOCK_HOOK, _FASTER_CACHE_DENOISER_HOOK
-        from ..hooks.first_block_cache import _FBC_BLOCK_HOOK, _FBC_LEADER_BLOCK_HOOK
-        from ..hooks.mag_cache import _MAG_CACHE_BLOCK_HOOK, _MAG_CACHE_LEADER_BLOCK_HOOK
-        from ..hooks.pyramid_attention_broadcast import _PYRAMID_ATTENTION_BROADCAST_HOOK
-        from ..hooks.sea_cache import (
-            _SEA_CACHE_BLOCK_HOOK,
-            _SEA_CACHE_LEADER_BLOCK_HOOK,
-            _SEA_CACHE_POST_NORM_HOOK,
-            _SEA_CACHE_ROOT_HOOK,
-        )
-        from ..hooks.taylorseer_cache import _TAYLORSEER_CACHE_HOOK
-        from ..hooks.text_kv_cache import _TEXT_KV_CACHE_BLOCK_HOOK, _TEXT_KV_CACHE_TRANSFORMER_HOOK
+        from ..hooks import HookRegistry
 
         if self._cache_config is None:
             logger.warning("Caching techniques have not been enabled, so there's nothing to disable.")
             return
 
         registry = HookRegistry.check_if_exists_or_initialize(self)
-        if isinstance(self._cache_config, FasterCacheConfig):
-            registry.remove_hook(_FASTER_CACHE_DENOISER_HOOK, recurse=True)
-            registry.remove_hook(_FASTER_CACHE_BLOCK_HOOK, recurse=True)
-        elif isinstance(self._cache_config, FirstBlockCacheConfig):
-            registry.remove_hook(_FBC_LEADER_BLOCK_HOOK, recurse=True)
-            registry.remove_hook(_FBC_BLOCK_HOOK, recurse=True)
-        elif isinstance(self._cache_config, MagCacheConfig):
-            registry.remove_hook(_MAG_CACHE_LEADER_BLOCK_HOOK, recurse=True)
-            registry.remove_hook(_MAG_CACHE_BLOCK_HOOK, recurse=True)
-        elif isinstance(self._cache_config, PyramidAttentionBroadcastConfig):
-            registry.remove_hook(_PYRAMID_ATTENTION_BROADCAST_HOOK, recurse=True)
-        elif isinstance(self._cache_config, TextKVCacheConfig):
-            registry.remove_hook(_TEXT_KV_CACHE_TRANSFORMER_HOOK, recurse=True)
-            registry.remove_hook(_TEXT_KV_CACHE_BLOCK_HOOK, recurse=True)
-        elif isinstance(self._cache_config, SeaCacheConfig):
-            registry.remove_hook(_SEA_CACHE_POST_NORM_HOOK, recurse=True)
-            registry.remove_hook(_SEA_CACHE_BLOCK_HOOK, recurse=True)
-            registry.remove_hook(_SEA_CACHE_LEADER_BLOCK_HOOK, recurse=True)
-            registry.remove_hook(_SEA_CACHE_ROOT_HOOK, recurse=True)
-        elif isinstance(self._cache_config, TaylorSeerCacheConfig):
-            registry.remove_hook(_TAYLORSEER_CACHE_HOOK, recurse=True)
-        else:
-            raise ValueError(f"Cache config {type(self._cache_config)} is not supported.")
-
-        # Removing the cache hooks stales any `_child_registries_cache` that included them.
-        registry.invalidate_child_registries_cache()
+        for hook_name in self._cache_config._hook_names:
+            registry.remove_hook(hook_name, recurse=True)
 
         self._cache_config = None
 
-    def _reset_stateful_cache(self, recurse: bool = True) -> None:
-        from ..hooks import HookRegistry
+    def _reset_stateful_cache(self) -> None:
+        from ..hooks.cache import CacheState
 
-        HookRegistry.check_if_exists_or_initialize(self).reset_stateful_hooks(recurse=recurse)
+        CacheState.get(self).reset()
 
     @contextmanager
     def cache_context(self, name: str, **kwargs):
@@ -185,11 +107,12 @@ class CacheMixin:
         the denoising loop is — see `CacheContext` for the accepted fields, e.g. `cache_context("cond", step_index=i,
         sigma=sigma)`.
         """
-        from ..hooks.hooks import CacheContext, _set_cache_context
+        from ..hooks.cache import CacheContext, CacheState
 
-        _set_cache_context(self, CacheContext(name, **kwargs))
+        cache_state = CacheState.get(self)
+        cache_state.context = CacheContext(name, **kwargs)
 
         try:
             yield
         finally:
-            _set_cache_context(self, None)
+            cache_state.context = None

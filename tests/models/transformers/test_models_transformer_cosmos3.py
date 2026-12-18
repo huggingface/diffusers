@@ -206,7 +206,7 @@ class TestCosmos3OmniTransformerSeaCache(Cosmos3OmniTransformerTesterConfig, Sea
 
         assert any(decisions) and not all(decisions)
         model._reset_stateful_cache()
-        assert all(not state.history and state.previous_indicator is None for state in states)
+        assert not root_hook.state_manager._state_cache
 
     def test_cosmos3_supports_sea_cache_without_changing_state_dict_keys(self):
         model = self.model_class(**self.get_init_dict()).to(torch_device).eval()

@@ -13,14 +13,14 @@
 # limitations under the License.
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 import torch
 
 from ..utils import get_logger
-from ..utils.torch_utils import unwrap_module
 from ._common import _ALL_TRANSFORMER_BLOCK_IDENTIFIERS
-from ._helpers import TransformerBlockRegistry
-from .hooks import BaseState, HookRegistry, ModelHook, StateManager
+from .cache import BlockCacheHook, CacheConfig, CacheState, StateManager
+from .hooks import HookRegistry
 
 
 logger = get_logger(__name__)  # pylint: disable=invalid-name
@@ -30,7 +30,7 @@ _FBC_BLOCK_HOOK = "fbc_block_hook"
 
 
 @dataclass
-class FirstBlockCacheConfig:
+class FirstBlockCacheConfig(CacheConfig):
     r"""
     Configuration for [First Block
     Cache](https://github.com/chengzeyi/ParaAttention/blob/7a266123671b55e7e5a2fe9af3121f07a36afc78/README.md#first-block-cache-our-dynamic-caching).
@@ -47,8 +47,13 @@ class FirstBlockCacheConfig:
 
     threshold: float = 0.05
 
+    _hook_names: ClassVar[tuple[str, ...]] = (_FBC_LEADER_BLOCK_HOOK, _FBC_BLOCK_HOOK)
 
-class FBCSharedBlockState(BaseState):
+    def apply(self, module: torch.nn.Module) -> None:
+        apply_first_block_cache(module, self)
+
+
+class FBCSharedBlockState:
     def __init__(self) -> None:
         super().__init__()
 
@@ -57,78 +62,32 @@ class FBCSharedBlockState(BaseState):
         self.tail_block_residuals: torch.Tensor | tuple[torch.Tensor, ...] = None
         self.should_compute: bool = True
 
-    def reset(self):
-        self.tail_block_residuals = None
-        self.should_compute = True
 
-
-class FBCHeadBlockHook(ModelHook):
-    _is_stateful = True
-
+class FBCHeadBlockHook(BlockCacheHook):
     def __init__(self, state_manager: StateManager, threshold: float):
-        self.state_manager = state_manager
+        super().__init__(state_manager)
         self.threshold = threshold
-        self._metadata = None
-
-    def initialize_hook(self, module):
-        unwrapped_module = unwrap_module(module)
-        self._metadata = TransformerBlockRegistry.get(unwrapped_module.__class__)
-        return module
 
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
-        original_hidden_states = self._metadata._get_parameter_from_args_kwargs("hidden_states", args, kwargs)
+        original_hidden_states, _ = self.get_inputs(args, kwargs)
 
-        output = self.fn_ref.original_forward(*args, **kwargs)
-        is_output_tuple = isinstance(output, tuple)
-
-        if is_output_tuple:
-            hidden_states_residual = output[self._metadata.return_hidden_states_index] - original_hidden_states
-        else:
-            hidden_states_residual = output - original_hidden_states
+        output = self.compute(*args, **kwargs)
+        hidden_states, encoder_hidden_states = self.get_outputs(output)
+        hidden_states_residual = hidden_states - original_hidden_states
 
         shared_state: FBCSharedBlockState = self.state_manager.get_state()
-        hidden_states = encoder_hidden_states = None
         should_compute = self._should_compute_remaining_blocks(hidden_states_residual)
         shared_state.should_compute = should_compute
 
-        if not should_compute:
-            # Apply caching
-            if is_output_tuple:
-                hidden_states = (
-                    shared_state.tail_block_residuals[0] + output[self._metadata.return_hidden_states_index]
-                )
-            else:
-                hidden_states = shared_state.tail_block_residuals[0] + output
-
-            if self._metadata.return_encoder_hidden_states_index is not None:
-                assert is_output_tuple
-                encoder_hidden_states = (
-                    shared_state.tail_block_residuals[1] + output[self._metadata.return_encoder_hidden_states_index]
-                )
-
-            if is_output_tuple:
-                return_output = [None] * len(output)
-                return_output[self._metadata.return_hidden_states_index] = hidden_states
-                return_output[self._metadata.return_encoder_hidden_states_index] = encoder_hidden_states
-                return_output = tuple(return_output)
-            else:
-                return_output = hidden_states
-            output = return_output
-        else:
-            if is_output_tuple:
-                head_block_output = [None] * len(output)
-                head_block_output[0] = output[self._metadata.return_hidden_states_index]
-                head_block_output[1] = output[self._metadata.return_encoder_hidden_states_index]
-            else:
-                head_block_output = output
-            shared_state.head_block_output = head_block_output
+        if should_compute:
+            shared_state.head_block_output = (hidden_states, encoder_hidden_states)
             shared_state.head_block_residual = hidden_states_residual
+            return output
 
-        return output
-
-    def reset_state(self, module):
-        self.state_manager.reset()
-        return module
+        hidden_states = hidden_states + shared_state.tail_block_residuals[0]
+        if encoder_hidden_states is not None:
+            encoder_hidden_states = encoder_hidden_states + shared_state.tail_block_residuals[1]
+        return self.make_output(hidden_states, encoder_hidden_states)
 
     @torch.compiler.disable
     def _should_compute_remaining_blocks(self, hidden_states_residual: torch.Tensor) -> bool:
@@ -142,52 +101,27 @@ class FBCHeadBlockHook(ModelHook):
         return diff > self.threshold
 
 
-class FBCBlockHook(ModelHook):
+class FBCBlockHook(BlockCacheHook):
     def __init__(self, state_manager: StateManager, is_tail: bool = False):
-        super().__init__()
-        self.state_manager = state_manager
+        super().__init__(state_manager)
         self.is_tail = is_tail
-        self._metadata = None
-
-    def initialize_hook(self, module):
-        unwrapped_module = unwrap_module(module)
-        self._metadata = TransformerBlockRegistry.get(unwrapped_module.__class__)
-        return module
 
     def new_forward(self, module: torch.nn.Module, *args, **kwargs):
-        original_hidden_states = self._metadata._get_parameter_from_args_kwargs("hidden_states", args, kwargs)
-        original_encoder_hidden_states = None
-        if self._metadata.return_encoder_hidden_states_index is not None:
-            original_encoder_hidden_states = self._metadata._get_parameter_from_args_kwargs(
-                "encoder_hidden_states", args, kwargs
-            )
+        shared_state: FBCSharedBlockState = self.state_manager.get_state()
 
-        shared_state = self.state_manager.get_state()
+        if not shared_state.should_compute:
+            hidden_states, encoder_hidden_states = self.get_inputs(args, kwargs)
+            return self.make_output(hidden_states, encoder_hidden_states)
 
-        if shared_state.should_compute:
-            output = self.fn_ref.original_forward(*args, **kwargs)
-            if self.is_tail:
-                hidden_states_residual = encoder_hidden_states_residual = None
-                if isinstance(output, tuple):
-                    hidden_states_residual = (
-                        output[self._metadata.return_hidden_states_index] - shared_state.head_block_output[0]
-                    )
-                    encoder_hidden_states_residual = (
-                        output[self._metadata.return_encoder_hidden_states_index] - shared_state.head_block_output[1]
-                    )
-                else:
-                    hidden_states_residual = output - shared_state.head_block_output
-                shared_state.tail_block_residuals = (hidden_states_residual, encoder_hidden_states_residual)
-            return output
-
-        if original_encoder_hidden_states is None:
-            return_output = original_hidden_states
-        else:
-            return_output = [None, None]
-            return_output[self._metadata.return_hidden_states_index] = original_hidden_states
-            return_output[self._metadata.return_encoder_hidden_states_index] = original_encoder_hidden_states
-            return_output = tuple(return_output)
-        return return_output
+        output = self.compute(*args, **kwargs)
+        if self.is_tail:
+            hidden_states, encoder_hidden_states = self.get_outputs(output)
+            head_hidden_states, head_encoder_hidden_states = shared_state.head_block_output
+            encoder_hidden_states_residual = None
+            if encoder_hidden_states is not None:
+                encoder_hidden_states_residual = encoder_hidden_states - head_encoder_hidden_states
+            shared_state.tail_block_residuals = (hidden_states - head_hidden_states, encoder_hidden_states_residual)
+        return output
 
 
 def apply_first_block_cache(module: torch.nn.Module, config: FirstBlockCacheConfig) -> None:
@@ -223,7 +157,7 @@ def apply_first_block_cache(module: torch.nn.Module, config: FirstBlockCacheConf
         ```
     """
 
-    state_manager = StateManager(FBCSharedBlockState, (), {})
+    state_manager = StateManager(CacheState.get(module), FBCSharedBlockState)
     remaining_blocks = []
 
     for name, submodule in module.named_children():
