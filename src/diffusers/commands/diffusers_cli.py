@@ -13,11 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import warnings
 from argparse import ArgumentParser
 
 from huggingface_hub.cli._output import OutputFormat, out
 
+from ..utils import deprecate
 from .custom_blocks import CustomBlocksCommand
 from .env import EnvironmentCommand
 from .fp16_safetensors import FP16SafetensorsCommand
@@ -69,12 +69,7 @@ def main():
 
 
 def deprecated_main():
-    warnings.warn(
-        "The `diffusers-cli` command is deprecated and will be removed in version 0.46.0. Use `diffusers` instead, "
-        "e.g. `diffusers env`.",
-        FutureWarning,
-        stacklevel=2,
-    )
+    deprecate("diffusers-cli", "1.0.0", "Use `diffusers` instead, e.g. `diffusers env`.")
     main()
 
 
