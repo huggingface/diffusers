@@ -1799,17 +1799,18 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
             # get the blocks class name from the `_blocks_class_name` field of `modular_model_index.json`
             if modular_config_dict is not None:
                 blocks_class_name = modular_config_dict.get("_blocks_class_name")
-                # A pipeline saved for a stage is rebuilt as that stage or workflow.
+                # A pipeline saved for a stage is rebuilt as that stage.
                 saved_stage = modular_config_dict.get("_stage")
-                # raise error if user pass a different stage or workflow at run time
+                # raise an error if the user passes a different stage
                 if stage is not None and saved_stage is not None and stage != saved_stage:
                     raise ValueError(
                         f"This pipeline was saved for stage {saved_stage!r}. It cannot be loaded with stage={stage!r}."
                     )
                 if stage is None:
                     stage = saved_stage
-                # similar to stage, rebuilt the block with saved workflow and raise error if user pass a different
-                # value at run time
+
+                # Same for workflow: a pipeline saved for a workflow is rebuilt as that workflow, and passing a
+                # different one raises an error.
                 saved_workflow = modular_config_dict.get("_workflow")
                 if workflow is not None and saved_workflow is not None and workflow != saved_workflow:
                     raise ValueError(
