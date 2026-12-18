@@ -25,6 +25,9 @@ from ..testing_utils import (
     LoraTesterMixin,
     MemoryTesterMixin,
     ModelTesterMixin,
+    TensorParallelNeuronTesterMixin,
+    TensorParallelTesterMixin,
+    TensorParallelTPUTesterMixin,
     TorchCompileTesterMixin,
     TrainingTesterMixin,
 )
@@ -74,8 +77,7 @@ class LTX2TransformerTesterConfig(BaseModelTesterConfig):
             "rope_double_precision": False,
         }
 
-    def get_dummy_inputs(self) -> dict[str, torch.Tensor]:
-        batch_size = 2
+    def get_dummy_inputs(self, batch_size: int = 2, device=torch_device) -> dict[str, torch.Tensor]:
         num_frames = 2
         num_channels = 4
         height = 16
@@ -90,21 +92,21 @@ class LTX2TransformerTesterConfig(BaseModelTesterConfig):
             "hidden_states": randn_tensor(
                 (batch_size, num_frames * height * width, num_channels),
                 generator=self.generator,
-                device=torch_device,
+                device=device,
             ),
             "audio_hidden_states": randn_tensor(
                 (batch_size, audio_num_frames, audio_num_channels * num_mel_bins),
                 generator=self.generator,
-                device=torch_device,
+                device=device,
             ),
             "encoder_hidden_states": randn_tensor(
-                (batch_size, sequence_length, embedding_dim), generator=self.generator, device=torch_device
+                (batch_size, sequence_length, embedding_dim), generator=self.generator, device=device
             ),
             "audio_encoder_hidden_states": randn_tensor(
-                (batch_size, sequence_length, embedding_dim), generator=self.generator, device=torch_device
+                (batch_size, sequence_length, embedding_dim), generator=self.generator, device=device
             ),
-            "timestep": (randn_tensor((batch_size,), generator=self.generator, device=torch_device).abs() * 1000),
-            "encoder_attention_mask": torch.ones((batch_size, sequence_length)).bool().to(torch_device),
+            "timestep": (randn_tensor((batch_size,), generator=self.generator, device=device).abs() * 1000),
+            "encoder_attention_mask": torch.ones((batch_size, sequence_length)).bool().to(device),
             "num_frames": num_frames,
             "height": height,
             "width": width,
@@ -157,6 +159,57 @@ class TestLTX2Transformer(LTX2TransformerTesterConfig, ModelTesterMixin):
             with_mask = model(**inputs, video_keyframes_mask=keyframes_mask, return_dict=False)[0]
 
         assert torch.allclose(without_mask, with_mask, atol=1e-5)
+
+
+class TestLTX2TransformerTensorParallel(LTX2TransformerTesterConfig, TensorParallelTesterMixin):
+    """Tensor Parallel inference tests for LTX-2 Transformer (CUDA/XPU multi-accelerator)."""
+
+
+class TestLTX2TransformerTensorParallelTPU(LTX2TransformerTesterConfig, TensorParallelTPUTesterMixin):
+    """Tensor Parallel inference test for LTX-2 Transformer on TPU."""
+
+    def get_init_dict(self):
+        # One head per chip, keeping the inner dims of the base config.
+        return {
+            **super().get_init_dict(),
+            "num_attention_heads": self.tp_world_size,
+            "attention_head_dim": 4,
+            "audio_num_attention_heads": self.tp_world_size,
+            "audio_attention_head_dim": 2,
+        }
+
+
+class TestLTX2TransformerTensorParallelPlan(LTX2TransformerTesterConfig):
+    """Checks of the LTX-2 `_tp_plan` that need no accelerator."""
+
+    def test_shard_specs(self):
+        from diffusers.hooks.tensor_parallel import TPShardSpec, resolve_tp_shard_specs
+
+        model = self.model_class(**self.get_init_dict())
+        specs = resolve_tp_shard_specs(model, self.model_class._tp_plan, 2)
+
+        for attention in ("attn1", "audio_attn1", "audio_to_video_attn"):
+            prefix = f"transformer_blocks.0.{attention}"
+            inner_dim = getattr(model.transformer_blocks[0], attention).inner_dim
+            assert specs[f"{prefix}.to_q.weight"] == TPShardSpec(0, [inner_dim])
+            assert specs[f"{prefix}.to_out.0.weight"] == TPShardSpec(1, [inner_dim])
+            # The QK-norms are sharded like the projections that feed them.
+            assert specs[f"{prefix}.norm_q.weight"] == TPShardSpec(0, [inner_dim])
+        # The rotary embeddings have no parameters to place.
+        assert not any(name.startswith("rope.") for name in specs)
+
+    def test_uneven_audio_heads_raises(self):
+        from diffusers.hooks.tensor_parallel import resolve_tp_shard_specs
+
+        # The audio inner dim (8) divides by 4, but its 2 heads do not.
+        init_dict = {**self.get_init_dict(), "num_attention_heads": 4, "attention_head_dim": 4}
+        model = self.model_class(**init_dict)
+        with pytest.raises(ValueError, match="audio_attn1.to_q.*2 heads"):
+            resolve_tp_shard_specs(model, self.model_class._tp_plan, 4)
+
+
+class TestLTX2TransformerTensorParallelNeuron(LTX2TransformerTesterConfig, TensorParallelNeuronTesterMixin):
+    """Tensor Parallel inference test for LTX-2 Transformer on AWS Neuron."""
 
 
 class TestLTX2TransformerMemory(LTX2TransformerTesterConfig, MemoryTesterMixin):

@@ -21,9 +21,10 @@ import torch
 import torch.nn as nn
 
 from ...configuration_utils import ConfigMixin, register_to_config
+from ...hooks.tensor_parallel import ShardOutput
 from ...loaders import FromOriginalModelMixin, PeftAdapterMixin
 from ...utils import BaseOutput, apply_lora_scale, logging
-from .._modeling_parallel import ContextParallelInput, ContextParallelOutput
+from .._modeling_parallel import Conditional, ContextParallelInput, ContextParallelOutput
 from ..attention import AttentionMixin, AttentionModuleMixin, FeedForward
 from ..attention_dispatch import dispatch_attention_fn
 from ..cache_utils import CacheMixin
@@ -170,7 +171,7 @@ class LTX2AudioVideoAttnProcessor:
 
         if attention_mask is not None:
             attention_mask = attn.prepare_attention_mask(attention_mask, sequence_length, batch_size)
-            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])
+            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])[:, :1]
 
         if encoder_hidden_states is None:
             encoder_hidden_states = hidden_states
@@ -196,9 +197,9 @@ class LTX2AudioVideoAttnProcessor:
                 query = apply_split_rotary_emb(query, query_rotary_emb)
                 key = apply_split_rotary_emb(key, key_rotary_emb if key_rotary_emb is not None else query_rotary_emb)
 
-        query = query.unflatten(2, (attn.heads, -1))
-        key = key.unflatten(2, (attn.heads, -1))
-        value = value.unflatten(2, (attn.heads, -1))
+        query = query.unflatten(2, (-1, attn.head_dim))
+        key = key.unflatten(2, (-1, attn.head_dim))
+        value = value.unflatten(2, (-1, attn.head_dim))
 
         hidden_states = dispatch_attention_fn(
             query,
@@ -214,7 +215,7 @@ class LTX2AudioVideoAttnProcessor:
         hidden_states = hidden_states.to(query.dtype)
 
         if attn.to_gate_logits is not None:
-            hidden_states = hidden_states.unflatten(2, (attn.heads, -1))  # [B, T, H, D]
+            hidden_states = hidden_states.unflatten(2, (-1, attn.head_dim))  # [B, T, H, D]
             # The factor of 2.0 is so that if the gates logits are zero-initialized the initial gates are all 1
             gates = 2.0 * torch.sigmoid(gate_logits)  # [B, T, H]
             hidden_states = hidden_states * gates.unsqueeze(-1)
@@ -250,7 +251,7 @@ class LTX2PerturbedAttnProcessor:
 
         if attention_mask is not None:
             attention_mask = attn.prepare_attention_mask(attention_mask, sequence_length, batch_size)
-            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])
+            attention_mask = attention_mask.view(batch_size, attn.heads, -1, attention_mask.shape[-1])[:, :1]
 
         if encoder_hidden_states is None:
             encoder_hidden_states = hidden_states
@@ -285,9 +286,9 @@ class LTX2PerturbedAttnProcessor:
                         key, key_rotary_emb if key_rotary_emb is not None else query_rotary_emb
                     )
 
-            query = query.unflatten(2, (attn.heads, -1))
-            key = key.unflatten(2, (attn.heads, -1))
-            value = value.unflatten(2, (attn.heads, -1))
+            query = query.unflatten(2, (-1, attn.head_dim))
+            key = key.unflatten(2, (-1, attn.head_dim))
+            value = value.unflatten(2, (-1, attn.head_dim))
 
             hidden_states = dispatch_attention_fn(
                 query,
@@ -307,7 +308,7 @@ class LTX2PerturbedAttnProcessor:
                 hidden_states = torch.lerp(value, hidden_states, perturbation_mask)
 
         if attn.to_gate_logits is not None:
-            hidden_states = hidden_states.unflatten(2, (attn.heads, -1))  # [B, T, H, D]
+            hidden_states = hidden_states.unflatten(2, (-1, attn.head_dim))  # [B, T, H, D]
             # The factor of 2.0 is so that if the gates logits are zero-initialized the initial gates are all 1
             gates = 2.0 * torch.sigmoid(gate_logits)  # [B, T, H]
             hidden_states = hidden_states * gates.unsqueeze(-1)
@@ -839,6 +840,8 @@ class LTX2AudioVideoRotaryPosEmbed(nn.Module):
         if rope_type not in ["interleaved", "split"]:
             raise ValueError(f"{rope_type=} not supported. Choose between 'interleaved' and 'split'.")
         self.rope_type = rope_type
+        # The dim of the cos/sin outputs that spans the attention heads, which tensor parallelism shards.
+        self._tp_output_shard_dim = -1 if rope_type == "interleaved" else 1
 
         self.base_num_frames = base_num_frames
         self.num_attention_heads = num_attention_heads
@@ -1113,6 +1116,40 @@ class LTX2VideoTransformer3DModel(
     _supports_gradient_checkpointing = True
     _skip_layerwise_casting_patterns = ["norm"]
     _repeated_blocks = ["LTX2VideoTransformerBlock"]
+    # Tensor parallelism shards every attention by heads and every feed-forward by its hidden dim. The QK-norms
+    # normalize across all heads, so they are sharded with the heads and all-reduce their statistics, and the rotary
+    # embeddings, which also span all heads, are cut to this rank's heads. The AdaLN modulations, scale-shift tables,
+    # input/output projections and caption projections stay replicated.
+    _tp_plan = {
+        **{
+            f"transformer_blocks.*.{attention}.{name}": style
+            for attention in (
+                "attn1",
+                "attn2",
+                "audio_attn1",
+                "audio_attn2",
+                "audio_to_video_attn",
+                "video_to_audio_attn",
+            )
+            for name, style in (
+                ("to_q", "colwise"),
+                ("to_k", "colwise"),
+                ("to_v", "colwise"),
+                ("to_gate_logits", Conditional("colwise")),
+                ("to_out.0", "rowwise"),
+                ("norm_q", "rmsnorm_across_heads"),
+                ("norm_k", "rmsnorm_across_heads"),
+            )
+        },
+        "transformer_blocks.*.ff.net.0.proj": "colwise",
+        "transformer_blocks.*.ff.net.2": "rowwise",
+        "transformer_blocks.*.audio_ff.net.0.proj": "colwise",
+        "transformer_blocks.*.audio_ff.net.2": "rowwise",
+        "rope": ShardOutput(),
+        "audio_rope": ShardOutput(),
+        "cross_attn_rope": ShardOutput(),
+        "cross_attn_audio_rope": ShardOutput(),
+    }
     _cp_plan = {
         "": {
             "hidden_states": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
