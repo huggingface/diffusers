@@ -205,7 +205,7 @@ class AutoModel(ConfigMixin):
 
                 Set `device_map="auto"` to have 🤗 Accelerate automatically compute the most optimized `device_map`. For
                 more information about each option see [designing a device
-                map](https://hf.co/docs/accelerate/main/en/usage_guides/big_modeling#designing-a-device-map).
+                map](https://huggingface.co/docs/accelerate/main/en/concept_guides/big_model_inference#designing-a-device-map).
             max_memory (`Dict`, *optional*):
                 A dictionary device identifier for the maximum memory. Will default to the maximum memory available for
                 each GPU and the available CPU RAM if unset.
@@ -234,8 +234,8 @@ class AutoModel(ConfigMixin):
 
         > [!TIP] > To use private or [gated models](https://huggingface.co/docs/hub/models-gated#gated-models), log-in
         with `hf > auth login`. You can also activate the special >
-        ["offline-mode"](https://huggingface.co/diffusers/installation.html#offline-mode) to use this method in a >
-        firewalled environment.
+        ["offline-mode"](https://huggingface.co/docs/diffusers/installation#cache) to use this method in a > firewalled
+        environment.
 
         Example:
 
