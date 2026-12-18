@@ -16,7 +16,7 @@ specific language governing permissions and limitations under the License.
 
 - **Loading is lazy.** With [`DiffusionPipeline`], [`~DiffusionPipeline.from_pretrained`] creates the pipeline and loads all models at the same time. With [`ModularPipeline`], creating and loading are two separate steps: [`~ModularPipeline.from_pretrained`] reads the configuration and knows where to load each component from, but doesn't actually load the model weights. You load the models later with [`~ModularPipeline.load_components`], which is where you pass loading arguments like `dtype` and `quantization_config`.
 
-- **Two ways to create a pipeline.** You can use [`~ModularPipeline.from_pretrained`] with an existing diffusers model repository — it automatically maps to the default pipeline blocks and then converts to a [`ModularPipeline`] with no extra setup. You can check the [modular_pipelines_directory](https://github.com/huggingface/diffusers/tree/main/src/diffusers/modular_pipelines) to see which models are currently supported. You can also assemble your own pipeline from [`ModularPipelineBlocks`] and convert it with the [`~ModularPipelineBlocks.init_pipeline`] method (see [Creating a pipeline](#creating-a-pipeline) for more details).
+- **Two ways to slice a pipeline.** You can slice by workflow (e.g. only get the blocks for inpainting task) with `workflow=`, or by stage (e.g. only the text encoder stage to compute the text embeddings) with `stage=`. A slice is a pipeline of its own: it only loads the components it uses, and you can run it, save it, and load it again (see [Slicing a pipeline](#slicing-a-pipeline) for more details).
 
 - **Running the pipeline is the same.** Once loaded, you call the pipeline with the same arguments you're used to. A single [`ModularPipeline`] can support multiple workflows (text-to-image, image-to-image, inpainting, etc.) when the pipeline blocks use [`AutoPipelineBlocks`](./auto_pipeline_blocks) to automatically select the workflow based on your inputs.
 
@@ -201,7 +201,7 @@ If a component in your block doesn't exist in the repository, it remains `null` 
 
 It works with three types of repositories.
 
-**A regular diffusers repository.** Pass any supported model repository and it automatically maps to the default pipeline blocks. Currently supported models include SDXL, Wan, Qwen, Z-Image, Flux, and Flux2.
+**A regular diffusers repository.** Pass any supported model repository and it automatically maps to the default pipeline blocks. Currently supported models include SDXL, Wan, Qwen, Z-Image, Flux, and Flux2. Check the [modular_pipelines directory](https://github.com/huggingface/diffusers/tree/main/src/diffusers/modular_pipelines) for the full list.
 
 ```py
 from diffusers import ModularPipeline, ComponentsManager
@@ -235,10 +235,27 @@ pipeline = ModularPipeline.from_pretrained(
 )
 ```
 
-When the pipeline blocks define workflows (check `pipeline.blocks.available_workflows`), pass `workflow=` to keep only that workflow's blocks — the same pruning as [`~ModularPipelineBlocks.get_workflow`]. The pipeline then only declares the components that workflow uses, and its docstring describes exactly that workflow's inputs.
+### Slicing a pipeline
+
+[`~ModularPipeline.from_pretrained`] can keep only a slice of the pipeline. The pipeline then only declares the components that slice uses. There are two ways to slice, and they cannot be combined.
+
+**By workflow.** When the pipeline blocks define workflows (check `pipeline.blocks.available_workflows`), pass `workflow=` to keep only that workflow's blocks — the same pruning as [`~ModularPipelineBlocks.get_workflow`]. The pipeline's docstring then describes exactly that workflow's inputs.
 
 ```py
 pipeline = ModularPipeline.from_pretrained("Qwen/Qwen-Image", workflow="inpainting")
+```
+
+**By stage.** A stage is one of the top-level blocks (check `pipeline.blocks.sub_blocks`), such as `"text_encoder"`, `"denoise"` or `"decode"`. Each stage is a complete step that makes sense to run on its own: the text encoder stage turns a prompt into embeddings, and the decode stage turns latents into images. This lets you compute the prompt embeddings once and reuse them, or run each stage on a different machine. Pass `stage=` to keep only that block.
+
+```py
+decoder = ModularPipeline.from_pretrained("Qwen/Qwen-Image", stage="decode")
+```
+
+The pipeline remembers its slice. [`~ModularPipeline.save_pretrained`] writes it to `modular_model_index.json`, and loading the saved pipeline gives you the same workflow or stage again.
+
+```py
+decoder.save_pretrained("qwen-image-decoder")
+decoder = ModularPipeline.from_pretrained("qwen-image-decoder")
 ```
 
 ## Loading components
