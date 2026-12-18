@@ -1848,10 +1848,8 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
 
             if blocks_class is None:
                 raise ValueError(
-                    f"Could not find the blocks class `{blocks_class_name}` in `diffusers` for "
-                    f"{self.__class__.__name__}. To load a single stage of a pipeline (e.g. the decoder), use "
-                    "`from_pretrained(..., stage=...)`. To use your own blocks, pass `blocks` or create the pipeline "
-                    "with `blocks.init_pipeline(...)`."
+                    f"No pipeline blocks could be resolved for {self.__class__.__name__}: pass `blocks`, or use a "
+                    "pipeline class with a `default_blocks_name`."
                 )
             blocks = blocks_class()
 

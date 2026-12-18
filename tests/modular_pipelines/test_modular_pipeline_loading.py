@@ -355,7 +355,7 @@ class TestModularPipelineInitFallback:
 
     def test_init_raises_without_resolvable_blocks(self):
         # The base class has no `default_blocks_name`, so with no `blocks` there is nothing to build from.
-        with pytest.raises(ValueError, match="Could not find the blocks class"):
+        with pytest.raises(ValueError, match="No pipeline blocks could be resolved"):
             ModularPipeline()
 
 
