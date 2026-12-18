@@ -74,7 +74,7 @@ from diffusers import (
     Ideogram46Transformer2DModel,
     ModularPipeline,
 )
-from diffusers.models.transformers.transformer_ideogram4_6 import SEQUENCE_PADDING_INDICATOR
+from diffusers.models.transformers.transformer_ideogram4_6 import LLM_TOKEN_INDICATOR, SEQUENCE_PADDING_INDICATOR
 from diffusers.modular_pipelines import SequentialPipelineBlocks
 from diffusers.modular_pipelines.ideogram4_6.before_denoise import (
     Ideogram46ImageConditionedPrepareAdditionalInputsStep,
@@ -1520,9 +1520,6 @@ def main(args):
         quantization_config=quantization_config,
         torch_dtype=weight_dtype,
     )
-    # Captured before accelerate wraps the transformer: the width of the reference-latent stream, all zeros
-    # in text-to-image training.
-    ref_in_channels = transformer.config.ref_in_channels
     if args.training_adapter_path is not None:
         # The trained LoRA learns on top of the fused adapter, and inference runs on the original model without it.
         if quantization_config is not None or getattr(transformer, "is_quantized", False):
@@ -1937,6 +1934,36 @@ def main(args):
 
         return z
 
+    # Project text features through the transformer's frozen text-conditioning layers before caching them.
+    # This shrinks each cached token from `llm_features_dim` (53248) to `hidden_size` (4608) values and avoids
+    # repeating that projection at every training step, as long as those layers are not themselves adapted.
+    preproject_text_embeddings = not is_fsdp and not any(
+        parameter.requires_grad
+        for name, module in transformer.named_modules()
+        if name in ("llm_cond_norm", "llm_cond_proj")
+        for parameter in module.parameters()
+    )
+    if preproject_text_embeddings:
+        logger.info("Projecting cached Ideogram 4.6 text embeddings through llm_cond_norm and llm_cond_proj.")
+
+    def project_bundle(bundle):
+        if not preproject_text_embeddings:
+            return bundle
+        prompt_embeds, *ids = bundle
+        projection = transformer.llm_cond_proj
+        weight = getattr(projection, "weight", None)
+        if weight is not None and weight.is_floating_point():
+            projection_dtype = weight.dtype
+            projection_device = weight.device
+        else:
+            projection_dtype = weight_dtype
+            projection_device = transformer.device
+        with torch.no_grad():
+            prompt_embeds = projection(
+                transformer.llm_cond_norm(prompt_embeds.to(device=projection_device, dtype=projection_dtype))
+            )
+        return (prompt_embeds, *ids)
+
     # If no type of tuning is done on the text_encoder and custom instance prompts are NOT
     # provided (i.e. the --instance_prompt is used for all images), we encode the instance prompt once to avoid
     # the redundant encoding.
@@ -1944,15 +1971,15 @@ def main(args):
     # fixed training resolution (single-bucket training).
     if not train_dataset.custom_instance_prompts:
         with offload_models(text_encoding_pipeline.text_encoder, device=accelerator.device, offload=args.offload):
-            instance_bundle = compute_text_embeddings(
-                args.instance_prompt, args.resolution, args.resolution, text_encoding_pipeline
+            instance_bundle = project_bundle(
+                compute_text_embeddings(args.instance_prompt, args.resolution, args.resolution, text_encoding_pipeline)
             )
 
     # Handle class prompt for prior-preservation.
     if args.with_prior_preservation:
         with offload_models(text_encoding_pipeline.text_encoder, device=accelerator.device, offload=args.offload):
-            class_bundle = compute_text_embeddings(
-                args.class_prompt, args.resolution, args.resolution, text_encoding_pipeline
+            class_bundle = project_bundle(
+                compute_text_embeddings(args.class_prompt, args.resolution, args.resolution, text_encoding_pipeline)
             )
 
     # Init FSDP for text encoder
@@ -2016,7 +2043,7 @@ def main(args):
                         batch["pixel_values"] = batch["pixel_values"].to(
                             accelerator.device, non_blocking=True, dtype=vae.dtype
                         )
-                        latents_cache.append(vae.encode(batch["pixel_values"]).latent_dist)
+                        latents_cache.append(vae.encode(batch["pixel_values"]).latent_dist.mode().cpu())
                 if train_dataset.custom_instance_prompts:
                     # this batch's actual image size (drives the packed layout); each batch is a single bucket,
                     # so this is correct under aspect-ratio bucketing.
@@ -2035,9 +2062,9 @@ def main(args):
                                 )
                         assert not reference_latents[:, args.max_sequence_length :].any()
                         reference_cache.append(
-                            reference_latents[:, : args.max_sequence_length].to(
-                                weight_dtype if args.disable_training_autocast else reference_latents.dtype
-                            )
+                            reference_latents[:, : args.max_sequence_length]
+                            .to(weight_dtype if args.disable_training_autocast else reference_latents.dtype)
+                            .cpu()
                         )
                     elif args.fsdp_text_encoder:
                         bundle = compute_text_embeddings(batch["prompts"], height, width, text_encoding_pipeline)
@@ -2046,24 +2073,36 @@ def main(args):
                             text_encoding_pipeline.text_encoder, device=accelerator.device, offload=args.offload
                         ):
                             bundle = compute_text_embeddings(batch["prompts"], height, width, text_encoding_pipeline)
-                    # prompt_embeds is zero past the conditioning region, i.e. at every image position (~1 GB per
-                    # 1024px image in float32), so cache only the conditioning region; the training step re-pads it.
-                    # Under --disable_training_autocast the forward casts it to weight_dtype anyway.
+                    bundle = project_bundle(bundle)
+                    # prompt_embeds is zero past the conditioning region; cache only the conditioning region
+                    # (and, when possible, its projection) on CPU so a large dataset does not exhaust GPU memory.
                     prompt_embeds, *ids = bundle
                     assert not prompt_embeds[:, args.max_sequence_length :].any()
+                    if prompt_embeds.shape[1] < args.max_sequence_length:
+                        # Edit conditioning excludes the reference-token slots from `prompt_embeds`; pad them with
+                        # zeros so every cached bundle (and the caption-dropout empty bundle) has the same length.
+                        prompt_embeds = F.pad(
+                            prompt_embeds, (0, 0, args.max_sequence_length - prompt_embeds.shape[1], 0)
+                        )
                     cache_dtype = weight_dtype if args.disable_training_autocast else prompt_embeds.dtype
-                    bundle_cache.append((prompt_embeds[:, : args.max_sequence_length].to(cache_dtype), *ids))
+                    bundle_cache.append(
+                        (
+                            prompt_embeds[:, : args.max_sequence_length].to(cache_dtype).cpu(),
+                            *(tensor.cpu() for tensor in ids),
+                        )
+                    )
                     if args.caption_dropout_prob > 0 and (height, width) not in empty_bundles:
                         with offload_models(
                             text_encoding_pipeline.text_encoder, device=accelerator.device, offload=args.offload
                         ):
                             # The dropped caption stays empty: it is the unconditional input, never upsampled.
-                            empty_embeds, *empty_ids = compute_text_embeddings(
-                                [""], height, width, text_encoding_pipeline, upsample=False
+                            empty_bundle = project_bundle(
+                                compute_text_embeddings([""], height, width, text_encoding_pipeline, upsample=False)
                             )
+                        empty_embeds, *empty_ids = empty_bundle
                         empty_bundles[(height, width)] = (
-                            empty_embeds[:, : args.max_sequence_length].to(cache_dtype),
-                            *empty_ids,
+                            empty_embeds[:, : args.max_sequence_length].to(cache_dtype).cpu(),
+                            *(tensor.cpu() for tensor in empty_ids),
                         )
 
     # The caches are filled before accelerator.prepare shards the dataloader, so with several processes a
@@ -2237,20 +2276,20 @@ def main(args):
 
             with accelerator.accumulate(models_to_accumulate):
                 if train_dataset.custom_instance_prompts:
-                    cond_embeds, position_ids, segment_ids, indicator = bundle_cache[cache_step]
+                    prompt_embeds, position_ids, segment_ids, indicator = (
+                        tensor.to(accelerator.device) for tensor in bundle_cache[cache_step]
+                    )
                     if args.caption_dropout_prob > 0:
                         # Each dropped sample gets the empty prompt's whole packed row (embeds and ids), built for
                         # this image size, exactly what the pipeline feeds for an empty (negative) prompt.
                         empty = empty_bundles[tuple(batch["pixel_values"].shape[-2:])]
-                        drop = torch.rand(cond_embeds.shape[0], device=cond_embeds.device) < args.caption_dropout_prob
-                        cond_embeds, position_ids, segment_ids, indicator = (
-                            torch.where(drop.view(-1, *([1] * (t.dim() - 1))), e.to(t.device), t)
-                            for t, e in zip((cond_embeds, position_ids, segment_ids, indicator), empty)
+                        drop = (
+                            torch.rand(prompt_embeds.shape[0], device=prompt_embeds.device) < args.caption_dropout_prob
                         )
-                    image_padding = cond_embeds.new_zeros(
-                        cond_embeds.shape[0], position_ids.shape[1] - cond_embeds.shape[1], cond_embeds.shape[2]
-                    )
-                    prompt_embeds = torch.cat([cond_embeds, image_padding], dim=1)
+                        prompt_embeds, position_ids, segment_ids, indicator = (
+                            torch.where(drop.view(-1, *([1] * (t.dim() - 1))), e.to(t.device), t)
+                            for t, e in zip((prompt_embeds, position_ids, segment_ids, indicator), empty)
+                        )
                 else:
                     # collate_fn orders prior-preservation batches as [inst1..instB, class1..classB];
                     # repeat each static entry along dim 0 to match. Read from the stable `static_bundle`.
@@ -2261,7 +2300,7 @@ def main(args):
 
                 # Convert images to latent space
                 if args.cache_latents:
-                    model_input = latents_cache[cache_step].mode()
+                    model_input = latents_cache[cache_step].to(accelerator.device)
                 else:
                     with offload_models(vae, device=accelerator.device, offload=args.offload):
                         pixel_values = batch["pixel_values"].to(device=accelerator.device, dtype=vae.dtype)
@@ -2297,16 +2336,31 @@ def main(args):
                 # Add noise according to flow matching: zt = (1 - sigma) * x0 + sigma * noise.
                 noisy_model_input = (1.0 - sigmas) * model_input + sigmas * noise
 
+                # The conditioning region is left-padded to `--max_sequence_length`. Drop the shared left
+                # padding across the batch and drop zeros after the text tokens before building the packed
+                # sequence; the transformer only needs the text features and pads them back internally.
+                cond_len = position_ids.shape[1] - num_image_tokens
+                active_columns = (indicator[:, :cond_len] != SEQUENCE_PADDING_INDICATOR).any(dim=0)
+                trim_start = int(active_columns.to(torch.int).argmax().item()) if active_columns.any() else 0
+                text_columns = (indicator[:, :cond_len] == LLM_TOKEN_INDICATOR).any(dim=0)
+                text_end = int(text_columns.nonzero()[-1].item()) + 1 if text_columns.any() else cond_len
+                if prompt_embeds.shape[1] < text_end:
+                    raise ValueError("prompt_embeds is shorter than the text positions in the packed sequence")
+
                 # Pack the noisy image tokens behind zeroed text positions to form the full sequence
-                # the transformer expects: [text padding (max_sequence_length) ++ image tokens].
+                # the transformer expects: [text padding ++ image tokens].
                 text_latent_padding = torch.zeros(
                     bsz,
-                    args.max_sequence_length,
+                    cond_len,
                     latent_dim,
                     dtype=noisy_model_input.dtype,
                     device=noisy_model_input.device,
                 )
-                packed_hidden_states = torch.cat([text_latent_padding, noisy_model_input], dim=1)
+                packed_hidden_states = torch.cat([text_latent_padding[:, trim_start:], noisy_model_input], dim=1)
+                prompt_embeds = prompt_embeds[:, trim_start:text_end]
+                position_ids = position_ids[:, trim_start:]
+                segment_ids = segment_ids[:, trim_start:]
+                indicator = indicator[:, trim_start:]
 
                 # Ideogram 4.6 dev model time t = 1 - sigma (0=noise, 1=data), shaped (B,).
                 model_timestep = (1.0 - sigmas).reshape(bsz)
@@ -2318,14 +2372,9 @@ def main(args):
                     prompt_embeds = prompt_embeds.to(weight_dtype)
                     model_timestep = model_timestep.to(weight_dtype)
 
-                # Text-to-image training: the reference-latent stream is all zeros.
-                reference_hidden_states = torch.zeros(
-                    bsz,
-                    packed_hidden_states.shape[1],
-                    ref_in_channels,
-                    dtype=packed_hidden_states.dtype,
-                    device=packed_hidden_states.device,
-                )
+                # Text-to-image training has no reference tokens, so the transformer can skip the reference
+                # projection entirely.
+                reference_hidden_states = None
                 if has_references:
                     reference_cond = reference_cache[cache_step].to(
                         device=packed_hidden_states.device, dtype=packed_hidden_states.dtype
@@ -2335,7 +2384,10 @@ def main(args):
                         reference_cond = torch.where(
                             drop.view(-1, 1, 1), torch.zeros_like(reference_cond), reference_cond
                         )
-                    reference_hidden_states[:, : args.max_sequence_length] = reference_cond
+                    reference_hidden_states = reference_cond[:, trim_start:]
+
+                if segment_ids is not None and (segment_ids == segment_ids[:, :1]).all():
+                    segment_ids = None
 
                 # Predict the velocity; only the image positions carry a meaningful prediction.
                 model_pred = transformer(
@@ -2348,7 +2400,7 @@ def main(args):
                     indicator=indicator,
                     return_dict=False,
                 )[0]
-                model_pred = model_pred[:, args.max_sequence_length :]
+                model_pred = model_pred[:, -num_image_tokens:]
 
                 # these weighting schemes use a uniform timestep sampling
                 # and instead post-weight the loss
