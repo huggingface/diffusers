@@ -202,6 +202,7 @@ def main():
         print(json.dumps(labels))
     except Exception:
         print("Labeling failed", file=sys.stderr)
+        raise
 
 
 if __name__ == "__main__":
