@@ -27,6 +27,7 @@ from ..testing_utils import (
     MemoryTesterMixin,
     ModelTesterMixin,
     PyramidAttentionBroadcastTesterMixin,
+    TorchCompileTesterMixin,
     TrainingTesterMixin,
 )
 
@@ -145,6 +146,10 @@ class CogVideoX15TransformerTesterConfig(CogVideoXTransformerTesterConfig):
 
 class TestCogVideoXTransformer(CogVideoXTransformerTesterConfig, ModelTesterMixin):
     pass
+
+
+class TestCogVideoXTransformerCompile(CogVideoXTransformerTesterConfig, TorchCompileTesterMixin):
+    """Torch compile tests for CogVideoX Transformer."""
 
 
 class TestCogVideoXTransformerPyramidAttentionBroadcast(
