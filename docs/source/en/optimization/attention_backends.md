@@ -26,6 +26,7 @@ Refer to the table below for an overview of the available attention families and
 | FlexAttention | PyTorch FlexAttention |
 | PyTorch native | built-in PyTorch implementation using [scaled_dot_product_attention](./fp16#scaled-dot-product-attention) |
 | xFormers | memory-efficient attention with support for various attention kernels |
+| Comfy Kitchen | quantizes attention to int8 for inference |
 
 Hub backends (the `*_hub` names) need the [Kernels](https://github.com/huggingface/kernels) library and download the kernel on first use. The SageAttention Hub backends also need `DIFFUSERS_TRUST_REMOTE_KERNELS=true` (see [Trusting remote kernels](#trusting-remote-kernels)). Other backends need their own package, such as `flash-attn` or `sageattention`. The [Available backends](#available-backends) table lists the requirements Diffusers checks when you enable a backend.
 
@@ -161,3 +162,4 @@ Refer to the table below for a complete list of available attention backends and
 | `_sage_qk_int8_pv_fp16_cuda` | [SageAttention](https://github.com/thu-ml/SageAttention) | INT8 QK + FP16 PV (CUDA) | `sageattention>=2.1.1` |
 | `_sage_qk_int8_pv_fp16_triton` | [SageAttention](https://github.com/thu-ml/SageAttention) | INT8 QK + FP16 PV (Triton) | `sageattention>=2.1.1` |
 | `xformers` | [xFormers](https://github.com/facebookresearch/xformers) | Memory-efficient attention | `xformers>=0.0.29` |
+| `comfy_kitchen_int8` | [Comfy Kitchen](https://github.com/Comfy-Org/comfy-kitchen) | INT8 attention (inference only) | `comfy-kitchen>=0.2.41`; CUDA SM75 or newer |

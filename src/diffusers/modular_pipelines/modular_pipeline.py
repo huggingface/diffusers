@@ -197,6 +197,7 @@ MODULAR_PIPELINE_MAPPING = OrderedDict(
         ("flux3", _create_default_map_fn("Flux3ModularPipeline")),
         ("flux3-distilled", _create_default_map_fn("Flux3DistilledModularPipeline")),
         ("ideogram4", _create_default_map_fn("Ideogram4ModularPipeline")),
+        ("ideogram4_6", _create_default_map_fn("Ideogram46ModularPipeline")),
         ("krea2", _krea2_map_fn),
         ("qwenimage", _create_default_map_fn("QwenImageModularPipeline")),
         ("qwenimage-edit", _create_default_map_fn("QwenImageEditModularPipeline")),
@@ -221,7 +222,7 @@ MODULAR_PIPELINE_MAPPING = OrderedDict(
         ("minimax-music3", _create_default_map_fn("MiniMaxMusic3ModularPipeline")),
         ("pan2", _create_default_map_fn("PAN2ModularPipeline")),
         ("pika-h3-flex", _create_default_map_fn("PikaH3FlexModularPipeline")),
-        ("p-h3-image", _create_default_map_fn("PH3ImageModularPipeline")),
+        ("p-image-oss", _create_default_map_fn("PImageOSSModularPipeline")),
         ("ernie-image", _create_default_map_fn("ErnieImageModularPipeline")),
     ]
 )
@@ -2911,7 +2912,7 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         Args:
             name (str):
                 The name of the component.
-            specdict (dict[str, Any]):
+            spec_dict (dict[str, Any]):
                 A dictionary containing the component specification data.
 
         Returns:

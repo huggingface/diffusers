@@ -9,6 +9,7 @@ from .utils import (
     is_accelerate_available,
     is_auto_round_available,
     is_bitsandbytes_available,
+    is_entropack_available,
     is_gguf_available,
     is_librosa_available,
     is_note_seq_available,
@@ -43,10 +44,11 @@ _import_structure = {
     "modular_pipelines": [],
     "pipelines": [],
     "quantizers.pipe_quant_config": ["PipelineQuantizationConfig"],
-    "quantizers.quantization_config": [],
+    "quantizers.quantization_config": ["EntroPackConfig"],
     "schedulers": [],
     "utils": [
         "OptionalDependencyNotAvailable",
+        "is_entropack_available",
         "is_inflect_available",
         "is_invisible_watermark_available",
         "is_librosa_available",
@@ -145,6 +147,18 @@ except OptionalDependencyNotAvailable:
     ]
 else:
     _import_structure["quantizers.quantization_config"].append("BFLQuantizationConfig")
+
+try:
+    if not is_torch_available():
+        raise OptionalDependencyNotAvailable()
+except OptionalDependencyNotAvailable:
+    from .utils import dummy_comfy_objects
+
+    _import_structure["utils.dummy_comfy_objects"] = [
+        name for name in dir(dummy_comfy_objects) if not name.startswith("_")
+    ]
+else:
+    _import_structure["quantizers.quantization_config"].append("ComfyQuantizationConfig")
 
 try:
     if not is_auto_round_available():
@@ -262,6 +276,7 @@ else:
             "AutoencoderKLMiniMaxH3Image",
             "AutoencoderKLMochi",
             "AutoencoderKLPH3Image",
+            "AutoencoderKLPImageOSS",
             "AutoencoderKLQwenImage",
             "AutoencoderKLQwenImage21",
             "AutoencoderKLTemporalDecoder",
@@ -314,6 +329,7 @@ else:
             "HunyuanVideoTransformer3DModel",
             "I2VGenXLUNet",
             "Ideogram4Transformer2DModel",
+            "Ideogram46Transformer2DModel",
             "JoyImageEditPlusTransformer3DModel",
             "JoyImageEditTransformer3DModel",
             "Kandinsky3UNet",
@@ -358,6 +374,7 @@ else:
             "PAN2Transformer3DModel",
             "ParallelConfig",
             "PH3ImageTextConnector",
+            "PImageOSSTextConnector",
             "PixArtTransformer2DModel",
             "PriorTransformer",
             "PRXTransformer2DModel",
@@ -585,7 +602,9 @@ else:
             "HunyuanVideo15AutoBlocks",
             "HunyuanVideo15ModularPipeline",
             "Ideogram4AutoBlocks",
+            "Ideogram46AutoBlocks",
             "Ideogram4ModularPipeline",
+            "Ideogram46ModularPipeline",
             "KandinskyS2VAutoBlocks",
             "KandinskyS2VDistilledAutoBlocks",
             "KandinskyS2VDistilledModularPipeline",
@@ -613,6 +632,8 @@ else:
             "PH3ImageModularPipeline",
             "PikaH3FlexBlocks",
             "PikaH3FlexModularPipeline",
+            "PImageOSSBlocks",
+            "PImageOSSModularPipeline",
             "QwenImage21AutoBlocks",
             "QwenImage21ModularPipeline",
             "QwenImage21TurboAutoBlocks",
@@ -738,6 +759,7 @@ else:
             "HunyuanVideoPipeline",
             "I2VGenXLPipeline",
             "Ideogram4Pipeline",
+            "Ideogram46Pipeline",
             "Ideogram4PromptEnhancerHead",
             "IFImg2ImgPipeline",
             "IFImg2ImgSuperResolutionPipeline",
@@ -1032,6 +1054,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .utils.dummy_bitsandbytes_objects import *
     else:
         from .quantizers.quantization_config import BitsAndBytesConfig
+    from .quantizers.quantization_config import EntroPackConfig
 
     try:
         if not is_gguf_available():
@@ -1080,6 +1103,14 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .utils.dummy_bfl_objects import *
     else:
         from .quantizers.quantization_config import BFLQuantizationConfig
+
+    try:
+        if not is_torch_available():
+            raise OptionalDependencyNotAvailable()
+    except OptionalDependencyNotAvailable:
+        from .utils.dummy_comfy_objects import *
+    else:
+        from .quantizers.quantization_config import ComfyQuantizationConfig
 
     try:
         if not is_auto_round_available():
@@ -1180,6 +1211,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AutoencoderKLMiniMaxH3Image,
             AutoencoderKLMochi,
             AutoencoderKLPH3Image,
+            AutoencoderKLPImageOSS,
             AutoencoderKLQwenImage,
             AutoencoderKLQwenImage21,
             AutoencoderKLTemporalDecoder,
@@ -1232,6 +1264,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             HunyuanVideoTransformer3DModel,
             I2VGenXLUNet,
             Ideogram4Transformer2DModel,
+            Ideogram46Transformer2DModel,
             JoyImageEditPlusTransformer3DModel,
             JoyImageEditTransformer3DModel,
             Kandinsky3UNet,
@@ -1276,6 +1309,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PAN2Transformer3DModel,
             ParallelConfig,
             PH3ImageTextConnector,
+            PImageOSSTextConnector,
             PixArtTransformer2DModel,
             PriorTransformer,
             PRXTransformer2DModel,
@@ -1482,6 +1516,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             HunyuanVideo15ModularPipeline,
             Ideogram4AutoBlocks,
             Ideogram4ModularPipeline,
+            Ideogram46AutoBlocks,
+            Ideogram46ModularPipeline,
             KandinskyS2VAutoBlocks,
             KandinskyS2VDistilledAutoBlocks,
             KandinskyS2VDistilledModularPipeline,
@@ -1509,6 +1545,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PH3ImageModularPipeline,
             PikaH3FlexBlocks,
             PikaH3FlexModularPipeline,
+            PImageOSSBlocks,
+            PImageOSSModularPipeline,
             QwenImage21AutoBlocks,
             QwenImage21ModularPipeline,
             QwenImage21TurboAutoBlocks,
@@ -1631,6 +1669,7 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             I2VGenXLPipeline,
             Ideogram4Pipeline,
             Ideogram4PromptEnhancerHead,
+            Ideogram46Pipeline,
             IFImg2ImgPipeline,
             IFImg2ImgSuperResolutionPipeline,
             IFInpaintingPipeline,

@@ -61,7 +61,7 @@ from ..utils import (
     is_peft_available,
     logging,
 )
-from ..utils.distributed_utils import is_torch_dist_rank_zero
+from ..utils.distributed_utils import is_torch_dist_rank_zero, sync_default_rng_seed
 from ..utils.hub_utils import PushToHubMixin, load_or_create_model_card, populate_model_card
 from ..utils.torch_utils import empty_device_cache
 from ._modeling_parallel import (
@@ -281,7 +281,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         """The only reason we overwrite `getattr` here is to gracefully deprecate accessing
         config attributes directly. See https://github.com/huggingface/diffusers/pull/3129 We need to overwrite
         __getattr__ here in addition so that we don't trigger `torch.nn.Module`'s __getattr__':
-        https://pytorch.org/docs/stable/_modules/torch/nn/modules/module.html#Module
+        https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html
         """
 
         is_in_config = "_internal_dict" in self.__dict__ and hasattr(self.__dict__["_internal_dict"], name)
@@ -292,7 +292,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             deprecate("direct config name access", "1.0.0", deprecation_message, standard_warn=False, stacklevel=3)
             return self._internal_dict[name]
 
-        # call PyTorch's https://pytorch.org/docs/stable/_modules/torch/nn/modules/module.html#Module
+        # call PyTorch's https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html
         return super().__getattr__(name)
 
     @property
@@ -440,7 +440,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         Parameters:
             attention_op (`Callable`, *optional*):
                 Override the default `None` operator for use as `op` argument to the
-                [`memory_efficient_attention()`](https://facebookresearch.github.io/xformers/components/ops.html#xformers.ops.memory_efficient_attention)
+                [`memory_efficient_attention()`](https://facebookresearch.github.io/xformers/components/ops.html#memory-efficient-attention)
                 function of xFormers.
 
         Examples:
@@ -1039,8 +1039,8 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
 
         > [!TIP] > To use private or [gated models](https://huggingface.co/docs/hub/models-gated#gated-models), log-in
         with `hf > auth login`. You can also activate the special >
-        ["offline-mode"](https://huggingface.co/diffusers/installation.html#offline-mode) to use this method in a >
-        firewalled environment.
+        ["offline-mode"](https://huggingface.co/docs/diffusers/installation#cache) to use this method in a > firewalled
+        environment.
 
         Example:
 
@@ -1745,6 +1745,11 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         # `config.setup()` records the mesh resolved above onto the config; see `ParallelConfig.setup`.
         config.setup(rank, world_size, device, mesh=mesh)
         self._parallel_config = config
+
+        if mesh is not None:
+            # Only the ranks of this mesh must draw the same numbers; replicas outside it keep their own seeds.
+            group = (mesh._flatten() if mesh.ndim > 1 else mesh).get_group()
+            sync_default_rng_seed(group=group, device=config._device)
         return config
 
     def enable_parallelism(
