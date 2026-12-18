@@ -698,8 +698,12 @@
       - sections:
         - local: api/pipelines/stable_diffusion/overview
           title: Overview
+        - local: api/pipelines/stable_diffusion/cpam
+          title: CPAM
         - local: api/pipelines/stable_diffusion/depth2img
           title: Depth-to-image
+        - local: api/pipelines/stable_diffusion/focusdiff
+          title: FocusDiff
         - local: api/pipelines/stable_diffusion/image_variation
           title: Image variation
         - local: api/pipelines/stable_diffusion/img2img
@@ -708,6 +712,8 @@
           title: Inpainting
         - local: api/pipelines/stable_diffusion/latent_upscale
           title: Latent upscaler
+        - local: api/pipelines/stable_diffusion/pandora
+          title: PANDORA
         - local: api/pipelines/stable_diffusion/sdxl_turbo
           title: SDXL Turbo
         - local: api/pipelines/stable_diffusion/stable_diffusion_2
