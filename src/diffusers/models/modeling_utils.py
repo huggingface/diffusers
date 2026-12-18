@@ -1539,6 +1539,8 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                         module = model.get_submodule(module_path) if module_path else model
                         module._buffers[buffer_name] = buffer.to(tp_device)
 
+                # Install CP hooks before attaching TP hooks to the sharded weights.
+                model._apply_context_parallel(parallel_config)
                 apply_tensor_parallel(model, tp_config, cls._tp_plan, weights_already_sharded=True)
             else:
                 model.enable_parallelism(config=parallel_config)
@@ -1696,21 +1698,43 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         elif isinstance(config, TensorParallelConfig):
             config = ParallelConfig(tensor_parallel_config=config)
 
+        cp_config, tp_config = config.context_parallel_config, config.tensor_parallel_config
+        if config._is_combined:
+            # Validate before building the mesh, so a failed check leaves no process groups or model state behind.
+            tp_degree = tp_config.tp_degree
+            num_heads = getattr(self.config, "num_attention_heads", None)
+            divisor = tp_degree * cp_config.ulysses_degree
+            if num_heads is not None and not cp_config.ulysses_anything and num_heads % divisor != 0:
+                # Ulysses splits the heads remaining after TP.
+                raise ValueError(
+                    f"Combining tensor parallelism (`tp_degree`={tp_degree}) with Ulysses context parallelism "
+                    f"(`ulysses_degree`={cp_config.ulysses_degree}) requires the number of attention heads "
+                    f"({num_heads}) to be divisible by their product ({divisor}): TP shards the heads first, and "
+                    f"Ulysses splits what is left on each rank. Pass `ulysses_anything=True` to pad the head "
+                    f"dimension instead, or pick degrees whose product divides {num_heads}."
+                )
+
         rank = torch.distributed.get_rank()
         world_size = torch.distributed.get_world_size()
         device_type = torch._C._get_accelerator().type
         device = torch.device(device_type, rank % torch.accelerator.device_count())
 
         mesh = None
-        if config.context_parallel_config is not None:
-            cp_config = config.context_parallel_config
+        if config._is_combined:
+            # A user-supplied mesh is on both configs (see `ParallelConfig`). In the default one "tp" comes first,
+            # so Ulysses ranks stay contiguous for backends that require it for all-to-all.
+            mesh = cp_config.mesh or torch.distributed.device_mesh.init_device_mesh(
+                device_type=device_type,
+                mesh_shape=(tp_config.tp_degree, *cp_config.mesh_shape),
+                mesh_dim_names=("tp", *cp_config.mesh_dim_names),
+            )
+        elif cp_config is not None:
             mesh = cp_config.mesh or torch.distributed.device_mesh.init_device_mesh(
                 device_type=device_type,
                 mesh_shape=cp_config.mesh_shape,
                 mesh_dim_names=cp_config.mesh_dim_names,
             )
-        elif config.tensor_parallel_config is not None:
-            tp_config = config.tensor_parallel_config
+        elif tp_config is not None:
             mesh = tp_config.mesh or torch.distributed.device_mesh.init_device_mesh(
                 device_type=device_type,
                 mesh_shape=(tp_config.tp_degree,),
@@ -1737,11 +1761,6 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             "`enable_parallelism` is an experimental feature. The API may change in the future and breaking changes may be introduced at any time without warning."
         )
 
-        from ..hooks.context_parallel import apply_context_parallel
-        from .attention import AttentionModuleMixin
-        from .attention_dispatch import AttentionBackendName, _AttentionBackendRegistry
-        from .attention_processor import Attention, MochiAttention
-
         if self._parallel_config is not None:
             raise RuntimeError(
                 f"Parallelism is already applied to this {self.__class__.__name__}. `enable_parallelism` cannot be "
@@ -1753,7 +1772,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             config if isinstance(config, TensorParallelConfig) else getattr(config, "tensor_parallel_config", None)
         )
         if tp_config is not None:
-            from ..hooks.tensor_parallel import _check_tp_supported, _tp_degree, resolve_tp_shard_specs
+            from ..hooks.tensor_parallel import _check_tp_supported, resolve_tp_shard_specs
 
             # Before `_resolve_parallel_config`, which records the config on the model: a model that fails these
             # checks is left untouched.
@@ -1765,7 +1784,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 num_key_value_heads=getattr(self.config, "num_key_value_heads", None),
                 model=self,
             )
-            resolve_tp_shard_specs(self, self._tp_plan, _tp_degree(tp_config))
+            resolve_tp_shard_specs(self, self._tp_plan, tp_config.tp_degree)
             logger.warning(
                 "Sharding an in-memory model costs full checkpoint memory on every rank. Prefer "
                 "`from_pretrained(..., parallel_config=...)`, which reads only each rank's shard."
@@ -1773,59 +1792,73 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
 
         config = self._resolve_parallel_config(config)
 
-        attention_classes = (Attention, MochiAttention, AttentionModuleMixin)
-
-        if config.context_parallel_config is not None:
-            for module in self.modules():
-                if not isinstance(module, attention_classes):
-                    continue
-
-                processor = module.processor
-                if processor is None or not hasattr(processor, "_attention_backend"):
-                    continue
-
-                attention_backend = processor._attention_backend
-                if attention_backend is None:
-                    attention_backend, _ = _AttentionBackendRegistry.get_active_backend()
-                else:
-                    attention_backend = AttentionBackendName(attention_backend)
-
-                if not _AttentionBackendRegistry._is_context_parallel_available(attention_backend):
-                    compatible_backends = sorted(_AttentionBackendRegistry._supports_context_parallel)
-                    raise ValueError(
-                        f"Context parallelism is enabled but the attention processor '{processor.__class__.__name__}' "
-                        f"is using backend '{attention_backend.value}' which does not support context parallelism. "
-                        f"Please set a compatible attention backend: {compatible_backends} using `model.set_attention_backend()` before "
-                        f"calling `model.enable_parallelism()`."
-                    )
-
-                # All modules use the same attention processor and backend. We don't need to
-                # iterate over all modules after checking the first processor
-                break
-
-        # Only context parallelism needs the config inside attention: it replaces the attention computation itself
-        # (Ulysses all-to-all / ring). Tensor parallelism only shards `Linear` weights, so each rank runs the ordinary
-        # attention op over its own heads and the processors must stay unaware of it.
-        if config.context_parallel_config is not None:
-            for module in self.modules():
-                if not isinstance(module, attention_classes):
-                    continue
-                processor = module.processor
-                if processor is None or not hasattr(processor, "_parallel_config"):
-                    continue
-                processor._parallel_config = config
-
-            if cp_plan is None and self._cp_plan is None:
-                raise ValueError(
-                    "`cp_plan` must be provided either as an argument or set in the model's `_cp_plan` attribute."
-                )
-            cp_plan = cp_plan if cp_plan is not None else self._cp_plan
-            apply_context_parallel(self, config.context_parallel_config, cp_plan)
+        self._apply_context_parallel(config, cp_plan)
 
         if config.tensor_parallel_config is not None:
             from ..hooks.tensor_parallel import apply_tensor_parallel
 
             apply_tensor_parallel(self, config.tensor_parallel_config, self._tp_plan)
+
+    def _apply_context_parallel(
+        self,
+        config: ParallelConfig,
+        cp_plan: dict[str, ContextParallelModelPlan] | None = None,
+    ):
+        """Install CP hooks and configure attention processors for distributed attention."""
+        from ..hooks.context_parallel import apply_context_parallel
+        from .attention import AttentionModuleMixin
+        from .attention_dispatch import AttentionBackendName, _AttentionBackendRegistry
+        from .attention_processor import Attention, MochiAttention
+
+        if config.context_parallel_config is None:
+            return
+
+        attention_classes = (Attention, MochiAttention, AttentionModuleMixin)
+
+        for module in self.modules():
+            if not isinstance(module, attention_classes):
+                continue
+
+            processor = module.processor
+            if processor is None or not hasattr(processor, "_attention_backend"):
+                continue
+
+            attention_backend = processor._attention_backend
+            if attention_backend is None:
+                attention_backend, _ = _AttentionBackendRegistry.get_active_backend()
+            else:
+                attention_backend = AttentionBackendName(attention_backend)
+
+            if not _AttentionBackendRegistry._is_context_parallel_available(attention_backend):
+                compatible_backends = sorted(_AttentionBackendRegistry._supports_context_parallel)
+                raise ValueError(
+                    f"Context parallelism is enabled but the attention processor '{processor.__class__.__name__}' "
+                    f"is using backend '{attention_backend.value}' which does not support context parallelism. "
+                    f"Please set a compatible attention backend: {compatible_backends} using `model.set_attention_backend()` before "
+                    f"calling `model.enable_parallelism()`."
+                )
+
+            # All modules use the same attention processor and backend. We don't need to
+            # iterate over all modules after checking the first processor
+            break
+
+        # Only context parallelism needs the config inside attention: it replaces the attention computation itself
+        # (Ulysses all-to-all / ring). Tensor parallelism only shards `Linear` weights, so each rank runs the ordinary
+        # attention op over its own heads and the processors must stay unaware of it.
+        for module in self.modules():
+            if not isinstance(module, attention_classes):
+                continue
+            processor = module.processor
+            if processor is None or not hasattr(processor, "_parallel_config"):
+                continue
+            processor._parallel_config = config
+
+        if cp_plan is None and self._cp_plan is None:
+            raise ValueError(
+                "`cp_plan` must be provided either as an argument or set in the model's `_cp_plan` attribute."
+            )
+        cp_plan = cp_plan if cp_plan is not None else self._cp_plan
+        apply_context_parallel(self, config.context_parallel_config, cp_plan)
 
     @classmethod
     def _load_pretrained_model(
