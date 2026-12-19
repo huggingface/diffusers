@@ -201,6 +201,39 @@ class TestIdeogram46Transformer(Ideogram46TransformerTesterConfig, ModelTesterMi
         with pytest.raises(ValueError, match="no `reference_hidden_states`"):
             model(**inputs)
 
+    def test_preprojected_encoder_hidden_states_matches_raw(self):
+        model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
+        inputs = self.get_dummy_inputs()
+        text_seq_len = self._max_text_tokens
+        text_mask = (inputs["indicator"][:, :text_seq_len] == LLM_TOKEN_INDICATOR).to(inputs["hidden_states"].dtype)
+        text_mask = text_mask.unsqueeze(-1)
+        with torch.no_grad():
+            raw = inputs["encoder_hidden_states"][:, :text_seq_len]
+            projected = model.llm_cond_proj(model.llm_cond_norm(raw * text_mask)) * text_mask
+            raw_out = model(**inputs).sample
+            # A shorter conditioning tensor skips the image positions, which are all zeros in `raw`.
+            projected_inputs = {
+                **inputs,
+                "encoder_hidden_states": projected,
+            }
+            projected_out = model(**projected_inputs).sample
+            # A full-sequence pre-projected tensor still masks non-LLM positions internally.
+            full_projected = torch.full(
+                (*inputs["encoder_hidden_states"].shape[:2], model.hidden_size),
+                3.0,
+                dtype=inputs["encoder_hidden_states"].dtype,
+                device=inputs["encoder_hidden_states"].device,
+            )
+            full_projected[:, :text_seq_len] = projected
+            full_projected_inputs = {
+                **inputs,
+                "encoder_hidden_states": full_projected,
+            }
+            full_projected_out = model(**full_projected_inputs).sample
+        assert projected_out.shape == raw_out.shape
+        assert torch.allclose(projected_out, raw_out, atol=1e-5, rtol=1e-5)
+        assert torch.allclose(full_projected_out, raw_out, atol=1e-5, rtol=1e-5)
+
 
 class TestIdeogram46TransformerMemory(Ideogram46TransformerTesterConfig, MemoryTesterMixin):
     """Memory optimization tests for Ideogram 4.6 dev Transformer."""

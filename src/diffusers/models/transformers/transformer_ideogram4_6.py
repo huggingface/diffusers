@@ -414,7 +414,8 @@ class Ideogram46Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, Peft
                 Flow-matching time in `[0, 1]` (0 is pure noise, 1 is clean data).
             encoder_hidden_states (`torch.Tensor` of shape `(batch_size, text_sequence_length, llm_features_dim)`):
                 Per-token text conditioning features. A tensor of the full `sequence_length` is also accepted and
-                non-text positions are masked out internally.
+                non-text positions are masked out internally. Features already projected to the model's
+                `hidden_size` by `llm_cond_norm` and `llm_cond_proj` are also accepted and skip those layers.
             position_ids (`torch.Tensor` of shape `(batch_size, sequence_length, 3)`):
                 `(t, h, w)` coordinates consumed by the multi-axis RoPE.
             segment_ids (`torch.Tensor` of shape `(batch_size, sequence_length)`, *optional*):
@@ -455,6 +456,12 @@ class Ideogram46Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, Peft
         # [text] tokens, with shape (batch_size, text_seq_len, llm_features_dim), so we project just those
         # and pad the result back to `seq_len` before adding it to `hidden_states`.
         text_seq_len = encoder_hidden_states.shape[1]
+        llm_features_dim = encoder_hidden_states.shape[-1]
+        if llm_features_dim not in (self.config.llm_features_dim, self.hidden_size):
+            raise ValueError(
+                f"`encoder_hidden_states` last dim must be {self.config.llm_features_dim} (raw text features) or "
+                f"{self.hidden_size} (projected text features), got {llm_features_dim}."
+            )
         llm_token_mask = (indicator[:, :text_seq_len] == LLM_TOKEN_INDICATOR).to(hidden_states.dtype).unsqueeze(-1)
         output_image_mask = (indicator == OUTPUT_IMAGE_INDICATOR).to(hidden_states.dtype).unsqueeze(-1)
 
@@ -468,8 +475,10 @@ class Ideogram46Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, Peft
             t_cond = t_cond.unsqueeze(1)
         adaln_input = F.silu(self.adaln_proj(t_cond))
 
-        encoder_hidden_states = self.llm_cond_norm(encoder_hidden_states)
-        encoder_hidden_states = self.llm_cond_proj(encoder_hidden_states) * llm_token_mask
+        if llm_features_dim != self.hidden_size:
+            encoder_hidden_states = self.llm_cond_norm(encoder_hidden_states)
+            encoder_hidden_states = self.llm_cond_proj(encoder_hidden_states)
+        encoder_hidden_states = encoder_hidden_states * llm_token_mask
         encoder_hidden_states = F.pad(encoder_hidden_states, (0, 0, 0, seq_len - text_seq_len))
 
         hidden_states = hidden_states + encoder_hidden_states
