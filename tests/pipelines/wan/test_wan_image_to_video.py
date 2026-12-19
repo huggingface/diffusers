@@ -13,6 +13,8 @@
 # limitations under the License.
 
 
+from unittest import mock
+
 import torch
 from PIL import Image
 from transformers import (
@@ -125,6 +127,67 @@ class WanImageToVideoPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestWanImageToVideoPipeline(WanImageToVideoPipelineTesterConfig, PipelineTesterMixin):
+    def test_guidance_uses_float32_predictions(self):
+        vae = AutoencoderKLWan(
+            base_dim=3,
+            z_dim=16,
+            dim_mult=[1, 1, 1, 1],
+            num_res_blocks=1,
+            temperal_downsample=[False, True, True],
+        )
+        shape = (1, 16, 2, 2, 2)
+        conditional = torch.full(shape, 0.9375, dtype=torch.bfloat16)
+        unconditional = torch.full(shape, 0.1, dtype=torch.bfloat16)
+        prompt_embeds = torch.zeros(1, 2, 32, dtype=torch.bfloat16)
+        image = Image.new("RGB", (16, 16))
+        guidance_scale = 5.0
+        prediction = unconditional.float() + guidance_scale * (conditional.float() - unconditional.float())
+
+        for expand_timesteps in (False, True):
+            transformer = WanTransformer3DModel(
+                patch_size=(1, 2, 2),
+                num_attention_heads=2,
+                attention_head_dim=12,
+                in_channels=16 if expand_timesteps else 36,
+                out_channels=16,
+                text_dim=32,
+                ffn_dim=32,
+                num_layers=1,
+            ).to(dtype=torch.bfloat16)
+            scheduler = FlowMatchEulerDiscreteScheduler()
+            pipe = WanImageToVideoPipeline(
+                None,
+                None,
+                vae,
+                scheduler,
+                transformer=transformer,
+                expand_timesteps=expand_timesteps,
+            )
+            latents = torch.zeros(shape, dtype=torch.float32)
+
+            with mock.patch.object(transformer, "forward", side_effect=[(conditional,), (unconditional,)]):
+                observed = pipe(
+                    image=image,
+                    prompt_embeds=prompt_embeds,
+                    negative_prompt_embeds=prompt_embeds,
+                    height=16,
+                    width=16,
+                    num_frames=5,
+                    num_inference_steps=1,
+                    guidance_scale=guidance_scale,
+                    latents=latents.clone(),
+                    output_type="latent",
+                ).frames
+
+            reference_scheduler = FlowMatchEulerDiscreteScheduler.from_config(scheduler.config)
+            reference_scheduler.set_timesteps(1)
+            expected = reference_scheduler.step(prediction, reference_scheduler.timesteps[0], latents).prev_sample
+            assert observed.dtype == torch.float32
+            if expand_timesteps:
+                torch.testing.assert_close(observed[:, :, 1:], expected[:, :, 1:], rtol=0, atol=0)
+            else:
+                torch.testing.assert_close(observed, expected, rtol=0, atol=0)
+
     def test_inference(self):
         # Run on CPU: the expected slice below is CPU-specific.
         pipe = self.get_pipeline()
