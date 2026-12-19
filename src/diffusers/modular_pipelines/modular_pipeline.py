@@ -42,6 +42,7 @@ from ..pipelines.pipeline_loading_utils import (
 from ..utils import (
     TRANSFORMERS_COMPONENT_AUX_FILES,
     PushToHubMixin,
+    deprecate,
     is_accelerate_available,
     is_transformers_available,
     logging,
@@ -1212,7 +1213,6 @@ class SequentialPipelineBlocks(ModularPipelineBlocks):
         combined_outputs = combine_outputs(*named_outputs)
         return combined_outputs
 
-    # YiYi TODO: I think we can remove the outputs property
     @property
     def outputs(self) -> list[str]:
         # return next(reversed(self.sub_blocks.values())).intermediate_outputs
@@ -1694,10 +1694,6 @@ class LoopSequentialPipelineBlocks(ModularPipelineBlocks):
         self._progress_bar_config = kwargs
 
 
-# YiYi TODO:
-# 1. look into the serialization of modular_model_index.json, make sure the items are properly ordered like model_index.json (currently a mess)
-# 2. do we need ConfigSpec? the are basically just key/val kwargs
-# 3. imnprove docstring and potentially add validator for methods where we accept kwargs to be passed to from_pretrained/save_pretrained/load_components()
 class ModularPipeline(ConfigMixin, PushToHubMixin):
     """
     Base class for all Modular pipelines.
@@ -1710,7 +1706,6 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
     hf_device_map = None
     default_blocks_name = None
 
-    # YiYi TODO: add warning for passing multiple ComponentSpec/ConfigSpec with the same name
     def __init__(
         self,
         blocks: ModularPipelineBlocks | None = None,
@@ -1718,6 +1713,7 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         components_manager: ComponentsManager | None = None,
         collection: str | None = None,
         workflow: str | None = None,
+        stage: str | None = None,
         modular_config_dict: dict[str, Any] | None = None,
         config_dict: dict[str, Any] | None = None,
         **kwargs,
@@ -1747,6 +1743,8 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
             workflow: Optional workflow name. If provided, the blocks are pruned to that workflow's execution
                     blocks (see `ModularPipelineBlocks.get_workflow`), so the pipeline only expects — and
                     `load_components()` only loads — the components that workflow uses.
+            stage: Optional stage name, i.e. the name of one of the top-level blocks (e.g. `"text_encoder"`,
+                    `"decode"`). If provided, the pipeline only runs that block. Cannot be combined with `workflow`.
             **kwargs: Additional arguments passed to `load_config()` when loading pretrained configuration.
 
         Examples:
@@ -1798,18 +1796,56 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
 
         if blocks is None:
             blocks_class = None
+            # get the blocks class name from the `_blocks_class_name` field of `modular_model_index.json`
             if modular_config_dict is not None:
                 blocks_class_name = modular_config_dict.get("_blocks_class_name")
+                # A pipeline saved for a stage is rebuilt as that stage.
+                saved_stage = modular_config_dict.get("_stage")
+                # raise an error if the user passes a different stage
+                if stage is not None and saved_stage is not None and stage != saved_stage:
+                    raise ValueError(
+                        f"This pipeline was saved for stage {saved_stage!r}. It cannot be loaded with stage={stage!r}."
+                    )
+                if stage is None:
+                    stage = saved_stage
+
+                # Same for workflow: a pipeline saved for a workflow is rebuilt as that workflow, and passing a
+                # different one raises an error.
+                saved_workflow = modular_config_dict.get("_workflow")
+                if workflow is not None and saved_workflow is not None and workflow != saved_workflow:
+                    raise ValueError(
+                        f"This pipeline was saved for workflow {saved_workflow!r}. It cannot be loaded with "
+                        f"workflow={workflow!r}."
+                    )
+                if workflow is None:
+                    workflow = saved_workflow
             else:
+                # no `modular_model_index.json` (e.g. a repo with only `model_index.json`): use the pipeline's default
+                # blocks
                 blocks_class_name = self.default_blocks_name
+
+            # The blocks cannot be rebuilt from `blocks_class_name` in these 2 cases:
+            # (1) the class cannot be imported from `diffusers`, e.g. a sub-block of a pipeline, or a name that does
+            #     not exist. `is_exported` checks this.
+            # (2) the class is a base class: blocks created with `from_blocks_dict` or `get_workflow` are instances of
+            #     a base class, which has no sub-blocks of its own. `is_base_class` checks this.
+            # In both cases we fall back to the default blocks. This fallback is deprecated.
+            diffusers_module = importlib.import_module("diffusers")
+            is_exported = blocks_class_name is not None and hasattr(diffusers_module, blocks_class_name)
+            is_base_class = blocks_class_name in ("SequentialPipelineBlocks", "LoopSequentialPipelineBlocks")
+            if blocks_class_name is not None and (not is_exported or is_base_class):
+                deprecation_message = (
+                    f"The blocks of this pipeline cannot be rebuilt from the `_blocks_class_name` saved in its "
+                    f"`modular_model_index.json` (`{blocks_class_name}`). Loading the default blocks "
+                    f"`{self.default_blocks_name}` instead. This fallback is deprecated and will raise an error in a "
+                    "future version. To keep loading this pipeline, set `_blocks_class_name` in its "
+                    f"`modular_model_index.json` to `{self.default_blocks_name}`."
+                )
+                deprecate("blocks class fallback", "1.0.0", deprecation_message, standard_warn=False)
+                blocks_class_name = self.default_blocks_name
+
             if blocks_class_name is not None:
-                diffusers_module = importlib.import_module("diffusers")
                 blocks_class = getattr(diffusers_module, blocks_class_name, None)
-                # If the blocks_class is not found or is a base class (e.g. SequentialPipelineBlocks saved by from_blocks_dict) with empty block_classes
-                # fall back to default_blocks_name
-                if blocks_class is None or not blocks_class.block_classes:
-                    blocks_class_name = self.default_blocks_name
-                    blocks_class = getattr(diffusers_module, blocks_class_name)
 
             if blocks_class is None:
                 raise ValueError(
@@ -1817,6 +1853,26 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
                     "pipeline class with a `default_blocks_name`."
                 )
             blocks = blocks_class()
+
+        # update `blocks_class_name`:
+        # - if `blocks` is passed (e.g. with `blocks.init_pipeline()`), get it from `blocks`
+        # - otherwise it is the class name we used to build `blocks` (i.e. the `_blocks_class_name` from
+        #   `modular_model_index.json`, or the default blocks)
+        # Note: we take the name before `stage` or `workflow` select a part of `blocks`, so it is always the full
+        # blocks (e.g. `FluxAutoBlocks` for a pipeline created with `stage="decode"`).
+        blocks_class_name = blocks.__class__.__name__
+
+        # `stage` and `workflow` are either passed, or read from the saved index above
+        if stage is not None and workflow is not None:
+            raise ValueError("`stage` and `workflow` cannot be used together.")
+
+        if stage is not None:
+            if stage not in blocks.sub_blocks:
+                raise ValueError(
+                    f"Stage {stage!r} not found in {blocks.__class__.__name__}. "
+                    f"Available stages: {list(blocks.sub_blocks)}"
+                )
+            blocks = blocks.sub_blocks[stage]
 
         if workflow is not None:
             blocks = blocks.get_workflow(workflow)
@@ -1877,9 +1933,11 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         for name, config_spec in self._config_specs.items():
             default_configs[name] = config_spec.default
         self.register_to_config(**default_configs)
-        self.register_to_config(
-            _blocks_class_name=self._blocks.__class__.__name__ if self._blocks is not None else None
-        )
+        self.register_to_config(_blocks_class_name=blocks_class_name)
+        if stage is not None:
+            self.register_to_config(_stage=stage)
+        if workflow is not None:
+            self.register_to_config(_workflow=workflow)
 
         self._pretrained_model_name_or_path = pretrained_model_name_or_path
 
@@ -1932,6 +1990,7 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         components_manager: ComponentsManager | None = None,
         collection: str | None = None,
         workflow: str | None = None,
+        stage: str | None = None,
         **kwargs,
     ):
         """
@@ -1955,6 +2014,10 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
                 Name of a workflow declared by the pipeline blocks. If provided, the blocks are pruned to that
                 workflow's execution blocks, so the pipeline only expects — and `load_components()` only loads — the
                 components that workflow uses.
+            stage (`str`, optional):
+                Name of a stage, i.e. one of the top-level blocks of the pipeline (e.g. `"text_encoder"`, `"decode"`).
+                If provided, the pipeline only runs that block, and only expects the components it uses. Cannot be
+                combined with `workflow`.
         """
         from ..pipelines.pipeline_loading_utils import _get_pipeline_class
 
@@ -2018,6 +2081,7 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
             components_manager=components_manager,
             collection=collection,
             workflow=workflow,
+            stage=stage,
             modular_config_dict=modular_config_dict,
             config_dict=config_dict,
             **kwargs,
@@ -2071,6 +2135,33 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         """
         overwrite_modular_index = kwargs.pop("overwrite_modular_index", True)
         repo_id = kwargs.pop("repo_id", save_directory.split(os.path.sep)[-1])
+
+        # `from_pretrained` rebuilds the blocks from the `_blocks_class_name` field of `modular_model_index.json`.
+        # We check the field and warn when the reload cannot work, in these 2 cases:
+        # (1) the class cannot be imported directly from `diffusers`, e.g. a sub-block of a pipeline
+        #     (`QwenImage21DecodeStep`). `is_exported` checks this.
+        # (2) the class is a base `SequentialPipelineBlocks` created with `from_blocks_dict`. It cannot be rebuilt
+        #     because the sub-blocks are not saved. `is_base_class` checks this.
+        blocks_class_name = self.config["_blocks_class_name"]
+        is_exported = hasattr(importlib.import_module("diffusers"), blocks_class_name)
+        is_base_class = blocks_class_name in ("SequentialPipelineBlocks", "LoopSequentialPipelineBlocks")
+        # Skip custom blocks (classes defined outside of `diffusers`): they are not rebuilt from `_blocks_class_name`.
+        # Their code is saved in the repo, and `from_pretrained` loads the blocks from that code.
+        is_diffusers_class = self._blocks.__class__.__module__.startswith("diffusers.")
+        if is_diffusers_class and not is_exported:
+            logger.warning(
+                f"`{blocks_class_name}` cannot be imported from `diffusers`, so `ModularPipeline.from_pretrained` "
+                "cannot rebuild the blocks of the saved pipeline. To save a single stage of a pipeline (e.g. the "
+                "decoder), create it with `ModularPipeline.from_pretrained(..., stage=...)`."
+            )
+        if is_diffusers_class and is_base_class:
+            logger.warning(
+                f"The blocks of this pipeline are a `{blocks_class_name}` assembled at runtime (e.g. with "
+                "`get_workflow` or `from_blocks_dict`). Only the class name is saved in `modular_model_index.json`, "
+                "so `ModularPipeline.from_pretrained` cannot rebuild the blocks. To save a workflow of a pipeline, "
+                "create it with `ModularPipeline.from_pretrained(..., workflow=...)`. Otherwise, build the blocks "
+                "again and call `blocks.init_pipeline(save_directory)` to load the saved pipeline."
+            )
 
         if push_to_hub:
             commit_message = kwargs.pop("commit_message", None)
