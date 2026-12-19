@@ -63,12 +63,13 @@ def require_version(requirement: str, hint: str | None = None) -> None:
     ```"""
 
     hint = f"\n{hint}" if hint is not None else ""
+    wanted: list[tuple[str, str]] = []
 
     # non-versioned check
     if re.match(r"^[\w_\-\d]+$", requirement):
         pkg, op, want_ver = requirement, None, None
     else:
-        match = re.findall(r"^([^!=<>\s]+)([\s!=<>]{1,2}.+)", requirement)
+        match = re.findall(r"^([^!=<>\s]+)\s*([!=<>]{1,2}.+)", requirement)
         if not match:
             raise ValueError(
                 "requirement needs to be in the pip package format, .e.g., package_a==1.23, or package_b>=1.23, but"
@@ -76,23 +77,23 @@ def require_version(requirement: str, hint: str | None = None) -> None:
             )
         pkg, want_full = match[0]
         want_range = want_full.split(",")  # there could be multiple requirements
-        wanted = {}
         for w in want_range:
-            match = re.findall(r"^([\s!=<>]{1,2})(.+)", w)
+            match = re.findall(r"^([!=<>]{1,2})\s*(.+)", w.strip())
             if not match:
                 raise ValueError(
                     "requirement needs to be in the pip package format, .e.g., package_a==1.23, or package_b>=1.23,"
                     f" but got {requirement}"
                 )
             op, want_ver = match[0]
-            wanted[op] = want_ver
+            want_ver = want_ver.strip()
             if op not in ops:
                 raise ValueError(f"{requirement}: need one of {list(ops.keys())}, but got {op}")
+            wanted.append((op, want_ver))
 
     # special case
     if pkg == "python":
         got_ver = ".".join([str(x) for x in sys.version_info[:3]])
-        for op, want_ver in wanted.items():
+        for op, want_ver in wanted:
             _compare_versions(op, got_ver, want_ver, requirement, pkg, hint)
         return
 
@@ -106,7 +107,7 @@ def require_version(requirement: str, hint: str | None = None) -> None:
 
     # check that the right version is installed if version number or a range was provided
     if want_ver is not None:
-        for op, want_ver in wanted.items():
+        for op, want_ver in wanted:
             _compare_versions(op, got_ver, want_ver, requirement, pkg, hint)
 
 
