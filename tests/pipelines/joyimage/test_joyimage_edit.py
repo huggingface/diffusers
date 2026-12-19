@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import inspect
 from unittest.mock import patch
 
 import pytest
@@ -115,3 +116,51 @@ class TestJoyImageEditPipeline(JoyImageEditPipelineTesterConfig, PipelineTesterM
 
 class TestJoyImageEditPipelineMemory(JoyImageEditPipelineTesterConfig, MemoryTesterMixin):
     """Memory optimization tests (CPU offload, group offload, layerwise casting) for the JoyImage Edit pipeline."""
+
+
+class TestJoyImageEditPipelineBatching(JoyImageEditPipelineTesterConfig):
+    """Regression tests for #15569 (batched prompts / `num_images_per_prompt > 1`)."""
+
+    def test_reference_images_repeated_per_prompt_and_mask_passed(self):
+        components = self.get_dummy_components()
+        pipe = self.pipeline_class(
+            **{k: v for k, v in components.items() if k in inspect.signature(self.pipeline_class.__init__).parameters}
+        )
+        pipe.set_progress_bar_config(disable=True)
+
+        # Record the reference-image batch handed to the VAE (black image -> mean -1, white -> +1).
+        vae_means = []
+        original_encode = pipe.vae.encode
+
+        def record_encode(x, *args, **kwargs):
+            vae_means.extend(round(v, 2) for v in x.flatten(1).mean(1).tolist())
+            return original_encode(x, *args, **kwargs)
+
+        pipe.vae.encode = record_encode
+
+        # Record the encoder attention mask handed to the transformer.
+        transformer_masks = []
+        handle = pipe.transformer.register_forward_hook(
+            lambda module, args, kwargs, output: transformer_masks.append(kwargs.get("encoder_attention_mask")),
+            with_kwargs=True,
+        )
+        try:
+            pipe(
+                prompt=["make it red", "make it blue"],
+                image=[Image.new("RGB", (32, 32), (0, 0, 0)), Image.new("RGB", (32, 32), (255, 255, 255))],
+                num_images_per_prompt=2,
+                num_inference_steps=1,
+                guidance_scale=1.0,
+                height=32,
+                width=32,
+                output_type="pt",
+                generator=torch.Generator().manual_seed(0),
+            )
+        finally:
+            handle.remove()
+
+        # Prompt order is [p0, p0, p1, p1], so the reference images must be [img0, img0, img1, img1],
+        # not the tiled [img0, img1, img0, img1].
+        assert vae_means == pytest.approx([-1.0, -1.0, 1.0, 1.0], abs=0.01)
+        assert transformer_masks, "transformer was not called"
+        assert all(mask is not None and mask.shape[0] == 4 for mask in transformer_masks)
