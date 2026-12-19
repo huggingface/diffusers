@@ -167,7 +167,7 @@ What happens:
 
 1. Your HF token is picked up (from `--token` or your login) and forwarded into the sandbox as `HF_TOKEN`.
 2. `--pipeline-kwargs` are parsed locally so JSON errors fail fast (no wasted sandbox time).
-3. A dedicated sandbox is created on `--flavor` from `diffusers/diffusers-cli-cuda:latest` by default — a
+3. A dedicated sandbox is created on `--flavor` from `cr.hf.co/diffusers/diffusers-cli-cuda:latest` by default — a
    prebuilt image (`docker/diffusers-cli-cuda/` in this repo, rebuilt nightly) that already ships torch,
    CUDA, `diffusers`, and the rest of the CLI's deps. Any local file paths in `--pipeline-kwargs` are
    uploaded into the sandbox under `/tmp/diffusers-cli/inputs/<run_id>/` via native file transfer (no
