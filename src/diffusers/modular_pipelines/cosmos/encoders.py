@@ -591,8 +591,7 @@ class Cosmos3ActionTextStep(ModularPipelineBlocks):
         action = block_state.action
         block_state.action_mode = action.mode
         block_state.num_frames = action.chunk_size + 1
-        conditioning_clip = [action.image] if action.image is not None else action.video
-        probe = components.video_processor.preprocess_video(conditioning_clip)
+        probe = action._preprocess_video(components.video_processor)
         source_h, source_w = int(probe.shape[-2]), int(probe.shape[-1])
         resolution_key = str(action.resolution_tier)
         block_state.height, block_state.width = VideoProcessor.classify_height_width_bin(
@@ -1080,10 +1079,8 @@ class Cosmos3ActionVisionVaeEncoderStep(ModularPipelineBlocks):
 
         action = block_state.action
         target_frames = action.chunk_size + 1
-        conditioning_clip = [action.image] if action.image is not None else action.video
         vision_tensor, action_image_size, _, _ = components._prepare_action_video_conditioning(
-            conditioning_clip,
-            action.resolution_tier,
+            action,
             target_frames,
             device=device,
             dtype=dtype,
@@ -1092,16 +1089,16 @@ class Cosmos3ActionVisionVaeEncoderStep(ModularPipelineBlocks):
         if action.mode == "forward_dynamics":
             vision_condition_frames = [0]
             action_condition_frame_indexes = list(range(action.chunk_size))
-        elif action.mode == "policy":
+        elif action.mode in {"policy", "policy_droid"}:
             vision_condition_frames = [0]
-            action_condition_frame_indexes = []
+            action_condition_frame_indexes = [0] if action.mode == "policy_droid" else []
         elif action.mode == "inverse_dynamics":
             latent_frames = (target_frames - 1) // int(components.vae.config.scale_factor_temporal) + 1
             vision_condition_frames = list(range(latent_frames))
             action_condition_frame_indexes = []
         else:
             raise ValueError(
-                f"Unsupported action_mode={action.mode!r}; expected one of ['forward_dynamics', 'inverse_dynamics', 'policy']."
+                f"Unsupported action_mode={action.mode!r}; expected one of ['forward_dynamics', 'inverse_dynamics', 'policy', 'policy_droid']."
             )
 
         x0_tokens_vision = components._encode_video(vision_tensor).contiguous().float()
