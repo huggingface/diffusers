@@ -255,12 +255,7 @@ class TestQwenImage21Pipeline(QwenImage21PipelineTesterConfig, PipelineTesterMix
         super().test_encode_prompt_works_in_isolation()
 
     def test_inference_batch_single_identical(self):
-        # The shared test batches prompts of different lengths, so the short ones are padded. `QwenImage21Rope`
-        # walks the joint sequence and lets every non-image token advance the shared frame position, padding
-        # included, which shifts where the image block lands and moves the output by ~1e-3. Batching prompts of
-        # equal length reproduces a single call to within float noise (~3e-7), so this is the padding, not the
-        # batching.
-        super().test_inference_batch_single_identical(expected_max_diff=2e-3)
+        super().test_inference_batch_single_identical(expected_max_diff=1e-4)
 
     def test_prompt_embeds_are_pre_norm(self):
         """
