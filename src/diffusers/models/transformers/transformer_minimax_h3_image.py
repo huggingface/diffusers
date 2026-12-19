@@ -12,12 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from typing import Any
+
 import torch
 import torch.nn as nn
 
 from ...configuration_utils import ConfigMixin, register_to_config
 from ...hooks.tensor_parallel import PackedColwiseParallel
-from ...utils import logging
+from ...utils import deprecate, logging
 from .._modeling_parallel import ContextParallelInput, ContextParallelOutput
 from ..attention import AttentionMixin, AttentionModuleMixin, FeedForward
 from ..attention_dispatch import dispatch_attention_fn
@@ -175,9 +177,6 @@ class MiniMaxH3ImageAttnProcessor:
             query = _apply_rotary_emb(query, *rotary_emb)
             key = _apply_rotary_emb(key, *rotary_emb)
 
-        # MiniMax-H3 packs one request into a single attention document, so the model passes no mask and every
-        # attention backend stays available; `attention_mask` is here because it is the processor signature every
-        # other one in diffusers has, and a custom processor may need it.
         hidden_states = dispatch_attention_fn(
             query,
             key,
@@ -229,8 +228,15 @@ class MiniMaxH3ImageAttention(nn.Module, AttentionModuleMixin):
         hidden_states: torch.Tensor,
         rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
         attention_mask: torch.Tensor | None = None,
+        *,
+        attention_kwargs: dict[str, Any] | None = None,
     ) -> torch.Tensor:
-        return self.processor(self, hidden_states, rotary_emb, attention_mask)
+        if attention_mask is not None:
+            deprecate("attention_mask", "1.0.0", "Pass `attention_mask` in `attention_kwargs` instead.")
+        if attention_kwargs is not None:
+            attention_kwargs = attention_kwargs.copy()
+            attention_mask = attention_kwargs.pop("attention_mask", attention_mask)
+        return self.processor(self, hidden_states, rotary_emb, attention_mask, **(attention_kwargs or {}))
 
 
 # Copied from diffusers.models.transformers.transformer_minimax_h3.MiniMaxH3TokenRefinerBlock with MiniMaxH3->MiniMaxH3Image
@@ -340,7 +346,12 @@ class MiniMaxH3ImageTransformerBlock(nn.Module):
         adaln_indices: torch.Tensor,
         rotary_emb: tuple[torch.Tensor, torch.Tensor],
         attention_mask: torch.Tensor | None = None,
+        attention_kwargs: dict[str, Any] | None = None,
     ) -> torch.Tensor:
+        if attention_mask is not None:
+            deprecate("attention_mask", "1.0.0", "Pass `attention_mask` in `attention_kwargs` instead.")
+            attention_kwargs = {"attention_mask": attention_mask, **(attention_kwargs or {})}
+
         shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.adaln_proj(temb)
 
         residual = hidden_states
@@ -348,7 +359,7 @@ class MiniMaxH3ImageTransformerBlock(nn.Module):
         norm_hidden_states = norm_hidden_states * (
             1.0 + scale_msa.index_select(0, adaln_indices)
         ) + shift_msa.index_select(0, adaln_indices)
-        attn_output = self.attn(norm_hidden_states, rotary_emb, attention_mask)
+        attn_output = self.attn(norm_hidden_states, rotary_emb, attention_kwargs=attention_kwargs)
         hidden_states = residual + gate_msa.index_select(0, adaln_indices) * attn_output
 
         residual = hidden_states
@@ -554,6 +565,8 @@ class MiniMaxH3ImageTransformer2DModel(ModelMixin, ConfigMixin, AttentionMixin):
         text_indices: torch.Tensor,
         pdd_step_index: int,
         return_dict: bool = True,
+        *,
+        attention_kwargs: dict[str, Any] | None = None,
     ) -> Transformer2DModelOutput | tuple[torch.Tensor]:
         r"""
         Args:
@@ -579,6 +592,9 @@ class MiniMaxH3ImageTransformer2DModel(ModelMixin, ConfigMixin, AttentionMixin):
                 The sampling step, which selects the output head.
             return_dict (`bool`, defaults to `True`):
                 Whether to return a [`~models.modeling_outputs.Transformer2DModelOutput`] instead of a plain tuple.
+            attention_kwargs (`dict`, *optional*):
+                Arguments for the packed-sequence attention processors. The default processor accepts `attention_mask`,
+                a boolean key-padding mask of shape `(batch_size, 1, 1, seq_len)` with `True` for valid rows.
 
         Returns:
             [`~models.modeling_outputs.Transformer2DModelOutput`] or `tuple`:
@@ -619,10 +635,12 @@ class MiniMaxH3ImageTransformer2DModel(ModelMixin, ConfigMixin, AttentionMixin):
         for block in self.transformer_blocks:
             if torch.is_grad_enabled() and self.gradient_checkpointing:
                 hidden_states = self._gradient_checkpointing_func(
-                    block, hidden_states, temb, adaln_indices, rotary_emb
+                    block, hidden_states, temb, adaln_indices, rotary_emb, None, attention_kwargs
                 )
             else:
-                hidden_states = block(hidden_states, temb, adaln_indices, rotary_emb)
+                hidden_states = block(
+                    hidden_states, temb, adaln_indices, rotary_emb, attention_kwargs=attention_kwargs
+                )
 
         # 4. The head of this step runs over every row, then the image rows are selected. The heads are float32 while
         # the block stack runs in the requested `torch_dtype`; align the activation with their parameter dtype.
