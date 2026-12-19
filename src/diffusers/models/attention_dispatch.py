@@ -35,6 +35,7 @@ from huggingface_hub.constants import HF_HUB_OFFLINE
 
 from .. import __version__
 from ..utils import (
+    deprecate,
     get_logger,
     is_comfy_kitchen_available,
     is_comfy_kitchen_version,
@@ -262,6 +263,21 @@ class AttentionBackendName(str, Enum):
     COMFY_KITCHEN_INT8 = "comfy_kitchen_int8"
 
 
+_DEPRECATED_ATTENTION_BACKENDS = {
+    AttentionBackendName.FLASH: AttentionBackendName.FLASH_HUB,
+    AttentionBackendName.FLASH_VARLEN: AttentionBackendName.FLASH_VARLEN_HUB,
+    AttentionBackendName._FLASH_3: AttentionBackendName._FLASH_3_HUB,
+    AttentionBackendName._FLASH_VARLEN_3: AttentionBackendName._FLASH_3_VARLEN_HUB,
+    AttentionBackendName.SAGE: AttentionBackendName.SAGE_HUB,
+}
+
+
+@functools.lru_cache(maxsize=None)
+def _warn_deprecated_attention_backend(backend: AttentionBackendName) -> None:
+    replacement = _DEPRECATED_ATTENTION_BACKENDS[backend]
+    deprecate(backend.value, "1.0.0", f"Please use the `{replacement.value}` attention backend instead.", stacklevel=3)
+
+
 class _AttentionBackendRegistry:
     _backends = {}
     _constraints = {}
@@ -430,6 +446,9 @@ def dispatch_attention_fn(
         backend_name = backend if isinstance(backend, AttentionBackendName) else AttentionBackendName(backend)
         backend_fn = _AttentionBackendRegistry._backends.get(backend_name)
 
+    if backend_name in _DEPRECATED_ATTENTION_BACKENDS and not torch.compiler.is_compiling():
+        _warn_deprecated_attention_backend(backend_name)
+
     kwargs = {
         "query": query,
         "key": key,
@@ -542,6 +561,9 @@ def _check_shape(
 
 
 def _check_attention_backend_requirements(backend: AttentionBackendName) -> None:
+    if backend in _DEPRECATED_ATTENTION_BACKENDS:
+        _warn_deprecated_attention_backend(backend)
+
     if backend in [AttentionBackendName.FLASH, AttentionBackendName.FLASH_VARLEN]:
         if not _CAN_USE_FLASH_ATTN:
             raise RuntimeError(
