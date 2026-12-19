@@ -36,6 +36,7 @@ from diffusers.pipelines.controlnet.pipeline_controlnet import MultiControlNetMo
 from diffusers.utils.torch_utils import randn_tensor
 
 from ...testing_utils import (
+    Expectations,
     assert_tensors_close,
     backend_empty_cache,
     enable_full_determinism,
@@ -753,6 +754,7 @@ class TestControlNetSDXLPipelineSlow:
         pipe = StableDiffusionXLControlNetPipeline.from_pretrained(
             "stabilityai/stable-diffusion-xl-base-1.0", controlnet=controlnet
         )
+        pipe.text_encoder_2.to(dtype=pipe.unet.dtype)
         pipe.enable_sequential_cpu_offload(device=torch_device)
         pipe.set_progress_bar_config(disable=None)
 
@@ -776,6 +778,7 @@ class TestControlNetSDXLPipelineSlow:
         pipe = StableDiffusionXLControlNetPipeline.from_pretrained(
             "stabilityai/stable-diffusion-xl-base-1.0", controlnet=controlnet
         )
+        pipe.text_encoder_2.to(dtype=pipe.unet.dtype)
         pipe.enable_sequential_cpu_offload(device=torch_device)
         pipe.set_progress_bar_config(disable=None)
 
@@ -790,8 +793,13 @@ class TestControlNetSDXLPipelineSlow:
         assert images[0].shape == (512, 512, 3)
 
         original_image = images[0, -3:, -3:, -1].flatten()
-        expected_image = np.array([0.4399, 0.5112, 0.5478, 0.4314, 0.472, 0.4823, 0.4647, 0.4957, 0.4853])
-        assert np.allclose(original_image, expected_image, atol=1e-04)
+        expected_images = Expectations(
+            {
+                (None, None): np.array([0.4399, 0.5112, 0.5478, 0.4314, 0.472, 0.4823, 0.4647, 0.4957, 0.4853]),
+                ("xpu", 5): np.array([0.4399, 0.5114, 0.5480, 0.4314, 0.4721, 0.4824, 0.4647, 0.4957, 0.4853]),
+            }
+        )
+        assert np.allclose(original_image, expected_images.get_expectation(), atol=1e-4)
 
 
 class StableDiffusionSSD1BControlNetPipelineTesterConfig(StableDiffusionXLControlNetPipelineTesterConfig):

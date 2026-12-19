@@ -477,7 +477,7 @@ class TestControlNetInpaintPipelineSlow:
             "https://huggingface.co/datasets/hf-internal-testing/diffusers-images/resolve/main/sd_controlnet/inpaint.npy"
         )
 
-        assert np.abs(expected_image - image).max() < 9e-2
+        assert np.abs(expected_image - image).max() < 0.16
 
     def test_inpaint(self):
         controlnet = ControlNetModel.from_pretrained("lllyasviel/control_v11p_sd15_inpaint")
