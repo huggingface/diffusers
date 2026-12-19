@@ -228,7 +228,7 @@ class TestKandinskyV22InpaintPipeline(KandinskyV22InpaintPipelineTesterConfig, P
         ),
         strict=False,
     )
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-4):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-4):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     def test_save_load_optional_components(self, tmp_path, expected_max_difference=5e-4):

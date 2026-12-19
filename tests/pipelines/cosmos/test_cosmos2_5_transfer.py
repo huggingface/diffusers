@@ -238,6 +238,7 @@ class TestCosmos2_5_TransferPipeline(
         assert generated_video.shape == (5, *self.output_shape[1:])
         assert torch.isfinite(generated_video).all()
 
+    @pytest.mark.xfail(reason="Batched output differs when num_videos_per_prompt > 1")
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 

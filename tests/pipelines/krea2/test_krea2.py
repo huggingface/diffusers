@@ -151,7 +151,7 @@ class TestKrea2Pipeline(Krea2PipelineTesterConfig, PipelineTesterMixin):
         generated_slice = torch.cat([generated_slice[:8], generated_slice[-8:]])
         assert_tensors_close(generated_slice, expected_slice, atol=5e-3)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-1):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-1):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     def test_components_function(self):

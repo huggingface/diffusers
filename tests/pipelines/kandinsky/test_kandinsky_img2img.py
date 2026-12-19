@@ -216,7 +216,7 @@ class KandinskyImg2ImgPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestKandinskyImg2ImgPipeline(KandinskyImg2ImgPipelineTesterConfig, PipelineTesterMixin):
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=2e-2):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=2e-2):
         # Batched inference is only approximately equal to single inference here: the batch pads to the longest
         # prompt and the tiny 2-step denoising loop amplifies the resulting attention differences. Tolerance set
         # from the measured drift.

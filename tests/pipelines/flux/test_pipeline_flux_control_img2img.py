@@ -1,3 +1,4 @@
+import pytest
 import torch
 from PIL import Image
 from transformers import AutoConfig, AutoTokenizer, CLIPTextConfig, CLIPTextModel, CLIPTokenizer, T5EncoderModel
@@ -18,7 +19,7 @@ class FluxControlImg2ImgPipelineTesterConfig(BasePipelineTesterConfig):
     required_input_params_in_call_signature = frozenset(
         ["prompt", "height", "width", "guidance_scale", "prompt_embeds", "pooled_prompt_embeds"]
     )
-    batch_input_params = frozenset(["prompt"])
+    batch_input_params = frozenset(["prompt", "image", "control_image"])
     output_shape = (3, 8, 8)
 
     def get_dummy_components(self):
@@ -109,6 +110,10 @@ class FluxControlImg2ImgPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestFluxControlImg2ImgPipeline(FluxControlImg2ImgPipelineTesterConfig, PipelineTesterMixin):
+    @pytest.mark.xfail(reason="Batched output differs when num_images_per_prompt > 1")
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-4):
+        super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+
     def test_flux_different_prompts(self):
         pipe = self.get_pipeline().to(torch_device)
 

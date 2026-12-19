@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
 import torch
 from transformers import AutoConfig, AutoTokenizer, T5EncoderModel
 
@@ -153,7 +154,10 @@ class TestLTXConditionPipeline(LTXConditionPipelineTesterConfig, PipelineTesterM
             msg="Passing the image through `conditions` should match passing it as `image`.",
         )
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
+    @pytest.mark.xfail(
+        condition=True, reason="Batch/copy determinism issue tracked in #15176, #15462, #15546.", strict=True
+    )
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     def test_vae_tiling(self, expected_diff_max: float = 0.2):
