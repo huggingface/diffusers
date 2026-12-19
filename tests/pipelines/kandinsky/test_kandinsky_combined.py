@@ -246,3 +246,60 @@ class TestKandinskyInpaintCombinedPipelineMemory(KandinskyInpaintCombinedPipelin
     @pytest.mark.skip(DEVICE_MAP_SKIP_REASON)
     def test_pipeline_with_accelerator_device_map(self):
         pass
+
+
+class _PairingCheckPrior:
+    """Stub prior returning image embeddings that record which prompt produced them, expanded with
+    `repeat_interleave` exactly like `KandinskyPriorPipeline` (order [A, A, B, B])."""
+
+    def __call__(self, prompt, num_images_per_prompt=1, **kwargs):
+        prompt = [prompt] if isinstance(prompt, str) else list(prompt)
+        ids = torch.arange(len(prompt)).repeat_interleave(num_images_per_prompt).float()
+        return ids[:, None], -ids[:, None]
+
+
+class _PairingCheckDecoder:
+    """Stub decoder recording the prompt list, image embeddings and extra kwargs it is called with."""
+
+    def __init__(self):
+        self.seen_prompts = None
+        self.seen_embed_prompt_ids = None
+        self.seen_kwargs = None
+
+    def __call__(self, prompt, image_embeds, **kwargs):
+        self.seen_prompts = list(prompt)
+        self.seen_embed_prompt_ids = [int(e) for e in image_embeds[:, 0].tolist()]
+        self.seen_kwargs = kwargs
+        return None
+
+
+def _run_combined_pipeline_with_stubs(pipeline_class, **kwargs):
+    prior = _PairingCheckPrior()
+    decoder = _PairingCheckDecoder()
+    pipe = object.__new__(pipeline_class)
+    pipe.__dict__.update(prior_pipe=prior, decoder_pipe=decoder, maybe_free_model_hooks=lambda: None)
+    pipeline_class.__call__(pipe, prompt=["cat", "dog"], num_images_per_prompt=2, **kwargs)
+    return decoder
+
+
+def test_kandinsky_combined_pairs_each_prompt_with_its_own_image_embeds():
+    decoder = _run_combined_pipeline_with_stubs(KandinskyCombinedPipeline)
+    assert decoder.seen_prompts == ["cat", "cat", "dog", "dog"]
+    assert decoder.seen_embed_prompt_ids == [0, 0, 1, 1]
+
+
+def test_kandinsky_img2img_combined_pairs_each_prompt_and_image_with_its_own_image_embeds():
+    decoder = _run_combined_pipeline_with_stubs(KandinskyImg2ImgCombinedPipeline, image=["img_cat", "img_dog"])
+    assert decoder.seen_prompts == ["cat", "cat", "dog", "dog"]
+    assert decoder.seen_embed_prompt_ids == [0, 0, 1, 1]
+    assert decoder.seen_kwargs["image"] == ["img_cat", "img_cat", "img_dog", "img_dog"]
+
+
+def test_kandinsky_inpaint_combined_pairs_each_prompt_image_and_mask_with_its_own_image_embeds():
+    decoder = _run_combined_pipeline_with_stubs(
+        KandinskyInpaintCombinedPipeline, image=["img_cat", "img_dog"], mask_image=["mask_cat", "mask_dog"]
+    )
+    assert decoder.seen_prompts == ["cat", "cat", "dog", "dog"]
+    assert decoder.seen_embed_prompt_ids == [0, 0, 1, 1]
+    assert decoder.seen_kwargs["image"] == ["img_cat", "img_cat", "img_dog", "img_dog"]
+    assert decoder.seen_kwargs["mask_image"] == ["mask_cat", "mask_cat", "mask_dog", "mask_dog"]
