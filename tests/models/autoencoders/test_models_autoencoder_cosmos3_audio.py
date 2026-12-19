@@ -108,6 +108,20 @@ def test_cosmos3_audio_tokenizer_encode_decode_forward_shapes():
     assert tuple_output[0].shape == (2, 2, 16)
 
 
+def test_cosmos3_audio_tokenizer_normalizes_each_clip_independently():
+    torch.manual_seed(0)
+    model = Cosmos3AVAEAudioTokenizer(**Cosmos3AVAEAudioTokenizerTesterConfig().get_init_dict()).eval()
+    loud_clip = torch.linspace(-1.0, 1.0, 32).reshape(1, 2, 16)
+    quiet_clip = loud_clip * 0.01
+
+    with torch.no_grad():
+        alone = model.encode(quiet_clip).latent_dist
+        batched = model.encode(torch.cat([quiet_clip, loud_clip])).latent_dist
+
+    torch.testing.assert_close(batched.mean[:1], alone.mean)
+    torch.testing.assert_close(batched.scale[:1], alone.scale)
+
+
 def test_cosmos3_audio_tokenizer_encode_tuple_and_seeded_sample():
     torch.manual_seed(0)
     model = Cosmos3AVAEAudioTokenizer(**Cosmos3AVAEAudioTokenizerTesterConfig().get_init_dict()).eval()
