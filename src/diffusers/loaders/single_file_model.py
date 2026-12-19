@@ -43,6 +43,7 @@ from .single_file_utils import (
     convert_flux_transformer_checkpoint_to_diffusers,
     convert_hidream_transformer_to_diffusers,
     convert_hunyuan_video_transformer_to_diffusers,
+    convert_ideogram4_6_transformer_checkpoint_to_diffusers,
     convert_krea2_transformer_checkpoint_to_diffusers,
     convert_ldm_unet_checkpoint,
     convert_ldm_vae_checkpoint,
@@ -203,6 +204,10 @@ SINGLE_FILE_LOADABLE_CLASSES = {
     },
     "Krea2Transformer2DModel": {
         "checkpoint_mapping_fn": convert_krea2_transformer_checkpoint_to_diffusers,
+        "default_subfolder": "transformer",
+    },
+    "Ideogram46Transformer2DModel": {
+        "checkpoint_mapping_fn": convert_ideogram4_6_transformer_checkpoint_to_diffusers,
         "default_subfolder": "transformer",
     },
     "Flux2Transformer2DModel": {
@@ -501,8 +506,8 @@ class FromOriginalModelMixin:
         model_state_dict = model.state_dict()
 
         # Check if `_keep_in_fp32_modules` is not None
-        use_keep_in_fp32_modules = (cls._keep_in_fp32_modules is not None) and (
-            (torch_dtype == torch.float16) or hasattr(hf_quantizer, "use_keep_in_fp32_modules")
+        use_keep_in_fp32_modules = cls._keep_in_fp32_modules is not None and (
+            hf_quantizer is None or getattr(hf_quantizer, "use_keep_in_fp32_modules", False)
         )
         if use_keep_in_fp32_modules:
             keep_in_fp32_modules = cls._keep_in_fp32_modules
@@ -562,6 +567,12 @@ class FromOriginalModelMixin:
             empty_device_cache()
         else:
             _, unexpected_keys = model.load_state_dict(diffusers_format_checkpoint, strict=False)
+            if torch_dtype is not None:
+                for name, tensor in model.state_dict(keep_vars=True).items():
+                    if torch.is_floating_point(tensor) and not any(
+                        module in name.split(".") for module in keep_in_fp32_modules
+                    ):
+                        tensor.data = tensor.data.to(torch_dtype)
 
         if model._keys_to_ignore_on_load_unexpected is not None:
             for pat in model._keys_to_ignore_on_load_unexpected:
@@ -575,9 +586,6 @@ class FromOriginalModelMixin:
         if hf_quantizer is not None:
             hf_quantizer.postprocess_model(model)
             model.hf_quantizer = hf_quantizer
-
-        if torch_dtype is not None and hf_quantizer is None:
-            model.to(torch_dtype)
 
         model.eval()
 

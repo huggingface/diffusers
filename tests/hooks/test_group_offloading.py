@@ -378,6 +378,7 @@ class TestGroupOffload:
                 onload_device=torch.device("cpu"), offload_type="leaf_level", use_stream=True
             )
 
+    @pytest.mark.skipif(hasattr(torch.mps, "Stream"), reason="This PyTorch build exposes MPS streams.")
     def test_error_raised_if_streams_used_and_backend_has_no_streams(self):
         with pytest.raises(ValueError, match="backend implements streams, got `mps`"):
             self.model.enable_group_offload(
@@ -691,8 +692,9 @@ class TestConditionalModuleGroupOffload(TestGroupOffload):
 
     @pytest.mark.parametrize("offload_type", ["leaf_level", "block_level"])
     @pytest.mark.skipif(
-        torch.device(torch_device).type not in ["cuda", "xpu"],
-        reason="Test requires a CUDA or XPU device.",
+        torch.device(torch_device).type not in {"cuda", "xpu", "mps"}
+        or not hasattr(torch.get_device_module(torch_device), "Stream"),
+        reason="Test requires a CUDA, XPU, or MPS device with stream support.",
     )
     def test_conditional_modules_with_stream(self, offload_type: str):
         """Regression test: conditionally-executed modules must not cause device mismatch when using streams.
