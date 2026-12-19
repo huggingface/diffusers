@@ -40,6 +40,7 @@ from ..testing_utils import (
     is_context_parallel,
     is_kernels_available,
     is_torch_compile,
+    require_kernels_version_greater_or_equal,
     require_torch_accelerator,
     require_torch_multi_accelerator,
     torch_device,
@@ -198,23 +199,26 @@ class TestContextParallelAttentionBackward:
 
 @is_attention
 class TestAttentionModuleSetAttentionBackend:
-    @pytest.mark.skipif(not is_kernels_available(), reason="`kernels` is not available.")
-    def test_hub_kernel_is_loaded(self, monkeypatch):
+    @pytest.mark.parametrize(
+        "backend, function_attr", [("sage_hub", "sageattn"), ("sage_varlen_hub", "sageattn_varlen")]
+    )
+    @require_kernels_version_greater_or_equal("0.14.0")
+    def test_hub_kernel_is_loaded(self, monkeypatch, backend, function_attr):
         import kernels
 
         def fake_sageattn(*args, **kwargs):
             raise NotImplementedError
 
-        fake_kernel = types.SimpleNamespace(__name__="fake_sage_attention", sageattn=fake_sageattn)
+        fake_kernel = types.SimpleNamespace(__name__="fake_sage_attention", **{function_attr: fake_sageattn})
         monkeypatch.setattr(kernels, "get_kernel", lambda *args, **kwargs: fake_kernel)
         monkeypatch.setattr(attention_dispatch, "DIFFUSERS_TRUST_REMOTE_KERNELS", True)
-        config = attention_dispatch._HUB_KERNELS_REGISTRY[AttentionBackendName.SAGE_HUB]
+        config = _HUB_KERNELS_REGISTRY[backend]
         monkeypatch.setattr(config, "kernel_fn", None)
 
         attn = FluxAttention(query_dim=8, heads=2, dim_head=4)
-        attn.set_attention_backend("sage_hub")
+        attn.set_attention_backend(backend)
 
-        assert attn.processor._attention_backend == AttentionBackendName.SAGE_HUB
+        assert attn.processor._attention_backend == backend
         assert config.kernel_fn is fake_sageattn
 
     def test_backend_requirements_are_checked(self, monkeypatch):
@@ -229,6 +233,28 @@ class TestAttentionModuleSetAttentionBackend:
             attn.set_attention_backend("sage_hub")
 
         assert attn.processor._attention_backend is None
+
+
+@is_attention
+def test_sage_varlen_hub_packs_masked_tokens(monkeypatch):
+    query = torch.randn(2, 3, 2, 8)
+    key, value = torch.randn(2, 2, 4, 2, 8)
+    mask = torch.tensor([[True, False, True, False], [False, True, True, True]])
+
+    def sageattn_varlen(q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, is_causal, sm_scale):
+        assert cu_seqlens_q.tolist() == [0, 3, 6]
+        assert cu_seqlens_k.tolist() == [0, 2, 5]
+        assert max_seqlen_q == max_seqlen_k == 3
+        assert not is_causal
+        assert sm_scale == 0.5
+        torch.testing.assert_close(k, key[mask])
+        torch.testing.assert_close(v, value[mask])
+        return q
+
+    backend = AttentionBackendName.SAGE_VARLEN_HUB
+    monkeypatch.setattr(_HUB_KERNELS_REGISTRY[backend], "kernel_fn", sageattn_varlen)
+    out = _AttentionBackendRegistry._backends[backend](query, key, value, attn_mask=mask[:, None, None, :], scale=0.5)
+    torch.testing.assert_close(out, query)
 
 
 @is_attention

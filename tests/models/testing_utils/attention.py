@@ -23,7 +23,7 @@ import torch
 from diffusers.models.attention import AttentionMixin, AttentionModuleMixin
 from diffusers.models.attention_dispatch import AttentionBackendName, _AttentionBackendRegistry, attention_backend
 from diffusers.models.attention_processor import Attention, AttnProcessor
-from diffusers.utils import is_comfy_kitchen_available, is_kernels_available, is_torch_version
+from diffusers.utils import is_comfy_kitchen_available, is_kernels_available, is_kernels_version, is_torch_version
 from diffusers.utils.constants import DIFFUSERS_TRUST_REMOTE_KERNELS
 
 from ...testing_utils import assert_tensors_close, backend_empty_cache, is_attention, is_torch_compile, torch_device
@@ -119,20 +119,21 @@ _PARAM_FLASH_3_VARLEN_HUB = pytest.param(
     ],
 )
 
-_PARAM_SAGE_HUB = pytest.param(
-    AttentionBackendName.SAGE_HUB,
-    id="sage_hub",
-    marks=[
-        pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for sage_hub backend."),
-        pytest.mark.skipif(
-            not is_kernels_available(),
-            reason="`kernels` package is required for sage_hub backend. Install with `pip install kernels`.",
-        ),
-        pytest.mark.skipif(
-            not DIFFUSERS_TRUST_REMOTE_KERNELS,
-            reason="`DIFFUSERS_TRUST_REMOTE_KERNELS=true` is required for the sage_hub backend.",
-        ),
-    ],
+_SAGE_HUB_MARKS = [
+    pytest.mark.skipif(not _CUDA_AVAILABLE, reason="CUDA is required for SageAttention Hub backends."),
+    pytest.mark.skipif(
+        not is_kernels_version(">=", "0.14.0"),
+        reason="`kernels>=0.14.0` is required for SageAttention Hub backends.",
+    ),
+    pytest.mark.skipif(
+        not DIFFUSERS_TRUST_REMOTE_KERNELS,
+        reason="`DIFFUSERS_TRUST_REMOTE_KERNELS=true` is required for SageAttention Hub backends.",
+    ),
+]
+
+_PARAM_SAGE_HUB = pytest.param(AttentionBackendName.SAGE_HUB, id="sage_hub", marks=_SAGE_HUB_MARKS)
+_PARAM_SAGE_VARLEN_HUB = pytest.param(
+    AttentionBackendName.SAGE_VARLEN_HUB, id="sage_varlen_hub", marks=_SAGE_HUB_MARKS
 )
 
 _PARAM_SAGE_BLACKWELL_HUB = pytest.param(
@@ -185,6 +186,7 @@ _ALL_BACKEND_PARAMS = [
     _PARAM_FLASH_VARLEN_HUB,
     _PARAM_FLASH_3_VARLEN_HUB,
     _PARAM_SAGE_HUB,
+    _PARAM_SAGE_VARLEN_HUB,
     _PARAM_SAGE_BLACKWELL_HUB,
     _PARAM_AITER_SAGE_HUB,
     _PARAM_COMFY_KITCHEN_INT8,
@@ -198,7 +200,11 @@ _NON_DETERMINISTIC_BACKENDS = {AttentionBackendName._NATIVE_CUDNN}
 # capability on every call (`torch.cuda.device_count()` returns a non-Tensor, which Dynamo
 # rejects) and its arch-specific paths reach a Triton quantizer and torch ops that have no
 # registered fake implementations.
-_NO_FULLGRAPH_COMPILE_BACKENDS = {AttentionBackendName.SAGE_HUB, AttentionBackendName.SAGE_BLACKWELL_HUB}
+_NO_FULLGRAPH_COMPILE_BACKENDS = {
+    AttentionBackendName.SAGE_HUB,
+    AttentionBackendName.SAGE_VARLEN_HUB,
+    AttentionBackendName.SAGE_BLACKWELL_HUB,
+}
 
 
 def _skip_if_backend_requires_nondeterminism(backend):
