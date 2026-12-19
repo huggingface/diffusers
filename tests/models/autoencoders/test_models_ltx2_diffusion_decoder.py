@@ -95,6 +95,20 @@ class TestLTX2VideoDiffusionDecoderModel(LTX2VideoDiffusionDecoderModelTesterCon
     def test_model_parallelism(self, base_model_output, tmp_path, atol=1e-5, rtol=0):
         pass
 
+    def test_neighborhood_block_mask_matches_eager(self):
+        """Compiled `_neighborhood_block_mask` on accelerators must match eager CPU `BlockMask` bit for bit."""
+        device = torch.device(torch_device)
+        num_frames, height, width = 4, 8, 8
+        kernel_size = (3, 3, 3)
+
+        actual = ltx2_diffusion_decoder._neighborhood_block_mask(num_frames, height, width, kernel_size, device)
+        expected = ltx2_diffusion_decoder._neighborhood_block_mask(
+            num_frames, height, width, kernel_size, torch.device("cpu")
+        )
+        assert actual.shape == (1, 1, num_frames * height * width, num_frames * height * width)
+        assert torch.equal(actual.kv_indices.cpu(), expected.kv_indices)
+        assert torch.equal(actual.kv_num_blocks.cpu(), expected.kv_num_blocks)
+
 
 class TestLTX2VideoDiffusionDecoderModelSwiGLUTiling(LTX2VideoDiffusionDecoderModelTesterConfig):
     """The SwiGLU evaluates in token tiles to bound decode memory; that must not change the result."""
