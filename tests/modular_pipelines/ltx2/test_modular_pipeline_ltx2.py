@@ -14,6 +14,7 @@
 # limitations under the License.
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import PIL.Image
@@ -22,9 +23,12 @@ import torch
 
 from diffusers import LTX2Guidance, ModularPipeline
 from diffusers.modular_pipelines import ComponentSpec, LTX2AutoBlocks, LTX2ModularPipeline
+from diffusers.modular_pipelines.ltx2.encoders import _get_gemma_prompt_embeds
 from diffusers.pipelines.ltx2.pipeline_ltx2_condition import LTX2VideoCondition
 from diffusers.pipelines.ltx2.pipeline_ltx2_ic_lora import LTX2ReferenceCondition
 
+from ...pipelines.ltx2.test_ltx2 import _TokenizerWithoutBos
+from ...testing_utils import assert_tensors_close
 from ..testing_utils import (
     BaseModularPipelineTesterConfig,
     ModularLoadingTesterMixin,
@@ -159,6 +163,24 @@ class TestLTX2Text2VideoModularPipelineFast(
         assert audio.shape[0] == 1
         assert audio.shape[1] == pipe.vocoder.config.out_channels
         assert torch.isnan(audio).sum() == 0
+
+    def test_prompt_embeds_do_not_depend_on_whether_the_tokenizer_adds_bos(self):
+        pipe = self.get_pipeline().to("cpu")
+        prompts = ["a robot dancing", "a cat"]
+        expected, expected_mask = _get_gemma_prompt_embeds(
+            pipe, prompts, max_sequence_length=16, device="cpu", dtype=torch.float32
+        )
+
+        # A tokenizer that does not add <bos> itself (Gemma 4) must give the same embeddings, and a prompt that
+        # already starts with <bos> must not get a second one.
+        components = SimpleNamespace(tokenizer=_TokenizerWithoutBos(pipe.tokenizer), text_encoder=pipe.text_encoder)
+        assert components.tokenizer("a robot").input_ids[:1] != [components.tokenizer.bos_token_id]
+        embeds, mask = _get_gemma_prompt_embeds(
+            components, ["a robot dancing", "<bos>a cat"], max_sequence_length=16, device="cpu", dtype=torch.float32
+        )
+
+        assert torch.equal(mask, expected_mask)
+        assert_tensors_close(embeds, expected, atol=1e-6, rtol=1e-6)
 
     def test_auto_duration_predicts_a_grid_valid_frame_count(self):
         pipe = self.get_pipeline().to("cpu")
