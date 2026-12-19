@@ -893,6 +893,9 @@ class InpaintProcessor(ConfigMixin):
     ) -> tuple[torch.Tensor, torch.Tensor | None, dict[str, Any]]:
         """
         Preprocess the image and mask.
+
+        `height` and `width` are optional. Omitted dimensions are inferred from `image` before
+        `padding_mask_crop` is applied, matching `VaeImageProcessor.preprocess`.
         """
         if mask is None and padding_mask_crop is not None:
             raise ValueError("mask must be provided if padding_mask_crop is provided")
@@ -908,6 +911,11 @@ class InpaintProcessor(ConfigMixin):
             return processed_image, None, postprocessing_kwargs
 
         if padding_mask_crop is not None:
+            # get_crop_region divides width by height. Resolve omitted dimensions first, using the
+            # same inference as VaeImageProcessor.preprocess, and resize to that processing size.
+            if height is None or width is None:
+                size_image = image[0] if isinstance(image, list) else image
+                height, width = self._image_processor.get_default_height_width(size_image, height, width)
             crops_coords = self._image_processor.get_crop_region(mask, width, height, pad=padding_mask_crop)
             resize_mode = "fill"
         else:
