@@ -19,6 +19,7 @@ import torch
 from huggingface_hub.utils import validate_hf_hub_args
 from tokenizers import Tokenizer as TokenizerFast
 from torch import nn
+from torch.nn import functional as F
 
 from ..models.modeling_utils import load_state_dict
 from ..utils import (
@@ -407,13 +408,26 @@ class TextualInversionLoaderMixin:
         # 5. Extend tokens and embeddings for multi vector
         tokens, embeddings = self._extend_tokens_and_embeddings(tokens, embeddings, tokenizer)
 
-        # 6. Make sure all embeddings have the correct size
+        # 6. Make sure all embeddings have the correct size. Embeddings trained for a text encoder with a
+        # different width (e.g. SD 1.5's 768 vs SD 2.1's 1024) are linearly resized so they can still be
+        # loaded instead of failing at this point.
         expected_emb_dim = text_encoder.get_input_embeddings().weight.shape[-1]
-        if any(expected_emb_dim != emb.shape[-1] for emb in embeddings):
-            raise ValueError(
-                "Loaded embeddings are of incorrect shape. Expected each textual inversion embedding "
-                "to be of shape {input_embeddings.shape[-1]}, but are {embeddings.shape[-1]} "
+        mismatched_dims = {emb.shape[-1] for emb in embeddings if emb.shape[-1] != expected_emb_dim}
+        if mismatched_dims:
+            logger.warning(
+                "Resizing textual inversion embeddings from %s to %s dimensions to match the text encoder. "
+                "The resized embeddings may not reproduce the original concept exactly.",
+                sorted(mismatched_dims),
+                expected_emb_dim,
             )
+            embeddings = [
+                F.interpolate(
+                    emb.reshape(1, 1, -1), size=expected_emb_dim, mode="linear", align_corners=False
+                ).reshape(-1)
+                if emb.shape[-1] != expected_emb_dim
+                else emb
+                for emb in embeddings
+            ]
 
         # 7. Now we can be sure that loading the embedding matrix works
         # < Unsafe code:
