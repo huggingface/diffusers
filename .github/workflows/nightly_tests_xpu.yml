@@ -82,6 +82,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 2
+      - name: XPU-SMI
+        run: xpu-smi
+      - name: Install dependencies
+        run: |
+          uv pip install pytest-reportlog
       - name: Environment
         run: |
           diffusers-cli env
@@ -134,6 +139,13 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       with:
         fetch-depth: 2
+
+    - name: XPU-SMI
+      run: xpu-smi
+
+    - name: Install dependencies
+      run: |
+        uv pip install pytest-reportlog
 
     - name: Environment
       run: diffusers-cli env
@@ -196,6 +208,9 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       with:
         fetch-depth: 2
+
+    - name: XPU-SMI
+      run: xpu-smi
 
     - name: Environment
       run: |
