@@ -2431,6 +2431,22 @@ class TemplatedRingAttention(torch.autograd.Function):
         kv_buffer = funcol.all_gather_tensor(kv_buffer, gather_dim=0, group=ring_mesh.get_group())
         kv_buffer = kv_buffer.chunk(world_size)
 
+        # The context-parallel hooks shard `attn_mask` along its key axis together with the inputs, so each rank
+        # holds the mask of its own keys. Since the loop below attends to the keys of other ranks, gather the
+        # per-rank masks once and pick the one that belongs to the K/V chunk used in each iteration. Without this,
+        # padded keys of a remote rank are attended to and valid ones are masked out whenever the local chunk has
+        # padding. The mask arrives either as a 2-D key mask (batch, key_seq) or as a 4-D additive bias
+        # (batch, heads, query_seq, key_seq); the key axis is last in both. Use a positive gather dim: torch 2.12
+        # fails to reshape the all-gathered tensor when `gather_dim=-1` and the batch size is 1.
+        ring_masks = None
+        if attn_mask is not None:
+            mask_dim = attn_mask.ndim - 1
+            ring_masks = funcol.all_gather_tensor(
+                attn_mask.contiguous(), gather_dim=mask_dim, group=ring_mesh.get_group()
+            )
+            ring_masks = ring_masks.chunk(world_size, dim=mask_dim)
+        ctx.ring_masks = ring_masks
+
         for i in range(world_size):
             if i > 0:
                 kv = kv_buffer[next_rank]
@@ -2438,6 +2454,8 @@ class TemplatedRingAttention(torch.autograd.Function):
                 key = kv[:key_numel].reshape_as(key)
                 value = kv[key_numel:].reshape_as(value)
                 next_rank = (next_rank + 1) % world_size
+            if ring_masks is not None:
+                attn_mask = ring_masks[(rank + i) % world_size].contiguous()
 
             out, lse = forward_op(
                 ctx,
@@ -2517,6 +2535,10 @@ class TemplatedRingAttention(torch.autograd.Function):
                 key = kv[:key_numel].reshape_as(key)
                 value = kv[key_numel:].reshape_as(value)
                 next_rank = (next_rank + 1) % world_size
+            # Mirror the forward pass: recompute each iteration against the mask of the rank whose K/V is used.
+            # `backward_op` reads the mask off `ctx`, which forward only saved for iteration 0.
+            if ctx.ring_masks is not None:
+                ctx.attn_mask = ctx.ring_masks[(rank + i) % world_size].contiguous()
 
             grad_query_op, grad_key_op, grad_value_op, *_ = ctx.backward_op(
                 ctx, grad_out, query=query, key=key, value=value, out=out, lse=lse
