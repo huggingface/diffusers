@@ -18,7 +18,12 @@ import torch
 from torch.nn.attention.flex_attention import create_mask
 
 from diffusers import QwenImage21Transformer2DModel
-from diffusers.models.transformers.transformer_qwenimage21 import build_qwenimage21_block_causal_mask
+from diffusers.models.transformers.transformer_qwenimage21 import (
+    QwenImage21AttnProcessor,
+    QwenImage21FlexAttnProcessor,
+    QwenImage21Rope,
+    build_qwenimage21_block_causal_mask,
+)
 from diffusers.utils.torch_utils import randn_tensor
 
 from ...testing_utils import enable_full_determinism, torch_device
@@ -32,6 +37,7 @@ from ..testing_utils import (
     TaylorSeerCacheTesterMixin,
     TensorParallelNeuronTesterMixin,
     TensorParallelTesterMixin,
+    TorchCompileTesterMixin,
     TrainingTesterMixin,
 )
 
@@ -219,6 +225,125 @@ class TestQwenImage21Transformer(QwenImage21TransformerTesterConfig, ModelTester
 
         torch.testing.assert_close(outputs[0], outputs[1])
 
+    @pytest.mark.parametrize("processor_cls", [QwenImage21AttnProcessor, QwenImage21FlexAttnProcessor])
+    def test_torch_compile_fullgraph(self, processor_cls):
+        torch.manual_seed(0)
+        model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
+        model.set_attn_processor(processor_cls())
+
+        # Interleaved text, condition image, text, target image with a padded text token.
+        batch_size = 1
+        img_shapes = [[(1, 2, 2), (1, 2, 2)]]
+        img_mask = torch.tensor([[False, False, True, False, False, True]], device=torch_device)
+        inputs = {
+            "hidden_states": randn_tensor((batch_size, 8, 4), generator=self.generator, device=torch_device),
+            "encoder_hidden_states": randn_tensor((batch_size, 5, 8), generator=self.generator, device=torch_device),
+            "encoder_hidden_states_mask": torch.tensor([[1, 1, 1, 1, 0]], device=torch_device, dtype=torch.long),
+            "timestep": torch.tensor([0.7], device=torch_device),
+            "img_shapes": img_shapes,
+            "img_mask": img_mask,
+        }
+
+        torch.compiler.reset()
+        try:
+            compiled = torch.compile(model, backend="eager", fullgraph=True)
+            with torch.no_grad(), torch._dynamo.config.patch(error_on_recompile=True):
+                compiled_out_1 = compiled(**inputs, return_dict=False)[0]
+                compiled_out_2 = compiled(**inputs, return_dict=False)[0]
+        finally:
+            torch.compiler.reset()
+
+        with torch.no_grad():
+            eager_out = model(**inputs, return_dict=False)[0]
+
+        torch.testing.assert_close(compiled_out_1, eager_out, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(compiled_out_2, eager_out, atol=1e-5, rtol=1e-5)
+
+
+class TestQwenImage21Rope:
+    """Correctness and `torch.compile(fullgraph=True)` checks for 3-axis interleaved text/image RoPE."""
+
+    @pytest.mark.parametrize(
+        "img_shapes, mask_list, expected_frame, expected_height, expected_width",
+        [
+            # Single image with leading text
+            (
+                [(1, 2, 2)],
+                [False, False, True, True, True, True],
+                [0, 1, 2, 2, 2, 2],
+                [0, 1, -1, -1, 0, 0],
+                [0, 1, -1, 0, -1, 0],
+            ),
+            # Interleaved text, odd non-square condition image, text, target image, trailing text
+            (
+                [(1, 3, 2), (1, 2, 2)],
+                [False, True, True, True, True, True, True, False, False, True, True, True, True, False],
+                [0, 1, 1, 1, 1, 1, 1, 4, 5, 6, 6, 6, 6, 8],
+                [0, -2, -2, -1, -1, 0, 0, 4, 5, -1, -1, 0, 0, 8],
+                [0, -1, 0, -1, 0, -1, 0, 4, 5, -1, 0, -1, 0, 8],
+            ),
+            # Adjacent condition images with no text between them
+            (
+                [(1, 2, 2), (1, 1, 3)],
+                [False, True, True, True, True, True, True, True, False],
+                [0, 1, 1, 1, 1, 3, 3, 3, 6],
+                [0, -1, -1, 0, 0, -1, -1, -1, 6],
+                [0, -1, 0, -1, 0, -2, -1, 0, 6],
+            ),
+            # All-text (no image tokens)
+            (
+                [],
+                [False, False, False, False],
+                [0, 1, 2, 3],
+                [0, 1, 2, 3],
+                [0, 1, 2, 3],
+            ),
+            # All-image (no text tokens)
+            (
+                [(1, 2, 2)],
+                [True, True, True, True],
+                [0, 0, 0, 0],
+                [-1, -1, 0, 0],
+                [-1, 0, -1, 0],
+            ),
+        ],
+    )
+    def test_interleaved_positions(self, img_shapes, mask_list, expected_frame, expected_height, expected_width):
+        device = torch.device("cpu")
+        rope = QwenImage21Rope(theta=10000, axes_dim=[4, 6, 6])
+        image_pad_mask = torch.tensor(mask_list, dtype=torch.bool, device=device)
+
+        got = rope(img_shapes, image_pad_mask, device=device)
+        expected = torch.cat(
+            [
+                rope.freqs[0][torch.tensor(expected_frame, dtype=torch.long, device=device)],
+                rope.freqs[1][torch.tensor(expected_height, dtype=torch.long, device=device)],
+                rope.freqs[2][torch.tensor(expected_width, dtype=torch.long, device=device)],
+            ],
+            dim=-1,
+        )
+        torch.testing.assert_close(got, expected, atol=0, rtol=0)
+
+    def test_torch_compile_fullgraph(self):
+        device = torch.device("cpu")
+        rope = QwenImage21Rope(theta=10000, axes_dim=[4, 6, 6])
+        cases = [
+            ([(1, 2, 2), (1, 3, 2)], [False] * 3 + [True] * 4 + [False] * 2 + [True] * 6 + [False]),
+            ([], [False] * 6),
+            ([(1, 2, 2), (1, 2, 2)], [True] * 8),
+        ]
+
+        torch.compiler.reset()
+        try:
+            compiled_rope = torch.compile(rope, backend="eager", fullgraph=True)
+            for img_shapes, mask_list in cases:
+                mask = torch.tensor(mask_list, dtype=torch.bool, device=device)
+                eager_out = rope(img_shapes, mask, device=device)
+                compiled_out = compiled_rope(img_shapes, mask, device=device)
+                torch.testing.assert_close(compiled_out, eager_out, atol=0, rtol=0)
+        finally:
+            torch.compiler.reset()
+
 
 class TestQwenImage21BlockCausalMask:
     """
@@ -298,6 +423,10 @@ class TestQwenImage21TransformerTraining(QwenImage21TransformerTesterConfig, Tra
 
 
 class TestQwenImage21TransformerAttention(QwenImage21TransformerTesterConfig, AttentionTesterMixin):
+    pass
+
+
+class TestQwenImage21TransformerCompile(QwenImage21TransformerTesterConfig, TorchCompileTesterMixin):
     pass
 
 
