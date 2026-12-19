@@ -404,12 +404,17 @@ class GlmImagePipeline(DiffusionPipeline):
                 base = sample_idx * num_grids_per_sample
                 source_indices.extend(range(base, base + num_condition_images))
             source_grids = image_grid_thw[source_indices]
+            takes_images_per_sample = "images_per_sample" in set(
+                inspect.signature(self.vision_language_encoder.get_image_features).parameters.keys()
+            )
+            feature_grids = (image_grid_thw, images_per_sample) if takes_images_per_sample else (source_grids,)
 
             if len(source_grids) > 0:
                 prior_token_image_embed = self.vision_language_encoder.get_image_features(
-                    inputs["pixel_values"], source_grids
+                    inputs["pixel_values"], *feature_grids
                 ).pooler_output
-                prior_token_image_embed = torch.cat(prior_token_image_embed, dim=0)
+                if not takes_images_per_sample:
+                    prior_token_image_embed = torch.cat(prior_token_image_embed, dim=0)
                 prior_token_image_ids_d32 = self.vision_language_encoder.get_image_tokens(
                     prior_token_image_embed, source_grids
                 )
