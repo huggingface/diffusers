@@ -1001,6 +1001,8 @@ class Flux2KleinInpaintPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
                 image = self.image_processor.resize(image, int(raw_h * scale), int(raw_w * scale))
                 img = image[0] if isinstance(image, list) else image
                 raw_h, raw_w = self._get_raw_image_size(img)
+                if padding_mask_crop is not None and mask_image is not None:
+                    mask_image = self.mask_processor.resize(mask_image, raw_h, raw_w)
 
             image_width = (raw_w // multiple_of) * multiple_of
             image_height = (raw_h // multiple_of) * multiple_of
