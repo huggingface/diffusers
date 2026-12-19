@@ -406,6 +406,9 @@ class GlmImagePipeline(DiffusionPipeline):
             source_grids = image_grid_thw[source_indices]
 
             if len(source_grids) > 0:
+                hook = getattr(self.vision_language_encoder, "_hf_hook", None)
+                if hook is not None and hasattr(hook, "pre_forward"):
+                    hook.pre_forward(self.vision_language_encoder)
                 prior_token_image_embed = self.vision_language_encoder.get_image_features(
                     inputs["pixel_values"], source_grids
                 ).pooler_output
