@@ -5,6 +5,7 @@ import torch
 
 from diffusers import IPNDMScheduler
 
+from ..testing_utils import torch_device
 from .test_schedulers import SchedulerCommonTest
 
 
@@ -163,3 +164,22 @@ class IPNDMSchedulerTest(SchedulerCommonTest):
         result_mean = torch.mean(torch.abs(sample))
 
         assert abs(result_mean.item() - 2540529) < 10
+
+    def test_full_loop_device(self):
+        scheduler_class = self.scheduler_classes[0]
+        scheduler_config = self.get_scheduler_config()
+        scheduler = scheduler_class(**scheduler_config)
+        scheduler.set_timesteps(10, device=torch_device)
+
+        assert scheduler.timesteps.device.type == torch.device(torch_device).type
+        assert scheduler.alphas.device == scheduler.timesteps.device
+        assert scheduler.betas.device == scheduler.timesteps.device
+
+        model = self.dummy_model()
+        sample = self.dummy_sample_deter.to(torch_device)
+
+        for t in scheduler.timesteps:
+            residual = model(sample, t)
+            sample = scheduler.step(residual, t, sample).prev_sample
+
+        assert torch.isfinite(sample).all()
