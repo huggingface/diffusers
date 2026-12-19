@@ -882,6 +882,9 @@ class AutoencoderKLMagvit(ModelMixin, AutoencoderMixin, ConfigMixin):
             dec.append(next_frames)
         # Concatenate all processed frames along the channel dimension
         dec = torch.cat(dec, dim=2)
+        # Drop the causal cache before the next slice or tile. Leaving it
+        # makes the next video longer than the first.
+        self._clear_conv_cache()
 
         if not return_dict:
             return (dec,)
