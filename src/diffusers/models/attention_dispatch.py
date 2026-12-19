@@ -2493,7 +2493,10 @@ class TemplatedRingAttention(torch.autograd.Function):
         rank = ctx._parallel_config.context_parallel_config._ring_local_rank
         world_size = ctx._parallel_config.context_parallel_config.ring_degree
         next_rank = (rank + 1) % world_size
-        next_ranks = list(range(1, world_size)) + [0]
+        # Iteration i on rank r computes gradients for KV chunk (r + i) % world_size, which
+        # rank (r - 1) % world_size processes next. `permute_tensor` maps src -> dst[src],
+        # so each rank sends its KV gradient accumulator to (r - 1) % world_size.
+        prev_ranks = [world_size - 1] + list(range(world_size - 1))
 
         accum_dtype = torch.float32 if ctx._parallel_config.context_parallel_config.convert_to_fp32 else grad_out.dtype
         grad_query = torch.zeros(ctx.q_shape, dtype=accum_dtype, device=grad_out.device)
@@ -2534,14 +2537,14 @@ class TemplatedRingAttention(torch.autograd.Function):
 
             if i < world_size - 1:
                 grad_kv_buffer = torch.cat([grad_key.flatten(), grad_value.flatten()]).contiguous()
-                next_grad_kv = funcol.permute_tensor(grad_kv_buffer, next_ranks, group=ring_mesh.get_group())
+                next_grad_kv = funcol.permute_tensor(grad_kv_buffer, prev_ranks, group=ring_mesh.get_group())
 
         # After the loop, rank r holds the fully-accumulated gradient for the KV chunk owned by
         # rank (r - 1) % world_size (the accumulator travels one hop per iteration for world_size - 1
         # hops). One final rotation returns each chunk's gradient to its owning rank so it lines up
         # with that rank's local key/value inputs.
         grad_kv_buffer = torch.cat([grad_key.flatten(), grad_value.flatten()]).contiguous()
-        grad_kv_buffer = _wait_tensor(funcol.permute_tensor(grad_kv_buffer, next_ranks, group=ring_mesh.get_group()))
+        grad_kv_buffer = _wait_tensor(funcol.permute_tensor(grad_kv_buffer, prev_ranks, group=ring_mesh.get_group()))
         grad_key_numel = grad_key.numel()
         grad_key = grad_kv_buffer[:grad_key_numel].reshape_as(grad_key)
         grad_value = grad_kv_buffer[grad_key_numel:].reshape_as(grad_value)
