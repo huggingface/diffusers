@@ -456,18 +456,7 @@ class Cosmos2_5_PredictBasePipeline(DiffusionPipeline, CosmosLoraLoaderMixin):
             if needs_preprocessing:
                 video = self.video_processor.preprocess_video(video, height, width)
 
-            if isinstance(generator, list):
-                cond_latents = [
-                    retrieve_latents(
-                        self.vae.encode(video[i].unsqueeze(0)), generator=generator[i], sample_mode="argmax"
-                    )
-                    for i in range(batch_size)
-                ]
-            else:
-                cond_latents = [
-                    retrieve_latents(self.vae.encode(vid.unsqueeze(0)), generator, sample_mode="argmax")
-                    for vid in video
-                ]
+            cond_latents = [retrieve_latents(self.vae.encode(vid.unsqueeze(0)), sample_mode="argmax") for vid in video]
 
             cond_latents = torch.cat(cond_latents, dim=0).to(dtype)
 
