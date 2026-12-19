@@ -157,6 +157,43 @@ class TestCosmos2_5_PredictPipeline(
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
+    def test_multiple_prompts_with_num_videos_per_prompt(self):
+        pipe = self.get_pipeline()
+        pipe.set_progress_bar_config(disable=True)
+
+        prompts = ["dance monkey", "a cat walking in the snow"]
+        negative_prompts = ["bad quality", "blurry"]
+        num_videos_per_prompt = 2
+
+        singles = []
+        for idx, (prompt, negative_prompt) in enumerate(zip(prompts, negative_prompts)):
+            for offset in range(num_videos_per_prompt):
+                inputs = self.get_dummy_inputs()
+                inputs.update(
+                    prompt=prompt,
+                    negative_prompt=negative_prompt,
+                    generator=self.get_generator(idx * num_videos_per_prompt + offset),
+                )
+                singles.append(pipe(**inputs).frames[0])
+        expected = torch.stack(singles)
+
+        batched_inputs = self.get_dummy_inputs()
+        batched_inputs.update(
+            prompt=prompts,
+            negative_prompt=negative_prompts,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(len(prompts) * num_videos_per_prompt)],
+        )
+        batched = pipe(**batched_inputs).frames
+
+        assert batched.shape == (4, *self.output_shape)
+        assert torch.isfinite(batched).all()
+        torch.testing.assert_close(batched, expected, atol=1e-2, rtol=1e-2)
+
+        unconditioned = pipe(**batched_inputs, conditional_frame_timestep=-1.0).frames
+        assert unconditioned.shape == (4, *self.output_shape)
+        assert torch.isfinite(unconditioned).all()
+
 
 class TestCosmos2_5_PredictPipelineMemory(Cosmos2_5_PredictPipelineTesterConfig, MemoryTesterMixin):
     """Memory optimization tests (CPU offload, group offload, layerwise casting) for the Cosmos2.5 predict pipeline."""
