@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import math
-from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
@@ -21,23 +20,10 @@ from torch import Tensor
 
 from ...configuration_utils import ConfigMixin, register_to_config
 from ...loaders import FromOriginalModelMixin
-from ...utils import BaseOutput
 from ..attention import AttentionMixin, AttentionModuleMixin
 from ..attention_dispatch import dispatch_attention_fn
+from ..modeling_outputs import Transformer2DModelOutput
 from ..modeling_utils import ModelMixin
-
-
-@dataclass
-class KandinskyImageSRTransformer3DModelOutput(BaseOutput):
-    r"""
-    The output of [`KandinskyImageSRTransformer3DModel`].
-
-    Args:
-        sample (`torch.Tensor` of shape `(batch_size, num_frames, height, width, out_visual_dim)`):
-            The predicted flow velocity of the latent.
-    """
-
-    sample: torch.Tensor
 
 
 # Tokens per axis the RoPE tables cover, as in Kandinsky 5.
@@ -366,7 +352,7 @@ class KandinskyImageSRTransformer3DModel(ModelMixin, ConfigMixin, FromOriginalMo
         hidden_states: Tensor,
         timestep: Tensor,
         return_dict: bool = True,
-    ) -> KandinskyImageSRTransformer3DModelOutput | tuple[Tensor]:
+    ) -> Transformer2DModelOutput | tuple[Tensor]:
         r"""
         Args:
             hidden_states (`torch.Tensor` of shape `(batch_size, num_frames, height, width, in_visual_dim)`):
@@ -375,10 +361,10 @@ class KandinskyImageSRTransformer3DModel(ModelMixin, ConfigMixin, FromOriginalMo
                 Flow timestep scaled to `[0, 1000]`. Each value selects the closest entry of `baked_timesteps`; the
                 caller is responsible for passing one of those values.
             return_dict (`bool`, defaults to `True`):
-                Whether to return a [`KandinskyImageSRTransformer3DModelOutput`] instead of a plain tuple.
+                Whether to return a [`~models.modeling_outputs.Transformer2DModelOutput`] instead of a plain tuple.
 
         Returns:
-            [`KandinskyImageSRTransformer3DModelOutput`] or `tuple`:
+            [`~models.modeling_outputs.Transformer2DModelOutput`] or `tuple`:
                 The predicted flow velocity; a one-element tuple when `return_dict=False`.
         """
         baked_timesteps = torch.tensor(self.config.baked_timesteps, device=timestep.device, dtype=torch.float32)
@@ -403,4 +389,4 @@ class KandinskyImageSRTransformer3DModel(ModelMixin, ConfigMixin, FromOriginalMo
 
         if not return_dict:
             return (output,)
-        return KandinskyImageSRTransformer3DModelOutput(sample=output)
+        return Transformer2DModelOutput(sample=output)

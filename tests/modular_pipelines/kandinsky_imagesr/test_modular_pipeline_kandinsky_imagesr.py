@@ -12,13 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import numpy as np
 import pytest
 import torch
 from PIL import Image
 
 from diffusers.modular_pipelines import KandinskyImageSRBlocks, KandinskyImageSRModularPipeline
-from diffusers.modular_pipelines.kandinsky_imagesr.decoders import KandinskyImageSRDecodeStep
 
 from ..testing_utils import (
     BaseModularPipelineTesterConfig,
@@ -112,12 +110,9 @@ class TestKandinskyImageSRModularPipelineFast(KandinskyImageSRModularPipelineTes
             pytest.param({"creativity": 4.0}, "`creativity` must be", id="creativity-not-int"),
             pytest.param({"one_step_t": 0.16}, "`one_step_t` must be", id="one-step-t-not-baked"),
             pytest.param({"upscale_factor": 3}, "`upscale_factor` must be", id="upscale-factor-unsupported"),
-            pytest.param({"upscale_factor": 2.0}, "`upscale_factor` must be", id="upscale-factor-not-int"),
             # Without overlap the zero-weight first row and column of every inner tile would stay uncovered.
             pytest.param({"overlap": 0.0}, "`overlap` must be", id="overlap-zero"),
             pytest.param({"output_type": "latent"}, "`output_type` must be", id="output-type-unsupported"),
-            pytest.param({"image": np.zeros((8, 12, 3), dtype=np.uint8)}, "floating point", id="integer-pixels"),
-            pytest.param({"image": torch.zeros((4, 8, 12))}, "3 channels", id="four-channels"),
             pytest.param(
                 {"image": [torch.zeros((3, 8, 12)), torch.zeros((3, 8, 8))]},
                 "different sizes",
@@ -129,22 +124,6 @@ class TestKandinskyImageSRModularPipelineFast(KandinskyImageSRModularPipelineTes
         pipe = self.get_pipeline()
         with pytest.raises(ValueError, match=match):
             pipe(**{**self.get_dummy_inputs(), **arguments}, output="images")
-
-    @pytest.mark.parametrize(
-        ("num_tiles", "image_sizes", "match"),
-        [
-            pytest.param(3, [(8, 12)], "tile latents for a 8x12 image", id="tile-count"),
-            pytest.param(1, [(8, 12), (8, 12)], "image sizes", id="image-count"),
-        ],
-    )
-    def test_decode_rejects_latents_that_do_not_match_the_tiles(self, num_tiles, image_sizes, match):
-        # Decoding on its own, the latents must come from an encode step run with the same tiling inputs.
-        decode = KandinskyImageSRDecodeStep().init_pipeline(self.pretrained_model_name_or_path)
-        decode.load_components()
-        with pytest.raises(ValueError, match=match):
-            decode(
-                latents=[torch.zeros(num_tiles, 4, 8, 8)], image_sizes=image_sizes, upscale_factor=2, output="images"
-            )
 
 
 class TestKandinskyImageSRModularPipelineLoading(

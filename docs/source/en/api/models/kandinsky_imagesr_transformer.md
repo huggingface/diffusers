@@ -31,6 +31,3 @@ transformer = KandinskyImageSRTransformer3DModel.from_pretrained(
   - all
   - forward
 
-## KandinskyImageSRTransformer3DModelOutput
-
-[[autodoc]] models.transformers.transformer_kandinsky_imagesr.KandinskyImageSRTransformer3DModelOutput

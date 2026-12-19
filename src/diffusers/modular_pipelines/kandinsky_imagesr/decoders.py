@@ -22,7 +22,7 @@ from ...models import AutoencoderKL
 from ...utils import logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
-from .modular_pipeline import KandinskyImageSRModularPipeline, tile_layout
+from .modular_pipeline import KandinskyImageSRModularPipeline
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -83,6 +83,12 @@ class KandinskyImageSRDecodeStep(ModularPipelineBlocks):
                 description="Corrected latents of the tiles of every image, from the denoise step.",
             ),
             InputParam(
+                "tile_positions",
+                required=True,
+                type_hint=list[list[tuple[int, int]]],
+                description="`(top, left)` corner of every tile in the input image, from the VAE encoder step.",
+            ),
+            InputParam(
                 "image_sizes",
                 required=True,
                 type_hint=list[tuple[int, int]],
@@ -93,13 +99,6 @@ class KandinskyImageSRDecodeStep(ModularPipelineBlocks):
                 type_hint=int,
                 default=4,
                 description="Output scale: `1` enhances the image at its original resolution, `2` and `4` upscale it.",
-            ),
-            InputParam(
-                "overlap",
-                type_hint=float,
-                default=0.25,
-                description="Overlap between neighbouring low-resolution tiles as a fraction of the tile size, in "
-                "`(0, 1)`.",
             ),
             InputParam.template("output_type"),
         ]
@@ -114,41 +113,32 @@ class KandinskyImageSRDecodeStep(ModularPipelineBlocks):
             raise ValueError(f"`output_type` must be 'pil', 'np' or 'pt' but is {block_state.output_type!r}.")
         if block_state.output_type != "pil" and len(set(block_state.image_sizes)) > 1:
             raise ValueError("Images of different sizes can only be returned with `output_type='pil'`.")
-        if len(block_state.latents) != len(block_state.image_sizes):
-            raise ValueError(
-                f"Got tile latents for {len(block_state.latents)} images but {len(block_state.image_sizes)} image sizes."
-            )
 
     @torch.no_grad()
     def __call__(self, components: KandinskyImageSRModularPipeline, state: PipelineState) -> PipelineState:
         block_state = self.get_block_state(state)
         self.check_inputs(block_state)
 
-        tile_size = components.tile_size
         upscale_factor = block_state.upscale_factor
         device = components._execution_device
         outputs = []
-        for tile_latents, (height, width) in zip(block_state.latents, block_state.image_sizes):
-            padded_height, padded_width, tops, lefts = tile_layout(
-                height, width, tile_size // upscale_factor, block_state.overlap
-            )
-            canvas_height, canvas_width = padded_height * upscale_factor, padded_width * upscale_factor
+        for tile_latents, tile_positions, (height, width) in zip(
+            block_state.latents, block_state.tile_positions, block_state.image_sizes
+        ):
+            tile_size = tile_latents.shape[-1] * components.vae_scale_factor
+            last_top = max(top for top, _ in tile_positions)
+            last_left = max(left for _, left in tile_positions)
+            canvas_height, canvas_width = last_top * upscale_factor + tile_size, last_left * upscale_factor + tile_size
             image_acc = torch.zeros((1, 3, canvas_height, canvas_width), device=device)
             weight_acc = torch.zeros((1, 1, canvas_height, canvas_width), device=device)
-            tile_grid = [(top, left) for top in tops for left in lefts]
-            if tile_latents.shape[0] != len(tile_grid):
-                raise ValueError(
-                    f"Got {tile_latents.shape[0]} tile latents for a {height}x{width} image that has {len(tile_grid)}"
-                    " tiles; pass the same `upscale_factor` and `overlap` as to the VAE encoder step."
-                )
-            for (top, left), latent in zip(tile_grid, tile_latents.split(1)):
+            for (top, left), latent in zip(tile_positions, tile_latents.split(1)):
                 window = boundary_aware_window(
                     tile_size,
                     tile_size,
-                    top=top == tops[0],
-                    bottom=top == tops[-1],
-                    left=left == lefts[0],
-                    right=left == lefts[-1],
+                    top=top == 0,
+                    bottom=top == last_top,
+                    left=left == 0,
+                    right=left == last_left,
                     device=device,
                 )
                 top, left = top * upscale_factor, left * upscale_factor

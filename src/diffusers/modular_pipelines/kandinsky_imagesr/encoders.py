@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import numpy as np
 import torch
 import torch.nn.functional as F
 
@@ -22,7 +21,7 @@ from ...models import AutoencoderKL
 from ...utils import logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
-from .modular_pipeline import KandinskyImageSRModularPipeline, check_upscale_factor, tile_layout
+from .modular_pipeline import KandinskyImageSRModularPipeline
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -96,6 +95,11 @@ class KandinskyImageSRVaeEncoderStep(ModularPipelineBlocks):
                 "latent_size)` tensor per image.",
             ),
             OutputParam(
+                "tile_positions",
+                type_hint=list[list[tuple[int, int]]],
+                description="`(top, left)` corner of every tile in the input image, in the order of `image_latents`.",
+            ),
+            OutputParam(
                 "image_sizes",
                 type_hint=list[tuple[int, int]],
                 description="Original `(height, width)` of every image.",
@@ -104,15 +108,8 @@ class KandinskyImageSRVaeEncoderStep(ModularPipelineBlocks):
 
     @staticmethod
     def check_inputs(block_state):
-        for item in block_state.image if isinstance(block_state.image, list) else [block_state.image]:
-            is_integer_tensor = isinstance(item, torch.Tensor) and not item.is_floating_point()
-            is_integer_array = isinstance(item, np.ndarray) and not np.issubdtype(item.dtype, np.floating)
-            if is_integer_tensor or is_integer_array:
-                raise ValueError(
-                    f"NumPy and tensor images must be floating point in [0, 1] but got {item.dtype}; divide integer"
-                    " pixels by 255 first."
-                )
-        check_upscale_factor(block_state.upscale_factor)
+        if block_state.upscale_factor not in (1, 2, 4):
+            raise ValueError(f"`upscale_factor` must be 1, 2 or 4 but is {block_state.upscale_factor}.")
         # Every inner tile's first row and column has zero blending weight, so neighbouring tiles must overlap.
         if not 0.0 < block_state.overlap < 1.0:
             raise ValueError(f"`overlap` must be in (0, 1) but is {block_state.overlap}.")
@@ -124,27 +121,30 @@ class KandinskyImageSRVaeEncoderStep(ModularPipelineBlocks):
 
         images = block_state.image if isinstance(block_state.image, list) else [block_state.image]
         images = [pixels for item in images for pixels in components.image_processor.preprocess(item).split(1)]
-        if any(pixels.shape[1] != 3 for pixels in images):
-            channels = sorted({pixels.shape[1] for pixels in images})
-            raise ValueError(f"Images must have 3 channels (RGB) but got {channels}.")
 
         tile_size = components.tile_size
         lq_tile_size = tile_size // block_state.upscale_factor
+        stride = max(1, int(lq_tile_size * (1.0 - block_state.overlap)))
         block_state.image_latents = []
+        block_state.tile_positions = []
         block_state.image_sizes = []
         for pixels in images:
             pixels = pixels.to(device=components._execution_device, dtype=torch.float32)
             height, width = pixels.shape[-2:]
-            padded_height, padded_width, tops, lefts = tile_layout(height, width, lq_tile_size, block_state.overlap)
+            # Images smaller than a tile are padded to hold one; the last tile on each side is flush with the end.
+            padded_height, padded_width = max(height, lq_tile_size), max(width, lq_tile_size)
             pixels = F.pad(pixels, (0, padded_width - width, 0, padded_height - height), mode="replicate")
+            tops = [*range(0, padded_height - lq_tile_size, stride), padded_height - lq_tile_size]
+            lefts = [*range(0, padded_width - lq_tile_size, stride), padded_width - lq_tile_size]
+            tile_positions = [(top, left) for top in tops for left in lefts]
             tile_latents = []
-            for top in tops:
-                for left in lefts:
-                    tile = pixels[:, :, top : top + lq_tile_size, left : left + lq_tile_size]
-                    if block_state.upscale_factor != 1:
-                        tile = F.interpolate(tile, size=(tile_size,) * 2, mode="bicubic", align_corners=False)
-                    tile_latents.append(encode_image(components.vae, tile.clamp(0.0, 1.0)))
+            for top, left in tile_positions:
+                tile = pixels[:, :, top : top + lq_tile_size, left : left + lq_tile_size]
+                if block_state.upscale_factor != 1:
+                    tile = F.interpolate(tile, size=(tile_size,) * 2, mode="bicubic", align_corners=False)
+                tile_latents.append(encode_image(components.vae, tile.clamp(0.0, 1.0)))
             block_state.image_latents.append(torch.cat(tile_latents))
+            block_state.tile_positions.append(tile_positions)
             block_state.image_sizes.append((height, width))
 
         self.set_block_state(state, block_state)

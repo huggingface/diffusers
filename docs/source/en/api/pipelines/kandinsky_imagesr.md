@@ -56,8 +56,8 @@ details; higher levels synthesize more texture. `one_step_t` sets the timestep d
 
 Inputs are treated as sRGB; convert images with an embedded color profile beforehand.
 
-The blocks also run on their own. Pass the same `upscale_factor` and `overlap` to `vae_encoder`, `denoise` and
-`decode`: the decoder blends the tiles with the layout they were encoded with.
+The blocks also run on their own. Pass the same `upscale_factor` to `vae_encoder`, `denoise` and `decode`; the
+decoder blends the tiles at the `tile_positions` returned by `vae_encoder`.
 
 ## Speed
 

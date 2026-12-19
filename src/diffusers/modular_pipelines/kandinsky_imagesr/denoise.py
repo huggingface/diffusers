@@ -19,10 +19,17 @@ from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
-from .modular_pipeline import CREATIVITY_TIMESTEPS, KandinskyImageSRModularPipeline, check_upscale_factor
+from .modular_pipeline import KandinskyImageSRModularPipeline
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
+
+# Flow timesteps calibrated for creativity levels 0 to 8 at each upscale factor. Level 4 is the default.
+CREATIVITY_TIMESTEPS = {
+    1: (0.005, 0.015, 0.025, 0.035, 0.05, 0.07, 0.086, 0.10, 0.118),
+    2: (0.07, 0.086, 0.118, 0.134, 0.15, 0.18, 0.21, 0.27, 0.30),
+    4: (0.17, 0.1885, 0.207, 0.2255, 0.244, 0.278, 0.312, 0.346, 0.38),
+}
 
 
 class KandinskyImageSRDenoiseStep(ModularPipelineBlocks):
@@ -81,7 +88,8 @@ class KandinskyImageSRDenoiseStep(ModularPipelineBlocks):
 
     @staticmethod
     def check_inputs(components, block_state):
-        check_upscale_factor(block_state.upscale_factor)
+        if block_state.upscale_factor not in (1, 2, 4):
+            raise ValueError(f"`upscale_factor` must be 1, 2 or 4 but is {block_state.upscale_factor}.")
         if type(block_state.creativity) is not int or not 0 <= block_state.creativity <= 8:
             raise ValueError(f"`creativity` must be an integer from 0 to 8 but is {block_state.creativity!r}.")
         baked_timesteps = components.transformer.config.baked_timesteps
