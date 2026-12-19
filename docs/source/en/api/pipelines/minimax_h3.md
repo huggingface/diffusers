@@ -291,6 +291,39 @@ encode_video(
 
 `num_frames` is required for `ref2va`. To generate a video exactly as long as a reference soundtrack, compute it from the clip — `round(samples / sample_rate * 24)` — and it is snapped up to the next `17 * n + 5` the video VAE can decode; the resulting duration must stay between the 5 and 15 seconds MiniMax-H3 generates.
 
+### Compress visual references with CodecOPSD
+
+[CodecOPSD](https://huggingface.co/HikariDawn/CodecOPSD-H3-Ref2VA) uses motion and detail in the reference media to select which patches the denoiser reads. The LoRA applies only to the retained visual reference patches. After vision encoding, the language model reads the retained visual tokens and all text. The preset does not prune audio tokens.
+
+The preset requires `imageio-ffmpeg==0.7.0` and the [codecopsd-codec wheel](https://github.com/Kiteretsu77/CodecOPSD/releases/tag/v0.1.0) for your platform (Linux x86_64 or aarch64). You can use a custom mask without either dependency. You do not need to install the full CodecOPSD package.
+
+Reuse `pipe`, `subject` and `motion` from the `ref2va` example above. Use an unsharded transformer for the reference LoRA.
+
+```py
+pipe.load_reference_lora_weights(
+    "HikariDawn/CodecOPSD-H3-Ref2VA",
+    weight_name="codecopsd_minimax_h3_ref2va.safetensors",
+)
+try:
+    results = pipe(
+        prompt="The subject walks through a forest at the pace shown in the video.",
+        references=[subject, MiniMaxH3VideoReference(frames=motion, fps=30.0)],
+        reference_keep_masks="codecopsd",
+        width=832,
+        height=480,
+        num_frames=124,
+        output=["videos", "audio", "sampling_rate"],
+    )
+finally:
+    pipe.unload_reference_lora_weights()
+```
+
+The preset bounds the short edge of each reference image to 1024 through 2048 pixels. It chooses a reference video resolution tier based on the output short edge and uses the same frames for both encoders. The minimum video drop rate depends on the output area, reaching 66% at 832 × 480 and 70% at 1344 × 768 pixels. The content threshold can drop more patches. Images use only the content threshold. For reproducible masks, use the same decoded RGB pixels and x264 build.
+
+Set `vlm_drop=False` to keep all vision tokens for the language model. Omitting `reference_keep_masks` keeps every patch and uses the original reference sizes. The reference LoRA remains active until unloaded.
+
+For custom pruning, pass a callable to `reference_keep_masks`. It receives resized `uint8` RGB pixels shaped `(3, height, width)` for an image or `(frames, 3, height, width)` for a video. Return a boolean tensor shaped `(latent_frames, patch_rows, patch_columns)`, with one frame for an image. You can also pass a list of these tensors in reference order, skipping audio. Keep at least one patch per visual reference.
+
 ### A generation as a reference
 
 Because the workflows share one pipeline, a `t2va` generation can be fed straight back as a `ref2va` reference — and the in-memory constructor is built for exactly this hand-off. The generated media is already at MiniMax-H3's own rates (frames at 24 fps, the soundtrack at the audio VAE's sample rate), so the reference needs no rate arguments and nothing is re-encoded through a lossy container on the way:

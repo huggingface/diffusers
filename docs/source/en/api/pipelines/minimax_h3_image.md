@@ -77,6 +77,33 @@ The workflow is selected on the `image` input:
 
 The prompt is used verbatim, with no chat template, and long, complete descriptions work best. An edit prompt typically names what to preserve, then what to change, then describes the target image in full.
 
+### Compress visual references with CodecOPSD
+
+For edits, [CodecOPSD](https://huggingface.co/HikariDawn/CodecOPSD-H3-Image) selects reference patches for the denoiser and vision tokens for the language model. It keeps the original image sizing and sampling schedule. Use the [same optional codec reader as MiniMax-H3](./minimax_h3#compress-visual-references-with-codecopsd) and the **image** adapter.
+
+Reuse `pipe` and `reference` from the editing example above.
+
+```py
+pipe.load_reference_lora_weights(
+    "HikariDawn/CodecOPSD-H3-Image",
+    weight_name="codecopsd_minimax_h3_image.safetensors",
+)
+try:
+    image = pipe(
+        prompt="Remove the headphones in <Picture 1> and have the two hosts fist bump.",
+        image=reference,
+        height=4096,
+        width=4096,
+        reference_keep_masks="codecopsd",
+        generator=torch.Generator().manual_seed(1234),
+        output="images",
+    )[0]
+finally:
+    pipe.unload_reference_lora_weights()
+```
+
+Set `vlm_drop=False` to keep all vision tokens for the language model. To run the original edit, unload the adapter and omit `reference_keep_masks`.
+
 ## Prompt enhancement
 
 [MiniMax-H3-Image-PE](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image-PE) is MiniMax's prompt expansion model: it rewrites a short request into the kind of detailed description the image model works best with, and recommends an aspect ratio. The `diffusers/minimax-h3-image-pe-blocks` custom blocks run it as a pipeline of its own. They need `xgrammar`, and about 18 GB of GPU memory.

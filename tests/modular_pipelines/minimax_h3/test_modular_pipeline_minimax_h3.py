@@ -38,6 +38,7 @@ from diffusers.modular_pipelines.minimax_h3.encoders import (
     MiniMaxH3TextEncoderStep,
 )
 from diffusers.modular_pipelines.minimax_h3.modular_pipeline import MINIMAX_H3_FPS
+from diffusers.modular_pipelines.minimax_h3_reference import codecopsd_mask, reference_video_size, video_drop_rate
 from diffusers.utils import is_peft_available, logging
 
 from ...testing_utils import CaptureLogger
@@ -88,14 +89,14 @@ MINIMAX_H3_WORKFLOWS = {
 MINIMAX_H3_REF2VA_WORKFLOWS = {
     "ref2va": [
         ("before_encode", "MiniMaxH3Ref2VASetupStep"),
-        ("text_encoder", "MiniMaxH3Ref2VATextEncoderStep"),
+        ("text_encoder", "MiniMaxH3ReferenceTextEncoderStep"),
         ("vae_encoder", "MiniMaxH3Ref2VAReferenceEncoderStep"),
         ("denoise.prepare_layout", "MiniMaxH3Ref2VAPrepareLayoutStep"),
         ("denoise.prepare_condition_latents", "MiniMaxH3PrepareConditionLatentsStep"),
         ("denoise.prepare_latents", "MiniMaxH3PrepareLatentsStep"),
-        ("denoise.prepare_latents_ref2va", "MiniMaxH3Ref2VAPrepareLatentsStep"),
+        ("denoise.prepare_latents_ref2va", "MiniMaxH3ReferenceLatentsStep"),
         ("denoise.set_timesteps", "MiniMaxH3SetTimestepsStep"),
-        ("denoise.denoise", "MiniMaxH3Ref2VADenoiseStep"),
+        ("denoise.denoise", "MiniMaxH3ReferenceDenoiseStep"),
         ("denoise.after_denoise", "MiniMaxH3AfterDenoiseStep"),
         ("decode.video", "MiniMaxH3VideoDecodeStep"),
         ("decode.audio", "MiniMaxH3AudioDecodeStep"),
@@ -159,7 +160,7 @@ MINIMAX_H3_REF2VA_WORKFLOW_DEFAULTS = {
         # `num_frames` cannot default on ref2va: reference soundtracks are truncated to the generated duration, so a
         # silent 124-frame default would cut them short. It is required instead.
         "required_inputs": ["prompt", "references", "num_frames"],
-        "inputs": _SHARED_INPUTS,
+        "inputs": {**_SHARED_INPUTS, "reference_keep_masks": None, "vlm_drop": True},
     },
 }
 
@@ -871,6 +872,95 @@ class TestMiniMaxH3Ref2VAModularPipelineFast(MiniMaxH3Ref2VAModularPipelineTeste
         assert np.array_equal(np.asarray(references[0].image), pixels[0])
         assert np.array_equal(references[1].frames, pixels)
 
+    def test_reference_keep_masks_preserve_packed_rows(self):
+        """Compare the selected sequence with the same rows of a dense request, including interleaved audio."""
+        pipe = self.get_pipeline()
+        references = [
+            MiniMaxH3ImageReference(image=Image.new("RGB", (64, 64))),
+            MiniMaxH3AudioReference(audio=torch.zeros(2, 160), sample_rate=160),
+            MiniMaxH3VideoReference(frames=np.zeros((24, 64, 64, 3), dtype=np.uint8)),
+        ]
+        image_mask = torch.tensor([[[True, False], [False, True]]])
+        video_mask = torch.arange(28).reshape(7, 2, 2) % 3 == 1
+
+        def select(pixels):
+            assert pixels.dtype == torch.uint8
+            if pixels.ndim == 3:
+                assert pixels.shape == (3, 64, 64)
+                return image_mask
+            assert pixels.shape == (22, 3, 64, 64)
+            return video_mask
+
+        def run(masks=None):
+            inputs = self.get_dummy_inputs()
+            inputs["references"] = references
+            return pipe(**inputs, reference_keep_masks=masks)
+
+        dense = run()
+        unchanged = run([torch.ones_like(image_mask), torch.ones_like(video_mask)])
+        for key in ("videos", "audio", "latents", "token_tags", "position_ids"):
+            assert torch.equal(unchanged.get(key), dense.get(key)), key
+        sparse = run(select)
+        assert len(sparse.get("normalized_references")[-1].frames) == 24
+        keep = torch.cat([image_mask.flatten(), video_mask.flatten()]).to(dense.get("video_indices").device)
+        assert dense.get("num_condition_video_rows") == keep.numel()
+        assert sparse.get("num_condition_video_rows") == int(keep.sum())
+        assert torch.equal(sparse.get("condition_rows"), dense.get("condition_rows")[keep])
+
+        sequence_keep = torch.ones_like(dense.get("token_tags"), dtype=torch.bool)
+        sequence_keep[dense.get("video_indices")[: keep.numel()]] = keep
+        for name in ("position_ids", "token_tags"):
+            assert torch.equal(sparse.get(name), dense.get(name)[sequence_keep])
+        for name in ("text_indices", "audio_indices", "video_indices"):
+            rows = dense.get(name)
+            assert torch.equal(sequence_keep.nonzero().flatten()[sparse.get(name)], rows[sequence_keep[rows]])
+        for (times, indices), (sparse_times, sparse_indices) in zip(
+            dense.get("row_timestep_plan"), sparse.get("row_timestep_plan")
+        ):
+            assert torch.equal(sparse_times[sparse_indices], times[indices][sequence_keep])
+        assert sparse.get("videos").shape == dense.get("videos").shape
+        assert sparse.get("audio").shape == dense.get("audio").shape
+
+    def test_reference_keep_masks_validate_grid(self):
+        pipe = self.get_pipeline()
+        inputs = self.get_dummy_inputs()
+        inputs["references"] = [MiniMaxH3ImageReference(image=Image.new("RGB", (64, 64)))]
+        mask = torch.ones(1, 2, 2, dtype=torch.bool)
+        for masks in ([], [mask.float()], [mask.reshape(1, 1, 4)], [~mask]):
+            with pytest.raises(ValueError, match="reference_keep_masks"):
+                pipe(**inputs, reference_keep_masks=masks)
+
+    def test_reference_adapter_only_changes_visual_conditions(self):
+        pipe = self.get_pipeline()
+        # After the last attention operation the model no longer mixes rows. An update here can only change
+        # the predictions at the exact positions where the adapter ran.
+        last = len(pipe.transformer_ref.transformer_blocks) - 1
+        name = f"transformer_blocks.{last}.attn.to_out.0"
+        layer = pipe.transformer_ref.get_submodule(name)
+        generator = self.get_generator(42)
+        weights = {
+            f"{name}.lora_A.weight": torch.randn(2, layer.in_features, generator=generator),
+            f"{name}.lora_B.weight": torch.randn(layer.out_features, 2, generator=generator),
+        }
+
+        def run():
+            inputs = self.get_dummy_inputs()
+            image = MiniMaxH3ImageReference(image=Image.new("RGB", (64, 64)))
+            inputs["references"] = [image, MiniMaxH3AudioReference(audio=torch.zeros(2, 160)), image]
+            mask = torch.tensor([[[True, False], [False, False]]])
+            return pipe(**inputs, reference_keep_masks=[mask, ~mask])
+
+        baseline = run()
+        pipe.load_reference_lora_weights(weights)
+        adapted = run()
+        pipe.unload_reference_lora_weights()
+        restored = run()
+
+        changed = (adapted.get("noise_pred") != baseline.get("noise_pred")).any(dim=-1)[0]
+        assert changed[:4].all() and not changed[4:].any()
+        assert torch.equal(adapted.get("audio_noise_pred"), baseline.get("audio_noise_pred"))
+        assert torch.equal(restored.get("noise_pred"), baseline.get("noise_pred"))
+
     def test_reference_without_rates_is_not_resampled(self):
         r"""
         A reference that leaves its rates out is taken to already be at MiniMax-H3's own — 24 fps for frames, the
@@ -974,6 +1064,40 @@ class TestMiniMaxH3Reference:
     fields a modality has no use for do not exist on it. The rest is the pure geometry `MiniMaxH3Ref2VASetupStep`
     and the text encoder run a reference through before any VAE or conditioner sees it.
     """
+
+    @pytest.mark.parametrize(
+        "height, width, tier, drop",
+        [
+            (320, 576, (320, 184320), 0.646408),
+            (832, 480, (480, 399360), 0.66),
+            (768, 1344, (768, 1032192), 0.70),
+            (1024, 2048, (768, 1032192), 0.70),
+        ],
+    )
+    def test_codecopsd_resolution(self, height, width, tier, drop):
+        assert reference_video_size(height, width) == tier
+        assert video_drop_rate(height, width) == pytest.approx(drop, abs=1e-5)
+
+    def test_codecopsd_threshold_and_minimum_drop(self):
+        pytest.importorskip("codecopsd_codec")
+        pytest.importorskip("imageio_ffmpeg")
+        image = np.zeros((64, 64, 3), dtype=np.uint8)
+        still = codecopsd_mask(image, vlm_drop=False)
+        assert still.keep.shape == (1, 2, 2) and still.keep.any()
+        assert still.vlm_keep is None
+
+        # A static clip drops more than the requested fraction. A busy clip hits the requested minimum.
+        static = np.repeat(image[None], 22, axis=0)
+        busy = np.random.default_rng(0).integers(0, 256, static.shape, dtype=np.uint8)
+        threshold = codecopsd_mask(static, vlm_drop=False)
+        mask = codecopsd_mask(static, vlm_drop=True, video_drop=0.5)
+        assert 0 < mask.keep.sum() < 14
+        assert torch.equal(mask.keep, threshold.keep)
+        assert torch.equal(mask.keep, mask.vlm_keep)
+        mask = codecopsd_mask(busy, vlm_drop=True, video_drop=0.5)
+        assert mask.keep.shape == (7, 2, 2)
+        assert mask.keep.sum() == 14
+        assert torch.equal(mask.keep, mask.vlm_keep)
 
     def test_reference_defaults(self):
         r"""

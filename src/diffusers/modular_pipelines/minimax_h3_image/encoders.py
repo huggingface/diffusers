@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+
 import numpy as np
 import PIL.Image
 import torch
@@ -19,6 +20,7 @@ from transformers import Qwen2TokenizerFast, Qwen3VLForConditionalGeneration, Qw
 
 from ...models import AutoencoderKLMiniMaxH3Image
 from ...utils import logging
+from ..minimax_h3_reference import prune_vision_rows
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
 from .modular_pipeline import MiniMaxH3ImageModularPipeline
@@ -185,6 +187,11 @@ class MiniMaxH3ImageEditTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
+            InputParam(
+                "reference_pruning_masks",
+                type_hint=list,
+                description="CodecOPSD masks from reference preprocessing, one per visual reference.",
+            ),
             InputParam.template("prompt", description="The prompt to guide generation, a single string."),
             InputParam(
                 name="vision_images",
@@ -197,6 +204,11 @@ class MiniMaxH3ImageEditTextEncoderStep(ModularPipelineBlocks):
     @property
     def intermediate_outputs(self) -> list[OutputParam]:
         return [
+            OutputParam(
+                "vlm_keep_rows",
+                type_hint=torch.Tensor,
+                description="Kept rows in the original text and vision layout.",
+            ),
             OutputParam.template(
                 "prompt_embeds",
                 description=(
@@ -207,7 +219,7 @@ class MiniMaxH3ImageEditTextEncoderStep(ModularPipelineBlocks):
             OutputParam(
                 "text_token_tags",
                 type_hint=torch.Tensor,
-                description="The modality tag of every row of `prompt_embeds`; a vision block is tagged as image.",
+                description="Modality tags of the full presentation, before optional vision pruning.",
             ),
         ]
 
@@ -244,15 +256,25 @@ class MiniMaxH3ImageEditTextEncoderStep(ModularPipelineBlocks):
         token_ids += prompt_ids
         token_tags += [text_tag] * len(prompt_ids)
 
-        block_state.prompt_embeds = get_qwen3vl_prompt_embeds(
-            components.text_encoder,
-            processor,
-            token_ids,
-            {"pixel_values": vision["pixel_values"], "image_grid_thw": vision["image_grid_thw"]},
-            text_encoder_layer=components.text_encoder_layer,
-            device=components._execution_device,
-            dtype=components.text_encoder.dtype,
-        )
+        block_state.vlm_keep_rows = None
+        with prune_vision_rows(
+            components.text_encoder, block_state.reference_pruning_masks, vision, processor
+        ) as kept:
+            block_state.prompt_embeds = get_qwen3vl_prompt_embeds(
+                components.text_encoder,
+                processor,
+                token_ids,
+                {"pixel_values": vision["pixel_values"], "image_grid_thw": vision["image_grid_thw"]},
+                text_encoder_layer=components.text_encoder_layer,
+                device=components._execution_device,
+                dtype=components.text_encoder.dtype,
+            )
+        if kept is not None:
+            rows = kept.get("rows")
+            if rows is None or rows.numel() != len(token_ids) or int(rows.sum()) != block_state.prompt_embeds.shape[1]:
+                raise ValueError("Vision rows do not match the encoded prompt.")
+            block_state.vlm_keep_rows = rows
+        # Keep the full layout until rotary positions are assigned.
         block_state.text_token_tags = torch.tensor(token_tags, dtype=torch.long)
 
         self.set_block_state(state, block_state)
