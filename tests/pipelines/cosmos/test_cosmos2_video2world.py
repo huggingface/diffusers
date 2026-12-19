@@ -161,6 +161,57 @@ class TestCosmos2VideoToWorldPipeline(
             "VAE tiling should not affect the inference results"
         )
 
+    def test_num_videos_per_prompt(self):
+        pipe = self.get_pipeline()
+        pipe.set_progress_bar_config(disable=True)
+
+        prompts = ["dance monkey", "a cat walking"]
+        negative_prompts = ["bad quality", "blurry"]
+        images = [
+            PIL.Image.new("RGB", (32, 32), color=(10, 20, 30)),
+            PIL.Image.new("RGB", (32, 32), color=(200, 150, 100)),
+        ]
+        num_videos_per_prompt = 2
+
+        singles = []
+        for idx, (prompt, negative_prompt, image) in enumerate(zip(prompts, negative_prompts, images)):
+            for offset in range(num_videos_per_prompt):
+                inputs = self.get_dummy_inputs()
+                inputs.update(
+                    image=image,
+                    prompt=prompt,
+                    negative_prompt=negative_prompt,
+                    generator=self.get_generator(idx * num_videos_per_prompt + offset),
+                )
+                singles.append(pipe(**inputs).frames[0])
+        expected = torch.stack(singles)
+
+        batched_inputs = self.get_dummy_inputs()
+        batched_inputs.update(
+            image=images,
+            prompt=prompts,
+            negative_prompt=negative_prompts,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(len(prompts) * num_videos_per_prompt)],
+        )
+        batched = pipe(**batched_inputs).frames
+
+        assert batched.shape == (4, *self.output_shape)
+        assert torch.isfinite(batched).all()
+        assert_tensors_close(batched, expected, atol=1e-2, rtol=1e-2)
+
+        batched_single_gen_inputs = self.get_dummy_inputs()
+        batched_single_gen_inputs.update(
+            image=images,
+            prompt=prompts,
+            negative_prompt=negative_prompts,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=self.get_generator(0),
+        )
+        batched_single_gen = pipe(**batched_single_gen_inputs).frames
+        assert batched_single_gen.shape == (4, *self.output_shape)
+        assert torch.isfinite(batched_single_gen).all()
+
 
 class TestCosmos2VideoToWorldPipelineMemory(Cosmos2VideoToWorldPipelineTesterConfig, MemoryTesterMixin):
     """Memory optimization tests (CPU offload, group offload, layerwise casting) for the Cosmos2 video-to-world pipeline."""

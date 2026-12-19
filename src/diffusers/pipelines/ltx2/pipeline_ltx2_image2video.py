@@ -828,13 +828,20 @@ class LTX2ImageToVideoPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraL
                 )
             return latents.to(device=device, dtype=dtype), conditioning_mask
 
-        if isinstance(generator, list):
-            if len(generator) != batch_size:
-                raise ValueError(
-                    f"You have passed a list of generators of length {len(generator)}, but requested an effective batch"
-                    f" size of {batch_size}. Make sure the batch size matches the length of the generators."
-                )
+        if isinstance(generator, list) and len(generator) != batch_size:
+            raise ValueError(
+                f"You have passed a list of generators of length {len(generator)}, but requested an effective batch"
+                f" size of {batch_size}. Make sure the batch size matches the length of the generators."
+            )
 
+        if image.shape[0] != batch_size:
+            if batch_size % image.shape[0] != 0:
+                raise ValueError(
+                    f"Conditioning `image` batch size ({image.shape[0]}) must divide effective batch size ({batch_size})."
+                )
+            image = image.repeat_interleave(batch_size // image.shape[0], dim=0)
+
+        if isinstance(generator, list):
             init_latents = [
                 retrieve_latents(self.vae.encode(image[i].unsqueeze(0).unsqueeze(2)), generator[i], "argmax")
                 for i in range(batch_size)
