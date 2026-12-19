@@ -513,19 +513,25 @@ class RMSNorm(nn.Module):
             if self.bias is not None:
                 hidden_states = hidden_states + self.bias
         else:
-            input_dtype = hidden_states.dtype
-            variance = hidden_states.to(torch.float32).pow(2).mean(-1, keepdim=True)
-            hidden_states = hidden_states * torch.rsqrt(variance + self.eps)
-
-            if self.weight is not None:
-                # convert into half-precision if necessary
-                if self.weight.dtype in [torch.float16, torch.bfloat16]:
-                    hidden_states = hidden_states.to(self.weight.dtype)
-                hidden_states = hidden_states * self.weight
-                if self.bias is not None:
-                    hidden_states = hidden_states + self.bias
+            can_use_native_rms_norm = not torch.is_grad_enabled() and (
+                self.weight is None or hidden_states.dtype == self.weight.dtype
+            )
+            if can_use_native_rms_norm:
+                normalized_shape = hidden_states.shape[-1:] if self.weight is None else self.dim
+                hidden_states = F.rms_norm(hidden_states, normalized_shape, self.weight, self.eps)
             else:
-                hidden_states = hidden_states.to(input_dtype)
+                input_dtype = hidden_states.dtype
+                variance = hidden_states.to(torch.float32).pow(2).mean(-1, keepdim=True)
+                hidden_states = hidden_states * torch.rsqrt(variance + self.eps)
+
+                if self.weight is not None:
+                    if self.weight.dtype in [torch.float16, torch.bfloat16]:
+                        hidden_states = hidden_states.to(self.weight.dtype)
+                    hidden_states = hidden_states * self.weight
+                else:
+                    hidden_states = hidden_states.to(input_dtype)
+            if self.bias is not None:
+                hidden_states = hidden_states + self.bias
 
         return hidden_states
 
