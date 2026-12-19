@@ -2579,6 +2579,7 @@ class TemplatedUlyssesAttention(torch.autograd.Function):
         B, S_Q_LOCAL, H, D = query.shape
         _, S_KV_LOCAL, _, _ = key.shape
         H_LOCAL = H // world_size
+        ctx.s_kv_local = S_KV_LOCAL
         query = query.reshape(B, S_Q_LOCAL, world_size, H_LOCAL, D).permute(2, 1, 0, 3, 4).contiguous()
         key = key.reshape(B, S_KV_LOCAL, world_size, H_LOCAL, D).permute(2, 1, 0, 3, 4).contiguous()
         value = value.reshape(B, S_KV_LOCAL, world_size, H_LOCAL, D).permute(2, 1, 0, 3, 4).contiguous()
@@ -2631,19 +2632,19 @@ class TemplatedUlyssesAttention(torch.autograd.Function):
         world_size = ctx._parallel_config.context_parallel_config.ulysses_degree
         group = ulysses_mesh.get_group()
 
-        B, S_LOCAL, H, D = grad_out.shape
+        B, S_Q_LOCAL, H, D = grad_out.shape
+        S_KV_LOCAL = ctx.s_kv_local
         H_LOCAL = H // world_size
 
-        grad_out = grad_out.reshape(B, S_LOCAL, world_size, H_LOCAL, D).permute(2, 1, 0, 3, 4).contiguous()
+        grad_out = grad_out.reshape(B, S_Q_LOCAL, world_size, H_LOCAL, D).permute(2, 1, 0, 3, 4).contiguous()
         grad_out = _all_to_all_single(grad_out, group)
         grad_out = grad_out.flatten(0, 1).permute(1, 0, 2, 3).contiguous()
 
         grad_query_op, grad_key_op, grad_value_op, *_ = ctx.backward_op(ctx, grad_out)
 
-        grad_query, grad_key, grad_value = (
-            x.reshape(B, world_size, S_LOCAL, H_LOCAL, D).permute(1, 3, 0, 2, 4).contiguous()
-            for x in (grad_query_op, grad_key_op, grad_value_op)
-        )
+        grad_query = grad_query_op.reshape(B, world_size, S_Q_LOCAL, H_LOCAL, D).permute(1, 3, 0, 2, 4).contiguous()
+        grad_key = grad_key_op.reshape(B, world_size, S_KV_LOCAL, H_LOCAL, D).permute(1, 3, 0, 2, 4).contiguous()
+        grad_value = grad_value_op.reshape(B, world_size, S_KV_LOCAL, H_LOCAL, D).permute(1, 3, 0, 2, 4).contiguous()
         grad_query, grad_key, grad_value = (_all_to_all_single(x, group) for x in (grad_query, grad_key, grad_value))
         grad_query, grad_key, grad_value = (
             x.flatten(0, 1).permute(1, 2, 0, 3).contiguous() for x in (grad_query, grad_key, grad_value)
