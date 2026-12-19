@@ -3315,12 +3315,42 @@ def _convert_non_diffusers_krea2_lora_to_diffusers(state_dict):
     """
     Convert a non-diffusers Krea 2 LoRA state dict to the diffusers format.
 
-    Maps the original `krea-ai/krea-2` module names onto `Krea2Transformer2DModel`. Handles both the `diffusion_model.`
-    prefix (Krea 2 reference trainer / ComfyUI) and the `base_model.model.` prefix (Ostris AI-Toolkit).
+    Maps the original `krea-ai/krea-2` module names onto `Krea2Transformer2DModel`. Handles:
+    - the `diffusion_model.` prefix (Krea 2 reference trainer / ComfyUI) and the `base_model.model.` prefix (Ostris
+      AI-Toolkit)
+    - Kohya's flattened `lora_unet_` module names (`lora_unet_blocks_0_attn_wq`)
+    - `lora_down`/`lora_up` -> `lora_A`/`lora_B`, with `.alpha` folded into the weights
     """
     state_dict = {
         k.removeprefix("base_model.model.").removeprefix("diffusion_model."): v for k, v in state_dict.items()
     }
+
+    if any(k.startswith("lora_unet_") for k in state_dict):
+        # Kohya flattens the module path with `_` (`lora_unet_blocks_0_attn_wq`). Every `_` was a `.`, except the
+        # ones inside `layerwise_blocks` and `refiner_blocks`.
+        def unflatten(key):
+            module, suffix = key.split(".", 1)
+            module = module.removeprefix("lora_unet_").replace("_", ".")
+            module = module.replace("layerwise.blocks", "layerwise_blocks").replace("refiner.blocks", "refiner_blocks")
+            return f"{module}.{suffix}"
+
+        state_dict = {unflatten(k) if k.startswith("lora_unet_") else k: v for k, v in state_dict.items()}
+
+    # Kohya and ComfyUI name the pair `lora_down`/`lora_up` and may store a per-module `.alpha`.
+    state_dict = {
+        k.replace(".lora_down.", ".lora_A.").replace(".lora_up.", ".lora_B."): v for k, v in state_dict.items()
+    }
+    for alpha_key in [k for k in state_dict if k.endswith(".alpha")]:
+        module = alpha_key.removesuffix(".alpha")
+        down_weight = state_dict[f"{module}.lora_A.weight"]
+        # LoRA is scaled by `alpha / rank` in the forward pass, so fold that scale into the weights.
+        scale_down = state_dict.pop(alpha_key).item() / down_weight.shape[0]
+        scale_up = 1.0
+        while scale_down * 2 < scale_up:
+            scale_down *= 2
+            scale_up /= 2
+        state_dict[f"{module}.lora_A.weight"] = down_weight * scale_down
+        state_dict[f"{module}.lora_B.weight"] = state_dict[f"{module}.lora_B.weight"] * scale_up
 
     attn_map = {"wq": "to_q", "wk": "to_k", "wv": "to_v", "wo": "to_out.0", "gate": "to_gate"}
     ff_map = {"gate": "ff.gate", "up": "ff.up", "down": "ff.down"}
