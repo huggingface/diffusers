@@ -293,13 +293,39 @@ encode_video(
 
 ### Compress visual references with CodecOPSD
 
-[CodecOPSD](https://huggingface.co/HikariDawn/CodecOPSD-H3-Ref2VA) uses motion and detail in the reference media to select which patches the denoiser reads. The LoRA applies only to the retained visual reference patches. After vision encoding, the language model reads the retained visual tokens and all text. The preset does not prune audio tokens.
+[CodecOPSD](https://huggingface.co/HikariDawn/CodecOPSD-H3-Ref2VA) uses motion and detail to select visual reference patches. The LoRA applies only to retained patches. Text and audio tokens are preserved.
 
-The preset requires `imageio-ffmpeg==0.7.0` and the [codecopsd-codec wheel](https://github.com/Kiteretsu77/CodecOPSD/releases/tag/v0.1.0) for your platform (Linux x86_64 or aarch64). You can use a custom mask without either dependency. You do not need to install the full CodecOPSD package.
+<details>
+<summary>Install the codec reader and PyAV</summary>
 
-Reuse `pipe`, `subject` and `motion` from the `ref2va` example above. Use an unsharded transformer for the reference LoRA.
+Run one command for your platform. Linux selects the wheel automatically. You don't need the full CodecOPSD package.
+
+**Linux (x86_64 or aarch64, glibc 2.28+)**
+
+```bash
+python -m pip install av "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.0/codecopsd_codec-0.1.0-cp310-abi3-linux_$(uname -m).whl"
+```
+
+**Windows (x64)**
+
+```powershell
+python -m pip install av "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.1/codecopsd_codec-0.1.0-cp310-abi3-win_amd64.whl"
+```
+
+**macOS (Apple silicon, arm64)**
+
+```bash
+python -m pip install av "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.2/codecopsd_codec-0.1.0-cp310-abi3-macosx_11_0_arm64.whl"
+```
+
+</details>
+
+Reuse `pipe` and `subject` from the `ref2va` example above with an unsharded transformer.
 
 ```py
+motion = MiniMaxH3VideoReference.from_file(
+    "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/hiker.mp4"
+)
 pipe.load_reference_lora_weights(
     "HikariDawn/CodecOPSD-H3-Ref2VA",
     weight_name="codecopsd_minimax_h3_ref2va.safetensors",
@@ -307,7 +333,7 @@ pipe.load_reference_lora_weights(
 try:
     results = pipe(
         prompt="The subject walks through a forest at the pace shown in the video.",
-        references=[subject, MiniMaxH3VideoReference(frames=motion, fps=30.0)],
+        references=[subject, motion],
         reference_keep_masks="codecopsd",
         width=832,
         height=480,
@@ -318,11 +344,21 @@ finally:
     pipe.unload_reference_lora_weights()
 ```
 
-The preset bounds the short edge of each reference image to 1024 through 2048 pixels. It chooses a reference video resolution tier based on the output short edge and uses the same frames for both encoders. The minimum video drop rate depends on the output area, reaching 66% at 832 × 480 and 70% at 1344 × 768 pixels. The content threshold can drop more patches. Images use only the content threshold. For reproducible masks, use the same decoded RGB pixels and x264 build.
+- **Images** use a short edge of 1024 to 2048 pixels and content thresholds alone.
+- **Videos** use the same frames for both encoders. The output size determines the reference resolution and minimum drop rate (66% at 832 × 480, 70% at 1344 × 768). Content thresholds can drop more patches.
 
-Set `vlm_drop=False` to keep all vision tokens for the language model. Omitting `reference_keep_masks` keeps every patch and uses the original reference sizes. The reference LoRA remains active until unloaded.
+Set `vlm_drop=False` to keep all vision tokens for the language model. After unloading the LoRA, omit `reference_keep_masks` to restore the default reference sizes and keep all patches.
 
-For custom pruning, pass a callable to `reference_keep_masks`. It receives resized `uint8` RGB pixels shaped `(3, height, width)` for an image or `(frames, 3, height, width)` for a video. Return a boolean tensor shaped `(latent_frames, patch_rows, patch_columns)`, with one frame for an image. You can also pass a list of these tensors in reference order, skipping audio. Keep at least one patch per visual reference.
+<details>
+<summary>Custom masks and reproducibility</summary>
+
+For reproducible CodecOPSD masks, use identical decoded RGB pixels and the same x264 build.
+
+To skip the codec reader, pass `reference_keep_masks` a list of boolean tensors in visual reference order, skipping audio. Each mask has shape `(latent_frames, patch_rows, patch_columns)`, with one frame for images and at least one retained patch per reference.
+
+You can also pass a callable that returns one such mask for each resized `uint8` RGB input shaped `(3, height, width)` for images or `(frames, 3, height, width)` for videos.
+
+</details>
 
 ### A generation as a reference
 

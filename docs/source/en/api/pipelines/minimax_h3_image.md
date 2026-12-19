@@ -79,7 +79,32 @@ The prompt is used verbatim, with no chat template, and long, complete descripti
 
 ### Compress visual references with CodecOPSD
 
-For edits, [CodecOPSD](https://huggingface.co/HikariDawn/CodecOPSD-H3-Image) selects reference patches for the denoiser and vision tokens for the language model. It keeps the original image sizing and sampling schedule. Use the [same optional codec reader as MiniMax-H3](./minimax_h3#compress-visual-references-with-codecopsd) and the **image** adapter.
+[CodecOPSD](https://huggingface.co/HikariDawn/CodecOPSD-H3-Image) prunes visual reference tokens during editing while preserving image sizes and the sampling schedule.
+
+<details>
+<summary>Install the codec reader</summary>
+
+Run one command for your platform. Linux selects the wheel automatically. Skip this step if you installed the reader for [MiniMax-H3](./minimax_h3#compress-visual-references-with-codecopsd).
+
+**Linux (x86_64 or aarch64, glibc 2.28+)**
+
+```bash
+python -m pip install "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.0/codecopsd_codec-0.1.0-cp310-abi3-linux_$(uname -m).whl"
+```
+
+**Windows (x64)**
+
+```powershell
+python -m pip install "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.1/codecopsd_codec-0.1.0-cp310-abi3-win_amd64.whl"
+```
+
+**macOS (Apple silicon, arm64)**
+
+```bash
+python -m pip install "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.2/codecopsd_codec-0.1.0-cp310-abi3-macosx_11_0_arm64.whl"
+```
+
+</details>
 
 Reuse `pipe` and `reference` from the editing example above.
 
@@ -102,7 +127,7 @@ finally:
     pipe.unload_reference_lora_weights()
 ```
 
-Set `vlm_drop=False` to keep all vision tokens for the language model. To run the original edit, unload the adapter and omit `reference_keep_masks`.
+Set `vlm_drop=False` to keep all vision tokens for the language model. After unloading the LoRA, omit `reference_keep_masks` to restore the default edit.
 
 ## Prompt enhancement
 

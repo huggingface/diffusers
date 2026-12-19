@@ -64,8 +64,9 @@ def _read_codec_signals(rgb: np.ndarray, is_video: bool) -> tuple[torch.Tensor, 
         from codecopsd_codec import read
     except ImportError as error:
         raise ImportError(
-            'The "codecopsd" preset requires codecopsd-codec and imageio-ffmpeg. '
-            "See the MiniMax-H3 pipeline documentation for installation or pass boolean masks instead."
+            'The "codecopsd" preset requires codecopsd-codec and imageio-ffmpeg==0.7.0. '
+            'Run the pip command for your platform under "Compress visual references with CodecOPSD" '
+            "in the MiniMax-H3 or MiniMax-H3-Image guide, or pass boolean masks instead."
         ) from error
 
     frames, height, width, _ = rgb.shape
