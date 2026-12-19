@@ -60,6 +60,21 @@ The table below summarizes the available Stable Diffusion pipelines, their suppo
             </td>
         </tr>
         <tr>
+            <td class="px-4 py-2 text-gray-700"><a href="./cpam">StableDiffusionCPAMPipeline</a></td>
+            <td class="px-4 py-2 text-gray-700">context-preserving object or background editing</td>
+            <td class="px-4 py-2"></td>
+        </tr>
+        <tr>
+            <td class="px-4 py-2 text-gray-700"><a href="./focusdiff">StableDiffusionFocusDiffPipeline</a></td>
+            <td class="px-4 py-2 text-gray-700">localized editing with refocused attention</td>
+            <td class="px-4 py-2"></td>
+        </tr>
+        <tr>
+            <td class="px-4 py-2 text-gray-700"><a href="./pandora">StableDiffusionPANDORAPipeline</a></td>
+            <td class="px-4 py-2 text-gray-700">prompt-free object removal</td>
+            <td class="px-4 py-2"></td>
+        </tr>
+        <tr>
             <td class="px-4 py-2 text-gray-700">
             <a href="./inpaint">StableDiffusionInpaint</a>
             </td>
