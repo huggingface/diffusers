@@ -219,6 +219,80 @@ class TestHunyuanSkyreelsImageToVideoPipeline(HunyuanSkyreelsImageToVideoPipelin
     def test_inference_batch_single_identical(self):
         pass
 
+    def test_num_videos_per_prompt_with_image_conditioning(self):
+        pipe = self.get_pipeline()
+        pipe.set_progress_bar_config(disable=True)
+        num_videos_per_prompt = 2
+
+        # 1. Single prompt + single image + generator list matches separate single-video runs
+        singles = []
+        for idx in range(num_videos_per_prompt):
+            inputs = self.get_dummy_inputs()
+            inputs["generator"] = self.get_generator(idx)
+            singles.append(pipe(**inputs).frames[0])
+        expected = torch.stack(singles)
+
+        batched_inputs = self.get_dummy_inputs()
+        batched_inputs.update(
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(num_videos_per_prompt)],
+        )
+        batched = pipe(**batched_inputs).frames
+        assert batched.shape == (num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(batched).all()
+        torch.testing.assert_close(batched, expected, atol=1e-2, rtol=1e-2)
+
+        # 2. Single generator with num_videos_per_prompt > 1
+        single_gen_inputs = self.get_dummy_inputs()
+        single_gen_inputs.update(num_videos_per_prompt=num_videos_per_prompt, generator=self.get_generator(0))
+        single_gen_out = pipe(**single_gen_inputs).frames
+        assert single_gen_out.shape == (num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(single_gen_out).all()
+
+        # 3. Multiple prompts + distinct images + num_videos_per_prompt > 1 + generator list
+        prompts = ["a", "b"]
+        images = [Image.new("RGB", (16, 16), (32, 64, 96)), Image.new("RGB", (16, 16), (192, 128, 64))]
+        multi_singles = []
+        gen_idx = 0
+        for p, img in zip(prompts, images):
+            for _ in range(num_videos_per_prompt):
+                inputs = self.get_dummy_inputs()
+                inputs.update(prompt=p, image=img, generator=self.get_generator(gen_idx))
+                multi_singles.append(pipe(**inputs).frames[0])
+                gen_idx += 1
+        expected_multi = torch.stack(multi_singles)
+
+        multi_inputs = self.get_dummy_inputs()
+        multi_inputs.update(
+            prompt=prompts,
+            image=images,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(len(prompts) * num_videos_per_prompt)],
+        )
+        multi_out = pipe(**multi_inputs).frames
+        assert multi_out.shape == (len(prompts) * num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(multi_out).all()
+        torch.testing.assert_close(multi_out, expected_multi, atol=1e-2, rtol=1e-2)
+
+        # 4. True CFG enabled with num_videos_per_prompt > 1
+        cfg_inputs = self.get_dummy_inputs()
+        cfg_inputs.update(
+            prompt="a",
+            negative_prompt="a",
+            true_cfg_scale=2.0,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(num_videos_per_prompt)],
+        )
+        cfg_out = pipe(**cfg_inputs).frames
+        assert cfg_out.shape == (num_videos_per_prompt, *self.output_shape)
+        assert torch.isfinite(cfg_out).all()
+
+        # 5. Generator list length mismatch still raises ValueError
+        bad_inputs = self.get_dummy_inputs()
+        bad_inputs.update(num_videos_per_prompt=num_videos_per_prompt, generator=[self.get_generator(0)])
+        with pytest.raises(ValueError, match="Make sure the batch size matches the length of the generators"):
+            pipe(**bad_inputs)
+
 
 class TestHunyuanSkyreelsImageToVideoPipelineMemory(
     HunyuanSkyreelsImageToVideoPipelineTesterConfig, MemoryTesterMixin
