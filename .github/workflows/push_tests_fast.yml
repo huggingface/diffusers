@@ -73,7 +73,7 @@ jobs:
 
     - name: Environment
       run: |
-        diffusers-cli env
+        diffusers env
 
     - name: Run fast PyTorch CPU tests
       if: ${{ matrix.config.framework == 'pytorch' }}

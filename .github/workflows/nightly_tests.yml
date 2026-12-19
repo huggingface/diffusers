@@ -91,7 +91,7 @@ jobs:
           uv pip install pytest-reportlog
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
       - name: Pipeline CUDA Test
         env:
           HF_OIDC_RESOURCE: Diffusers-CI-Bot
@@ -147,7 +147,7 @@ jobs:
         uv pip uninstall accelerate && uv pip install -U accelerate@git+https://github.com/huggingface/accelerate.git
         uv pip install pytest-reportlog
     - name: Environment
-      run: diffusers-cli env
+      run: diffusers env
 
     - name: Run nightly PyTorch CUDA tests for non-pipeline modules
       if: ${{ matrix.module != 'examples'}}
@@ -216,7 +216,7 @@ jobs:
         uv pip uninstall transformers huggingface_hub && UV_PRERELEASE=allow uv pip install -U transformers@git+https://github.com/huggingface/transformers.git
     - name: Environment
       run: |
-        diffusers-cli env
+        diffusers env
     - name: Run torch compile tests on GPU
       env:
         HF_OIDC_RESOURCE: Diffusers-CI-Bot
@@ -263,7 +263,7 @@ jobs:
           uv pip install pytest-reportlog
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
       - name: Selected Torch CUDA Test on big GPU
         env:
           HF_OIDC_RESOURCE: Diffusers-CI-Bot
@@ -317,7 +317,7 @@ jobs:
 
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
 
       - name: Run PyTorch CUDA tests
         env:
@@ -396,7 +396,7 @@ jobs:
           uv pip uninstall transformers huggingface_hub && UV_PRERELEASE=allow uv pip install -U transformers@git+https://github.com/huggingface/transformers.git
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
       - name: ${{ matrix.config.backend }} quantization tests on GPU
         env:
           HF_OIDC_RESOURCE: Diffusers-CI-Bot
@@ -452,7 +452,7 @@ jobs:
           uv pip install pytest-reportlog
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
       - name: Pipeline-level quantization tests on GPU
         env:
           HF_OIDC_RESOURCE: Diffusers-CI-Bot
@@ -569,7 +569,7 @@ jobs:
 #      - name: Environment
 #        shell: arch -arch arm64 bash {0}
 #        run: |
-#          ${CONDA_RUN} diffusers-cli env
+#          ${CONDA_RUN} diffusers env
 #      - name: Run nightly PyTorch tests on M1 (MPS)
 #        shell: arch -arch arm64 bash {0}
 #        env:
@@ -625,7 +625,7 @@ jobs:
 #      - name: Environment
 #        shell: arch -arch arm64 bash {0}
 #        run: |
-#          ${CONDA_RUN} diffusers-cli env
+#          ${CONDA_RUN} diffusers env
 #      - name: Run nightly PyTorch tests on M1 (MPS)
 #        shell: arch -arch arm64 bash {0}
 #        env:
