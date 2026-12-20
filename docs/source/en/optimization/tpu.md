@@ -149,7 +149,7 @@ if dist.get_rank() == 0:
 Launch one process per chip. Set `--nproc_per_node` to use all the number of TPU chips on your host.
 
 ```bash
-eval $(python -m torch_tpu._internal.distributed.launchers.singlehost_wrapper | sed 's/^/export /')
+eval $(python -m torch_tpu._internal.distributed.distributed | sed 's/^/export /')
 torchrun --nproc_per_node=8 flux2_tp.py
 ```
 

@@ -13,7 +13,14 @@ import torch
 import torch.utils.benchmark as benchmark
 
 from diffusers.models.modeling_utils import ModelMixin
-from diffusers.utils.testing_utils import require_torch_gpu, torch_device
+from diffusers.utils.testing_utils import (
+    backend_empty_cache,
+    backend_max_memory_allocated,
+    backend_reset_max_memory_allocated,
+    backend_reset_peak_memory_stats,
+    require_torch_accelerator,
+    torch_device,
+)
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -33,9 +40,9 @@ def benchmark_fn(f, *args, **kwargs):
 
 def flush():
     gc.collect()
-    torch.cuda.empty_cache()
-    torch.cuda.reset_max_memory_allocated()
-    torch.cuda.reset_peak_memory_stats()
+    backend_empty_cache(torch_device)
+    backend_reset_max_memory_allocated(torch_device)
+    backend_reset_peak_memory_stats(torch_device)
 
 
 # Adapted from https://github.com/lucasb-eyer/cnn_vit_benchmarks/blob/15b665ff758e8062131353076153905cae00a71f/main.py
@@ -97,7 +104,7 @@ class BenchmarkScenario:
     compile_kwargs: dict[str, Any] | None = None
 
 
-@require_torch_gpu
+@require_torch_accelerator
 class BenchmarkMixin:
     def pre_benchmark(self):
         flush()
@@ -235,7 +242,7 @@ class BenchmarkMixin:
             for _ in range(NUM_WARMUP_ROUNDS):
                 _ = model(**inp)
             time_s = benchmark_fn(lambda m, d: m(**d), model, inp)
-        mem_gb = torch.cuda.max_memory_allocated() / (1024**3)
+        mem_gb = backend_max_memory_allocated(torch_device) / (1024**3)
         mem_gb = round(mem_gb, 2)
 
         # teardown
