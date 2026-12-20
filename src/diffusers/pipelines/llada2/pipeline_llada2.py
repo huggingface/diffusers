@@ -415,9 +415,9 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 tokens in a block are resolved the pipeline keeps refining: if the model predicts a different token
                 with confidence above this threshold, the existing token is replaced. `None`, `0.0`, or a negative
                 value disables editing.
-            max_post_steps (`int`):
-                Maximum number of additional refinement iterations after all mask tokens in a block are resolved. Only
-                used when `editing_threshold` is enabled. Defaults to `16`.
+            max_post_steps (`int`, *optional*, defaults to 16):
+                Number of additional editing steps allowed after the first editing pass. Editing stops early when a
+                pass makes no changes.
             minimal_topk (`int`, *optional*):
                 Deprecated and unused by the scheduler; it only ever capped `num_inference_steps` at `gen_length //
                 minimal_topk`.

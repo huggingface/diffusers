@@ -47,7 +47,10 @@ print(output.texts[0])
 
 ## Callbacks
 
-Callbacks run after each refinement step, in both phases. Pass `callback_on_step_end_tensor_inputs` to select
+The callback runs after each refinement step. `step` counts steps across the entire generation. `timestep`
+starts at zero for each block and continues increasing during editing, even after the last scheduled step.
+
+Pass `callback_on_step_end_tensor_inputs` to select
 which tensors are included in `callback_kwargs`: `block_x` (the sequence window being refined), `active_block`,
 `pred_original_sample`, `sampled_probs`, `committed_mask` (the mask-filling commits) and `edited_mask` (the
 overwrites). Return `{"block_x": ...}` from the callback to replace the window.

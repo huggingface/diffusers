@@ -38,7 +38,7 @@ class EntropyBoundScheduler(DiscreteSchedulerMixin, ConfigMixin):
 
     Args:
         entropy_bound (`float`, defaults to 0.1):
-            The maximum tolerated joint entropy of the accepted tokens. Larger values accept more tokens per step.
+            Maximum cumulative entropy of the predictions preceding a candidate in ascending entropy order.
         t_max (`float`, defaults to 0.8):
             Sampling temperature on the first denoising step.
         t_min (`float`, defaults to 0.4):
@@ -80,10 +80,27 @@ class EntropyBoundScheduler(DiscreteSchedulerMixin, ConfigMixin):
         return_dict: bool = True,
     ) -> DiscreteSchedulerOutput | tuple:
         """
-        Accept low-entropy tokens and resample the remaining positions.
+        Accept low-entropy predictions and resample the remaining positions.
 
-        `step_index` starts at zero. Pass raw logits as `model_output` for confidence scoring and optionally pass
-        filtered logits as `sampling_logits` for the token draw.
+        Args:
+            model_output (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
+                Raw model logits used to compute the confidence of each predicted token.
+            step_index (`int` or `torch.Tensor`):
+                Zero-based index of the current step in the block.
+            sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
+                Current token IDs.
+            sampling_logits (`torch.Tensor`, *optional*):
+                Logits used for both sampling and entropy estimation. If omitted, the scheduler applies its temperature
+                schedule to `model_output`.
+            generator (`torch.Generator`, *optional*):
+                Random number generator for reproducible sampling.
+            return_dict (`bool`, *optional*, defaults to `True`):
+                Whether to return a [`DiscreteSchedulerOutput`] or a tuple.
+
+        Returns:
+            [`DiscreteSchedulerOutput`] or `tuple`:
+                Use `prev_sample` as the input to the next step. If `return_dict=False`, the first tuple element
+                contains the updated token IDs.
         """
         step_index = self._validate_step_index(step_index)
         entropy_bound = float(self.config.entropy_bound)

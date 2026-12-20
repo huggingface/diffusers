@@ -82,9 +82,8 @@ strategy without touching anything else. Three schedulers are available:
   [`BlockRefinementScheduler`] instead — DiffusionGemma's canvas has no mask token.)
 - [`DiscreteDDIMScheduler`]: samples each position from the exact discrete posterior of the uniform corruption process
   (D3PM). It is parameter free, and the final step deterministically commits the predicted tokens.
-- [`EntropyBoundScheduler`]: commits the lowest-entropy positions whose joint entropy stays under `entropy_bound`, so
-  roughly independent tokens are accepted together. It anneals its sampling temperature from `t_max` (`0.8`) on the
-  first step down to `t_min` (`0.4`) on the last, matching the released checkpoint's sampler.
+- [`EntropyBoundScheduler`]: accepts low-entropy predictions first and resamples the remaining positions. The
+  temperature starts at `t_max` (0.8) and decreases toward `t_min` (0.4). The final step commits every prediction.
 
 ```py
 from diffusers import DiscreteDDIMScheduler, EntropyBoundScheduler
@@ -95,14 +94,18 @@ output = pipe(prompt="Why is the sky blue?", gen_length=256, num_inference_steps
 print(output.texts[0])
 ```
 
-Pass sampling settings to the pipeline for each generation.
+Pass `temperature`, `top_k`, and `top_p` to the pipeline to control sampling for a single generation.
+Uniform refinement and discrete DDIM use greedy token predictions by default. Set a positive `temperature`
+to sample with top-k or top-p filtering. For [`EntropyBoundScheduler`], omit `temperature` to use the
+annealing schedule or pass a positive value to use a fixed temperature.
+
+Only [`UniformRefinementScheduler`] uses `threshold` and `editing_threshold`. For example, lower `threshold`
+to commit more tokens early in the denoising process.
 
 ```py
+pipe.scheduler = UniformRefinementScheduler()
 output = pipe(prompt="Why is the sky blue?", threshold=0.9, temperature=0.7)
 ```
-
-By default, [`EntropyBoundScheduler`] anneals the temperature toward `t_min`. A positive `temperature`
-overrides the schedule. Uniform refinement and discrete DDIM default to greedy sampling.
 
 ### Predictor-corrector sampling
 

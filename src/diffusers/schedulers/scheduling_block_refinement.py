@@ -154,10 +154,36 @@ class BlockRefinementScheduler(DiscreteSchedulerMixin, ConfigMixin):
         return_dict: bool = True,
     ) -> BlockRefinementSchedulerOutput | tuple:
         """
-        Commit masked positions and edit eligible tokens. Pass the tokenizer’s `mask_token_id` on every step.
+        Fill masked positions and optionally edit previously resolved tokens.
 
-        `step_index` starts at zero. Pass raw logits as `model_output` for confidence scoring and optionally pass
-        filtered logits as `sampling_logits` for the token draw.
+        Args:
+            model_output (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
+                Raw model logits used to compute the confidence of each predicted token.
+            step_index (`int` or `torch.Tensor`):
+                Zero-based index of the current step in the block.
+            sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
+                Current token IDs.
+            sampling_logits (`torch.Tensor`, *optional*):
+                Logits used to sample candidate tokens. If omitted, the scheduler selects the most likely token at each
+                position.
+            mask_token_id (`int`):
+                Token ID that marks positions to fill.
+            prompt_mask (`torch.BoolTensor` of shape `(block_length,)`, *optional*):
+                Positions protected from editing across the batch.
+            threshold (`float`, *optional*, defaults to 0.95):
+                Commit predictions above this confidence even when the step quota is met.
+            editing_threshold (`float`, *optional*):
+                Replace a resolved token if a different prediction exceeds this confidence. Omit this argument or pass
+                a nonpositive value to disable editing.
+            generator (`torch.Generator`, *optional*):
+                Random number generator for reproducible sampling.
+            return_dict (`bool`, *optional*, defaults to `True`):
+                Whether to return a [`DiscreteSchedulerOutput`] or a tuple.
+
+        Returns:
+            [`DiscreteSchedulerOutput`] or `tuple`:
+                Use `prev_sample` as the input to the next step. If `return_dict=False`, the first tuple element
+                contains the updated token IDs.
         """
         step_index = self._validate_step_index(step_index, allow_overrun=True)
         if threshold < 0.0:
