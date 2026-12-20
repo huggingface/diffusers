@@ -1298,7 +1298,7 @@ class AutoencoderKLLTXVideo(ModelMixin, AutoencoderMixin, ConfigMixin, FromOrigi
         if self.use_slicing and z.shape[0] > 1:
             if temb is not None:
                 decoded_slices = [
-                    self._decode(z_slice, t_slice).sample for z_slice, t_slice in (z.split(1), temb.split(1))
+                    self._decode(z_slice, t_slice).sample for z_slice, t_slice in zip(z.split(1), temb.split(1))
                 ]
             else:
                 decoded_slices = [self._decode(z_slice).sample for z_slice in z.split(1)]
