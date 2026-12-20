@@ -24,8 +24,8 @@ class UniformRefinementScheduler(DiscreteSchedulerMixin, ConfigMixin):
     """
     Commit-by-confidence scheduler for the uniform corruption process.
 
-    Each position holds a real token. The caller tracks committed positions for each canvas and passes
-    them to `step`. The scheduler fills undecided positions with uniformly random tokens.
+    Each position holds a real token. The caller tracks committed positions for each canvas and passes them to `step`.
+    The scheduler fills undecided positions with uniformly random tokens.
 
     Args:
         num_inference_steps (`int`, defaults to 32):
@@ -57,8 +57,8 @@ class UniformRefinementScheduler(DiscreteSchedulerMixin, ConfigMixin):
         """
         Pass the union of earlier `committed_mask` outputs as `committed` for this canvas.
 
-        `step_index` starts at zero. Pass raw logits as `model_output` for confidence scoring and optionally
-        pass filtered logits as `sampling_logits` for the token draw.
+        `step_index` starts at zero. Pass raw logits as `model_output` for confidence scoring and optionally pass
+        filtered logits as `sampling_logits` for the token draw.
         """
         step_index = self._validate_step_index(step_index)
         if threshold < 0.0:

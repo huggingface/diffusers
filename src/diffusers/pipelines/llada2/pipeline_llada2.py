@@ -411,9 +411,10 @@ class LLaDA2Pipeline(DiffusionPipeline):
             threshold (`float`, *optional*):
                 Confidence threshold for committing tokens.
             editing_threshold (`float`, *optional*):
-                Confidence threshold for editing already-committed (non-mask) tokens. When positive, after all mask tokens in a block are resolved the pipeline keeps
-                refining: if the model predicts a different token with confidence above this threshold, the existing
-                token is replaced. `None`, `0.0`, or a negative value disables editing.
+                Confidence threshold for editing already-committed (non-mask) tokens. When positive, after all mask
+                tokens in a block are resolved the pipeline keeps refining: if the model predicts a different token
+                with confidence above this threshold, the existing token is replaced. `None`, `0.0`, or a negative
+                value disables editing.
             max_post_steps (`int`):
                 Maximum number of additional refinement iterations after all mask tokens in a block are resolved. Only
                 used when `editing_threshold` is enabled. Defaults to `16`.
@@ -435,7 +436,8 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 Whether to return a [`LLaDA2PipelineOutput`] instead of a tuple.
             callback_on_step_end (`Callable` or `PipelineCallback`, *optional*):
                 Callback executed after each refinement step with signature `callback_on_step_end(self, step: int,
-                timestep: int, callback_kwargs: Dict)`. The step index starts at zero in each block and continues through editing.
+                timestep: int, callback_kwargs: Dict)`. The step index starts at zero in each block and continues
+                through editing.
             callback_on_step_end_tensor_inputs (`List[str]`, *optional*):
                 Tensor keys to pass to the callback. Allowed keys: `block_x`, `active_block`, `pred_original_sample`,
                 `sampled_probs`, `committed_mask`, `edited_mask`. The pre-1.0 names `transfer_index`,

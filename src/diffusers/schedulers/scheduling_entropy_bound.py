@@ -32,8 +32,8 @@ class EntropyBoundScheduler(DiscreteSchedulerMixin, ConfigMixin):
     Proposed in "Accelerated Sampling from Masked Diffusion Models via Entropy Bounded Unmasking"
     (https://huggingface.co/papers/2505.24857).
 
-    The sampling temperature is annealed from `t_max` on the first step toward `t_min`, matching the
-    released checkpoint's sampler (sharper sampling as denoising advances). It is applied to the logits before both the
+    The sampling temperature is annealed from `t_max` on the first step toward `t_min`, matching the released
+    checkpoint's sampler (sharper sampling as denoising advances). It is applied to the logits before both the
     candidate sampling and the entropy that drives acceptance.
 
     Args:
@@ -82,8 +82,8 @@ class EntropyBoundScheduler(DiscreteSchedulerMixin, ConfigMixin):
         """
         Accept low-entropy tokens and resample the remaining positions.
 
-        `step_index` starts at zero. Pass raw logits as `model_output` for confidence scoring and optionally
-        pass filtered logits as `sampling_logits` for the token draw.
+        `step_index` starts at zero. Pass raw logits as `model_output` for confidence scoring and optionally pass
+        filtered logits as `sampling_logits` for the token draw.
         """
         step_index = self._validate_step_index(step_index)
         entropy_bound = float(self.config.entropy_bound)

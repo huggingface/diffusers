@@ -225,7 +225,8 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
             num_inference_steps (`int`, defaults to `48`):
                 Number of denoising steps per canvas.
             temperature (`float`, *optional*):
-                Sampling temperature. Defaults to the entropy scheduler's annealed temperature or zero for greedy sampling.
+                Sampling temperature. Defaults to the entropy scheduler's annealed temperature or zero for greedy
+                sampling.
             top_k (`int`, *optional*):
                 Keep the highest scoring tokens up to this count.
             top_p (`float`, *optional*):

@@ -156,8 +156,8 @@ class BlockRefinementScheduler(DiscreteSchedulerMixin, ConfigMixin):
         """
         Commit masked positions and edit eligible tokens. Pass the tokenizer’s `mask_token_id` on every step.
 
-        `step_index` starts at zero. Pass raw logits as `model_output` for confidence scoring and optionally
-        pass filtered logits as `sampling_logits` for the token draw.
+        `step_index` starts at zero. Pass raw logits as `model_output` for confidence scoring and optionally pass
+        filtered logits as `sampling_logits` for the token draw.
         """
         step_index = self._validate_step_index(step_index, allow_overrun=True)
         if threshold < 0.0:
