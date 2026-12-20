@@ -31,6 +31,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from diffusers import BlockRefinementScheduler, LLaDA2Pipeline
 from diffusers.hooks import apply_group_offloading
+from diffusers.utils.torch_utils import get_device
 
 
 def main():
@@ -128,7 +129,7 @@ def main():
     parser.add_argument(
         "--device",
         type=str,
-        default="cuda" if torch.cuda.is_available() else "cpu",
+        default=None,
         help="Device to run inference on.",
     )
     parser.add_argument(
@@ -183,14 +184,14 @@ def main():
             revision=args.revision,
         )
         # Apply group offloading with CUDA streams for better performance
-        onload_device = torch.device(args.device)
+        onload_device = torch.device(args.device or get_device())
         offload_device = torch.device("cpu")
         apply_group_offloading(
             model,
             onload_device=onload_device,
             offload_device=offload_device,
             offload_type="leaf_level",
-            use_stream=True,
+            use_stream=onload_device.type == "cuda",
         )
     elif args.offload == "sequential":
         # For sequential offloading, load to CPU first
@@ -204,12 +205,11 @@ def main():
         )
         # Sequential offloading will be applied via pipeline
     else:
-        # Default: use device_map="auto" for automatic memory management
         model = AutoModelForCausalLM.from_pretrained(
             args.model_id,
             trust_remote_code=True,
             dtype=torch_dtype,
-            device_map="auto",
+            device_map=args.device or "auto",
             low_cpu_mem_usage=True,
             revision=args.revision,
         )
@@ -222,12 +222,12 @@ def main():
 
     # Apply sequential CPU offload if requested
     if args.offload == "sequential":
-        pipe.enable_sequential_cpu_offload()
+        pipe.enable_sequential_cpu_offload(device=args.device)
 
     # Set up generator for reproducibility
     generator = None
     if args.seed is not None:
-        generator = torch.Generator(device=args.device).manual_seed(args.seed)
+        generator = torch.Generator(device=pipe._execution_device).manual_seed(args.seed)
 
     print(f"\nPrompt: {args.prompt}")
     print(

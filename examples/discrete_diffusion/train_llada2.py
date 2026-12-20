@@ -218,21 +218,19 @@ def main():
                 attention_mask = batch.get("attention_mask", torch.ones_like(input_ids))
 
                 gen = torch.Generator(device=input_ids.device).manual_seed(cfg.seed + global_step)
-                # One masking rate per example, redrawn every step.
-                rate = torch.rand((input_ids.shape[0], 1), device=input_ids.device, generator=gen)
-                _, masked = noise_scheduler.add_noise(input_ids, rate, mask_token_id=mask_token_id, generator=gen)
+                masked = torch.zeros_like(input_ids, dtype=torch.bool)
+                for start in range(cfg.prompt_length, input_ids.shape[1], cfg.block_length):
+                    block = input_ids[:, start : start + cfg.block_length]
+                    rate = torch.rand((input_ids.shape[0], 1), device=input_ids.device, generator=gen)
+                    _, block_mask = noise_scheduler.add_noise(block, rate, mask_token_id=mask_token_id, generator=gen)
+                    masked[:, start : start + cfg.block_length] = block_mask
 
-                # LLaDA2 trains on two complementary views: what one masks, the other keeps. `add_noise` returns a
-                # single view (the library-wide contract), so both are rebuilt here from its mask, restricted to the
-                # positions either view may mask -- never the prompt prefix or the padding. Building `valid` with `&`
-                # rather than assigning into it matters: `Tensor.to(dtype=...)` returns `self` when the dtype already
-                # matches, so an `attention_mask` that is already `bool` would be mutated in place.
                 generated = torch.arange(input_ids.shape[1], device=input_ids.device) >= cfg.prompt_length
-                valid = attention_mask.to(dtype=torch.bool) & generated
-                masked = masked & valid
-                masked_rev = (~masked) & valid
-                noisy = torch.where(masked, torch.full_like(input_ids, mask_token_id), input_ids)
-                noisy_rev = torch.where(masked_rev, torch.full_like(input_ids, mask_token_id), input_ids)
+                valid = attention_mask.bool() & generated
+                masked &= valid
+                masked_rev = ~masked & valid
+                noisy = input_ids.masked_fill(masked, mask_token_id)
+                noisy_rev = input_ids.masked_fill(masked_rev, mask_token_id)
 
                 position_ids = (
                     torch.arange(input_ids.shape[1], device=input_ids.device).unsqueeze(0).expand_as(input_ids)
