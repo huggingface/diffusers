@@ -53,8 +53,6 @@ def _rotate_half(x: torch.Tensor) -> torch.Tensor:
 class Ideogram46MRoPE(nn.Module):
     """Multi-axis (t, h, w) interleaved rotary position embedding."""
 
-    inv_freq: torch.Tensor
-
     def __init__(
         self,
         head_dim: int,
@@ -62,8 +60,7 @@ class Ideogram46MRoPE(nn.Module):
         mrope_section: tuple[int, ...],
     ) -> None:
         super().__init__()
-        inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
-        self.register_buffer("inv_freq", inv_freq, persistent=False)
+        self.base = base
         self.mrope_section = tuple(mrope_section)
         self.head_dim = head_dim
 
@@ -73,13 +70,16 @@ class Ideogram46MRoPE(nn.Module):
             raise ValueError(f"`position_ids` must have shape (B, L, 3), got {tuple(position_ids.shape)}.")
         batch_size, seq_len, _ = position_ids.shape
 
-        # Ideogram46's image position ids start at IMAGE_POSITION_OFFSET (65536). If an ambient autocast downcasts the
-        # matmul to bfloat16, the image positions will collapse to only a few distinct values because bfloat16 cannot
-        # represent consecutive integers at this value (after pos 65536 each 512-integer block will collapse to the
-        # same value), which causes the image to become essentially flat. Therefore, we need to disable autocast here.
-        pos = position_ids.permute(2, 0, 1).to(dtype=torch.float32)
-        inv_freq = self.inv_freq.to(dtype=torch.float32)[None, None, :, None].expand(3, batch_size, -1, 1)
+        # Ideogram46's image position ids start at IMAGE_POSITION_OFFSET (65536). Compute both `inv_freq` and the
+        # position-id matmul in float32 with autocast disabled so neither `.to(torch.bfloat16)` / `.bfloat16()` nor an
+        # ambient autocast context can truncate the frequencies or collapse consecutive image positions.
         with torch.autocast(device_type=position_ids.device.type, enabled=False):
+            pos = position_ids.permute(2, 0, 1).to(dtype=torch.float32)
+            inv_freq = 1.0 / (
+                self.base
+                ** (torch.arange(0, self.head_dim, 2, device=position_ids.device, dtype=torch.float32) / self.head_dim)
+            )
+            inv_freq = inv_freq[None, None, :, None].expand(3, batch_size, -1, 1)
             freqs = inv_freq @ pos.unsqueeze(2)
         freqs = freqs.transpose(2, 3)  # (3, B, L, inv_freq_size)
 
