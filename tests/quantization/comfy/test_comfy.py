@@ -22,10 +22,17 @@ from torch.nn import functional as F
 from diffusers import ComfyQuantizationConfig
 from diffusers.quantizers.comfy import ComfyQuantizer
 from diffusers.quantizers.comfy.comfy_quantizer import COMFY_FORMATS
-from diffusers.utils import is_comfy_kitchen_available
+from diffusers.utils import is_comfy_kitchen_available, logging
 from diffusers.utils.state_dict_utils import _TorchStateDict
 
-from ...testing_utils import is_comfy, is_quantization, require_accelerator, require_comfy_kitchen, torch_device
+from ...testing_utils import (
+    CaptureLogger,
+    is_comfy,
+    is_quantization,
+    require_accelerator,
+    require_comfy_kitchen,
+    torch_device,
+)
 
 
 if is_comfy_kitchen_available():
@@ -238,6 +245,33 @@ class TestComfyQuantization:
         assert actual.dtype == torch.bfloat16
         relative_error = (actual.float() - reference.float()).norm() / reference.float().norm()
         assert relative_error < (0.25 if quant_format == "convrot_w4a4" else 0.04), relative_error.item()
+
+    def test_linear_warns_on_dequantized_fallback(self, monkeypatch):
+        q = bundle(checkpoint("float8_e4m3fn", rows=128))["linear.weight"].to(torch_device)
+        linear = ComfyLinear(256, 128, bias=False, dtype=torch.bfloat16)
+        linear.weight = nn.Parameter(q, requires_grad=False)
+        torch.manual_seed(42)
+        inputs = torch.randn(6, 256, dtype=torch.bfloat16).to(torch_device)
+        with torch.inference_mode():
+            quantized = QuantizedTensor.from_float(inputs, q._layout_cls, scale=q.input_scale, dtype=q.storage_dtype)
+            expected = F.linear(quantized.dequantize(), q.dequantize().to(q.dtype))
+
+        native_linear = F.linear
+        error = "scaled_mm rejected the operands in test_linear_warns_on_dequantized_fallback"
+
+        def linear_without_scaled_mm(input, weight, bias=None):
+            if isinstance(weight, QuantizedTensor):
+                raise ValueError(error)
+            return native_linear(input, weight, bias)
+
+        monkeypatch.setattr(F, "linear", linear_without_scaled_mm)
+        logger = logging.get_logger("diffusers.quantizers.comfy.utils")
+        logger.setLevel(30)
+        with torch.inference_mode(), CaptureLogger(logger) as cap_logger:
+            actual = linear(inputs)
+        assert "dequantized matmul" in cap_logger.out, cap_logger.out
+        assert error in cap_logger.out, cap_logger.out
+        torch.testing.assert_close(actual, expected)
 
     def test_full_precision_mm_keeps_input_scaling(self):
         state = checkpoint("float8_e4m3fn", full_precision_matrix_mult=True)

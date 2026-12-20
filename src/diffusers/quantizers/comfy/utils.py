@@ -298,13 +298,13 @@ class ComfyLinear(nn.Linear):
                 # that does not match the padded size.
                 try:
                     output = F.linear(inputs, weight)
-                except ValueError:
+                except ValueError as error:
                     # `scaled_mm` raises `ValueError` for operands it cannot multiply, such as FP8 sizes that are not
                     # multiples of 16 or two `float8_e5m2` matrices. Comfy-Kitchen only falls back to a dequantized
                     # matmul on `RuntimeError` and `TypeError`, so we do the same fallback here.
                     logger.warning_once(
-                        f"`scaled_mm` does not support some `{weight._layout_cls}` layers in this model. These layers"
-                        " run a dequantized matmul instead."
+                        f"`scaled_mm` failed for a `{weight._layout_cls}` layer, so layers that hit this error run a"
+                        f" dequantized matmul instead. Error: {error}"
                     )
                     output = F.linear(inputs.dequantize(), weight.dequantize().to(weight.dtype))
                 if self.bias is not None:
