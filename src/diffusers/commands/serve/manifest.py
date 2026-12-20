@@ -361,14 +361,16 @@ def derive_manifest(
     if registered:
         # A class registered for several tasks takes each task's conditioning input optionally; an
         # input another task requires is what tells the tasks apart, so it is left out of the rest.
-        for name, required, _ in registered:
+        for name, required, triggers in registered:
             if not set(required) <= set(inputs):
                 continue
             others = set()
             for other_name, _, other_triggers in registered:
                 if other_name != name:
                     others.update(other_triggers)
-            tasks[name] = task(required, others - set(required))
+            # Only inputs that another task is triggered by, and this one is not, tell the tasks apart. An input that
+            # triggers this task too, such as the prompt, stays available to it.
+            tasks[name] = task(required, others - set(required) - triggers)
     elif primary is None:
         tasks[f"text_to_{output}"] = task((), set())
     elif inputs[primary].get("required"):
