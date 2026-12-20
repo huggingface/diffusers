@@ -11,9 +11,6 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
         config = {
             "block_length": 32,
             "num_inference_steps": 8,
-            "mask_token_id": 31,
-            "threshold": 0.95,
-            "editing_threshold": None,
         }
         config.update(kwargs)
         return BlockRefinementScheduler(**config)
@@ -35,11 +32,7 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(8)
         self.assertEqual(scheduler.num_inference_steps, 8)
         self.assertEqual(len(scheduler.timesteps), 8)
-        # Same decreasing corruption-level grid as the other discrete schedulers.
-        self.assertEqual(scheduler.timesteps.dtype, torch.float32)
-        self.assertEqual(scheduler.timesteps[0].item(), 1.0)
-        self.assertEqual(scheduler.timesteps[-1].item(), 1.0 / 8)
-        self.assertTrue(bool((scheduler.timesteps[1:] < scheduler.timesteps[:-1]).all()))
+        self.assertTrue(torch.equal(scheduler.timesteps, torch.arange(8)))
 
     def test_set_timesteps_invalid(self):
         scheduler = self.get_scheduler()
@@ -58,28 +51,18 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
             scheduler.set_timesteps(4, block_length=16)
         self.assertEqual(len(scheduler.timesteps), 4)
 
-    def test_invalid_config_raises(self):
-        # These knobs moved here from `LLaDA2Pipeline.__call__`; their validation moved with them.
-        with self.assertRaises(ValueError):
-            self.get_scheduler(sampling_method="multinomail")
-        with self.assertRaises(ValueError):
-            self.get_scheduler(threshold=-0.5)
-
     def test_save_load_config_round_trip(self):
-        scheduler = self.get_scheduler(block_length=64, threshold=0.8, editing_threshold=0.5)
+        scheduler = self.get_scheduler(block_length=64)
         with tempfile.TemporaryDirectory() as tmpdir:
             scheduler.save_config(tmpdir)
             loaded = BlockRefinementScheduler.from_pretrained(tmpdir)
 
         self.assertEqual(loaded.config.block_length, 64)
-        self.assertEqual(loaded.config.threshold, 0.8)
-        self.assertEqual(loaded.config.editing_threshold, 0.5)
 
     def test_from_config(self):
-        scheduler = self.get_scheduler(block_length=16, threshold=0.7)
+        scheduler = self.get_scheduler(block_length=16)
         new_scheduler = BlockRefinementScheduler.from_config(scheduler.config)
         self.assertEqual(new_scheduler.config.block_length, 16)
-        self.assertEqual(new_scheduler.config.threshold, 0.7)
 
     def test_step_commits_tokens(self):
         """Verify that step() commits mask tokens based on confidence."""
@@ -95,7 +78,9 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
         for i in range(block_length):
             logits[0, i, i] = 10.0 - i  # decreasing confidence
 
-        out = scheduler.step(model_output=logits, timestep=scheduler.timesteps[0], sample=sample, return_dict=True)
+        out = scheduler.step(
+            mask_token_id=31, model_output=logits, step_index=scheduler.timesteps[0], sample=sample, return_dict=True
+        )
 
         # With 8 tokens and 2 steps, first step should commit 4 tokens
         committed = out.committed_mask[0].sum().item()
@@ -111,7 +96,9 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
         logits = torch.zeros(1, 4, vocab_size)
         logits[0, :, 15] = 10.0  # predict token 15 for all positions
 
-        out = scheduler.step(model_output=logits, timestep=scheduler.timesteps[0], sample=sample, return_dict=True)
+        out = scheduler.step(
+            mask_token_id=31, model_output=logits, step_index=scheduler.timesteps[0], sample=sample, return_dict=True
+        )
 
         self.assertFalse(out.edited_mask.any().item())
         self.assertFalse(out.committed_mask[0, 0].item())
@@ -119,7 +106,7 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
 
     def test_step_editing_replaces_tokens(self):
         """With editing_threshold, non-mask tokens with high confidence and different prediction get replaced."""
-        scheduler = self.get_scheduler(block_length=4, num_inference_steps=2, editing_threshold=0.5)
+        scheduler = self.get_scheduler(block_length=4, num_inference_steps=2)
         scheduler.set_timesteps(2)
 
         vocab_size = 32
@@ -133,37 +120,22 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
         logits[0, 2, 5] = 5.0
         logits[0, 3, 6] = 5.0
 
-        out = scheduler.step(model_output=logits, timestep=scheduler.timesteps[0], sample=sample, return_dict=True)
+        out = scheduler.step(
+            editing_threshold=0.5,
+            mask_token_id=31,
+            model_output=logits,
+            step_index=scheduler.timesteps[0],
+            sample=sample,
+            return_dict=True,
+        )
 
         # Token 0 should be edited (different prediction, high confidence)
         self.assertTrue(out.edited_mask[0, 0].item())
         # Token 1 should NOT be edited (same prediction)
         self.assertFalse(out.edited_mask[0, 1].item())
 
-    def test_deprecated_prompt_mask_still_honoured(self):
-        """`prompt_mask` moved to the pipeline, but the deprecated kwarg keeps working for one release."""
-        scheduler = self.get_scheduler(block_length=4, num_inference_steps=2, editing_threshold=0.5)
-        scheduler.set_timesteps(2)
-
-        sample = torch.tensor([[10, 20, 31, 31]], dtype=torch.long)
-        logits = torch.zeros(1, 4, 32)
-        logits[0, :, 15] = 20.0
-        prompt_mask = torch.tensor([True, True, False, False])
-
-        with self.assertWarns(FutureWarning):
-            out = scheduler.step(
-                model_output=logits,
-                timestep=scheduler.timesteps[0],
-                sample=sample,
-                prompt_mask=prompt_mask,
-                return_dict=True,
-            )
-        self.assertFalse(out.edited_mask[0, 0].item())
-        self.assertFalse(out.edited_mask[0, 1].item())
-
-    def test_step_edit_edits_without_a_timestep(self):
-        """The post-mask phase is a confidence-thresholded overwrite, not a diffusion step."""
-        scheduler = self.get_scheduler(block_length=4, num_inference_steps=2, editing_threshold=0.5)
+    def test_editing_past_schedule(self):
+        scheduler = self.get_scheduler(block_length=4, num_inference_steps=2)
         scheduler.set_timesteps(2)
 
         sample = torch.tensor([[10, 20, 5, 6]], dtype=torch.long)  # fully resolved, no mask tokens
@@ -173,33 +145,20 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
         logits[0, 2, 5] = 20.0
         logits[0, 3, 6] = 20.0
 
-        out = scheduler.step_edit(model_output=logits, sample=sample)
+        out = scheduler.step(step_index=3, mask_token_id=31, editing_threshold=0.5, model_output=logits, sample=sample)
         self.assertTrue(out.edited_mask[0, 0].item())
         self.assertFalse(out.edited_mask[0, 1].item())
         self.assertEqual(out.prev_sample[0, 0].item(), 15)
         # Nothing is being unmasked, so nothing commits.
         self.assertFalse(out.committed_mask.any().item())
 
-    def test_step_edit_does_not_advance_step_index(self):
-        # A pipeline runs the editing phase after exhausting the schedule, so extra sweeps must not overrun it.
-        scheduler = self.get_scheduler(block_length=4, num_inference_steps=2, editing_threshold=0.5)
-        scheduler.set_timesteps(2)
-        sample = torch.tensor([[10, 20, 5, 6]], dtype=torch.long)
-        logits = torch.randn(1, 4, 32)
-
-        scheduler.step(model_output=logits, timestep=scheduler.timesteps[0], sample=sample)
-        self.assertEqual(scheduler.step_index, 1)
-        for _ in range(5):
-            scheduler.step_edit(model_output=logits, sample=sample)
-        self.assertEqual(scheduler.step_index, 1)
-
     def test_mask_token_id_required(self):
-        scheduler = self.get_scheduler(mask_token_id=None, num_inference_steps=2)
+        scheduler = self.get_scheduler(num_inference_steps=2)
         scheduler.set_timesteps(2)
         sample = torch.full((1, 4), 31, dtype=torch.long)
         logits = torch.randn(1, 4, 32)
-        with self.assertRaisesRegex(ValueError, "UniformRefinementScheduler"):
-            scheduler.step(model_output=logits, timestep=scheduler.timesteps[0], sample=sample)
+        with self.assertRaisesRegex(TypeError, "mask_token_id"):
+            scheduler.step(model_output=logits, step_index=scheduler.timesteps[0], sample=sample)
 
     def test_step_return_tuple(self):
         """Verify tuple output when return_dict=False."""
@@ -210,7 +169,9 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
         sample = torch.full((1, 4), 31, dtype=torch.long)
         logits = torch.randn(1, 4, vocab_size)
 
-        result = scheduler.step(model_output=logits, timestep=scheduler.timesteps[0], sample=sample, return_dict=False)
+        result = scheduler.step(
+            mask_token_id=31, model_output=logits, step_index=scheduler.timesteps[0], sample=sample, return_dict=False
+        )
 
         self.assertIsInstance(result, tuple)
         # Fixed arity, always including the trailing `edited_mask` (matches AmusedScheduler).
@@ -226,7 +187,9 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
         sample = torch.full((batch_size, 4), mask_id, dtype=torch.long)
         logits = torch.randn(batch_size, 4, vocab_size)
 
-        out = scheduler.step(model_output=logits, timestep=scheduler.timesteps[0], sample=sample, return_dict=True)
+        out = scheduler.step(
+            mask_token_id=31, model_output=logits, step_index=scheduler.timesteps[0], sample=sample, return_dict=True
+        )
 
         self.assertEqual(out.prev_sample.shape, (batch_size, 4))
         self.assertEqual(out.committed_mask.shape, (batch_size, 4))
@@ -262,30 +225,30 @@ class BlockRefinementSchedulerTest(unittest.TestCase):
         self.assertTrue(finished[0].item())
 
     def test_add_noise_masks_at_the_given_rate(self):
-        scheduler = self.get_scheduler(mask_token_id=99)
+        scheduler = self.get_scheduler()
         original = torch.arange(1, 9, dtype=torch.long).repeat(4, 1)
 
         gen = torch.Generator().manual_seed(42)
-        noisy, mask = scheduler.add_noise(original, 1.0, generator=gen)
+        noisy, mask = scheduler.add_noise(original, 1.0, mask_token_id=99, generator=gen)
         self.assertTrue(bool(mask.all()))
         self.assertTrue(bool((noisy == 99).all()))
 
-        noisy, mask = scheduler.add_noise(original, 0.0, generator=gen)
+        noisy, mask = scheduler.add_noise(original, 0.0, mask_token_id=99, generator=gen)
         self.assertFalse(bool(mask.any()))
         self.assertTrue(torch.equal(noisy, original))
 
     def test_add_noise_accepts_per_example_rates(self):
-        scheduler = self.get_scheduler(mask_token_id=99)
+        scheduler = self.get_scheduler()
         original = torch.arange(1, 9, dtype=torch.long).repeat(2, 1)
         gen = torch.Generator().manual_seed(0)
-        noisy, mask = scheduler.add_noise(original, torch.tensor([1.0, 0.0]), generator=gen)
+        noisy, mask = scheduler.add_noise(original, torch.tensor([1.0, 0.0]), mask_token_id=99, generator=gen)
         self.assertTrue(bool(mask[0].all()))
         self.assertFalse(bool(mask[1].any()))
         self.assertTrue(bool((noisy[mask] == 99).all()))
 
     def test_add_noise_rejects_the_old_signature(self):
         # The second positional argument changed meaning, so a silent shim would corrupt training data.
-        scheduler = self.get_scheduler(mask_token_id=99)
+        scheduler = self.get_scheduler()
         original = torch.arange(1, 9, dtype=torch.long).repeat(1, 1)
         with self.assertRaisesRegex(ValueError, "hard break"):
             scheduler.add_noise(original, torch.ones_like(original), prompt_length=2, block_length=4, mask_token_id=99)

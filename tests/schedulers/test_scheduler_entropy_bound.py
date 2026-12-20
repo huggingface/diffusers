@@ -16,20 +16,7 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(16)
         self.assertEqual(scheduler.num_inference_steps, 16)
         self.assertEqual(len(scheduler.timesteps), 16)
-        # Same decreasing corruption-level grid as DiscreteDDIMScheduler, so the two are interchangeable.
-        self.assertEqual(scheduler.timesteps.dtype, torch.float32)
-        self.assertEqual(scheduler.timesteps[0].item(), 1.0)
-        self.assertEqual(scheduler.timesteps[-1].item(), 1.0 / 16)
-        self.assertTrue(bool((scheduler.timesteps[1:] < scheduler.timesteps[:-1]).all()))
-
-    def test_step_index_round_trips_every_timestep(self):
-        for num_inference_steps in (1, 3, 8, 31):
-            scheduler = self.get_scheduler()
-            scheduler.set_timesteps(num_inference_steps)
-            for index, timestep in enumerate(scheduler.timesteps):
-                scheduler._step_index = None
-                scheduler._init_step_index(timestep)
-                self.assertEqual(scheduler.step_index, index)
+        self.assertTrue(torch.equal(scheduler.timesteps, torch.arange(16)))
 
     def test_a_temperature_that_could_reach_zero_raises(self):
         # The annealed temperature divides the logits, so it must stay positive across the whole schedule.
@@ -50,8 +37,8 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
             out = scheduler.step(logits, timestep, sample)
             self.assertTrue(bool(torch.isfinite(out.pred_logits).all()))
             sample = out.prev_sample
-        with self.assertRaisesRegex(ValueError, "set_timesteps"):
-            scheduler.step(logits, scheduler.timesteps[-1], sample)
+        with self.assertRaisesRegex(ValueError, "step_index"):
+            scheduler.step(logits, 4, sample)
 
     def test_zero_entropy_positions_accepted(self):
         # Positions with a near-one probability have ~zero entropy and must be accepted.
@@ -59,7 +46,7 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
         sample = torch.randint(0, 10000, (1, 256))
         logits = torch.zeros(1, 256, 10000)
         logits[0, :9, 0] = 1e6  # 9 zero-entropy positions
-        out = scheduler.step(logits, timestep=scheduler.timesteps[0], sample=sample)
+        out = scheduler.step(logits, step_index=scheduler.timesteps[0], sample=sample)
         self.assertGreaterEqual(out.committed_mask.sum().item(), 9)
         # accepted positions hold the sampled token (token 0 here)
         self.assertTrue((out.prev_sample[0, :9] == 0).all())
@@ -81,7 +68,7 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
         sample = torch.randint(0, 10000, (1, 256))
         logits = torch.zeros(1, 256, 10000)
         logits[0, :5, 0] = 1e6
-        out = scheduler.step(logits, timestep=scheduler.timesteps[0], sample=sample)
+        out = scheduler.step(logits, step_index=scheduler.timesteps[0], sample=sample)
         # the 5 accepted positions hold token 0, the rest are random (not token 0 almost surely)
         self.assertTrue((out.prev_sample[0, :5] == 0).all())
 
@@ -89,7 +76,7 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
         scheduler = self.get_scheduler()
         sample = torch.randint(0, 100, (3, 16))
         logits = torch.randn(3, 16, 100)
-        out = scheduler.step(logits, timestep=scheduler.timesteps[0], sample=sample)
+        out = scheduler.step(logits, step_index=scheduler.timesteps[0], sample=sample)
         self.assertEqual(out.prev_sample.shape, sample.shape)
         self.assertEqual(out.committed_mask.shape, sample.shape)
         self.assertEqual(out.pred_original_sample.shape, sample.shape)
@@ -100,7 +87,7 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
         scheduler = self.get_scheduler()
         sample = torch.randint(0, 100, (1, 16))
         logits = torch.randn(1, 16, 100)
-        out = scheduler.step(logits, timestep=scheduler.timesteps[0], sample=sample, return_dict=False)
+        out = scheduler.step(logits, step_index=scheduler.timesteps[0], sample=sample, return_dict=False)
         self.assertIsInstance(out, tuple)
         self.assertEqual(len(out), 6)
         self.assertIsNone(out[-1])
@@ -111,7 +98,7 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
         scheduler = self.get_scheduler(t_max=0.5, t_min=0.5)
         sample = torch.randint(0, 64, (2, 16))
         logits = torch.randn(2, 16, 64) * 3.0
-        out = scheduler.step(logits, timestep=scheduler.timesteps[0], sample=sample)
+        out = scheduler.step(logits, step_index=scheduler.timesteps[0], sample=sample)
 
         raw_probs = torch.softmax(logits.float(), dim=-1)
         expected = torch.gather(raw_probs, -1, out.pred_original_sample.unsqueeze(-1)).squeeze(-1)
@@ -122,16 +109,13 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
         self.assertFalse(torch.allclose(out.sampled_probs, annealed))
 
     def test_temperature_annealing_uses_step_index(self):
-        # t_max on the first step, t_min on the last: a flat anneal must leave the schedule temperature-invariant.
-        n = 4
-        scheduler = self.get_scheduler(num_inference_steps=n, t_max=1.0, t_min=1.0)
-        scheduler.set_timesteps(n)
-        sample = torch.randint(0, 32, (1, 8))
-        logits = torch.randn(1, 8, 32)
-        for index, timestep in enumerate(scheduler.timesteps):
-            out = scheduler.step(logits, timestep=timestep, sample=sample)
-            self.assertEqual(scheduler.step_index, index + 1)
-            sample = out.prev_sample
+        scheduler = self.get_scheduler(num_inference_steps=4, t_max=1.0, t_min=0.2, entropy_bound=0.5)
+        sample = torch.zeros((1, 4), dtype=torch.long)
+        logits = torch.tensor([[[1.0, 0.0]]]).expand(1, 4, 2)
+        for index, temperature, count in [(2, 0.6, 2), (0, 1.0, 1), (3, 0.4, 4)]:
+            output = scheduler.step(logits, index, sample, generator=torch.Generator().manual_seed(0))
+            torch.testing.assert_close(output.pred_logits, logits / temperature)
+            self.assertEqual(output.committed_mask.sum().item(), count)
 
     def test_final_step_commits_all_tokens(self):
         # Uniform logits have maximum entropy (~log(32) >> 0), so with `entropy_bound=0.0` an intermediate step only
@@ -141,10 +125,10 @@ class EntropyBoundSchedulerTest(unittest.TestCase):
         logits = torch.zeros((2, 8, 32), dtype=torch.bfloat16)
 
         scheduler.set_timesteps(4)
-        first = scheduler.step(logits, timestep=scheduler.timesteps[0], sample=sample)
+        first = scheduler.step(logits, step_index=scheduler.timesteps[0], sample=sample)
         self.assertTrue(torch.equal(first.committed_mask.sum(dim=-1), torch.ones(2, dtype=torch.long)))
 
         scheduler.set_timesteps(4)
-        final = scheduler.step(logits, timestep=scheduler.timesteps[-1], sample=sample)
+        final = scheduler.step(logits, step_index=scheduler.timesteps[-1], sample=sample)
         self.assertTrue(bool(final.committed_mask.all()))
         self.assertTrue(torch.equal(final.prev_sample, final.pred_original_sample))

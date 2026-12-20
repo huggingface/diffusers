@@ -58,33 +58,20 @@ All schedulers are built from the base [`SchedulerMixin`] class which implements
 
 ## Discrete diffusion schedulers
 
-Discrete diffusion models denoise **token IDs** rather than latents, so their schedulers commit and resample
-positions instead of subtracting predicted noise. [`DiscreteDDIMScheduler`], [`UniformRefinementScheduler`],
-[`EntropyBoundScheduler`] and [`BlockRefinementScheduler`] share one contract, so a pipeline can swap one for
-another without touching its loop:
+Discrete diffusion models denoise token IDs. The pipeline passes a zero-based integer `step_index` to
+`step` and starts counting again for each block. For example, a masked block uses the tokenizer's mask ID.
 
 ```py
 scheduler.set_timesteps(num_inference_steps, device=device)
-sample = ...  # token IDs, `(batch_size, block_length)`
-for t in scheduler.timesteps:
-    logits = model(sample, ...).logits          # `(batch_size, block_length, vocab_size)`
-    sample = scheduler.step(logits, t, sample).prev_sample
+for step_index in range(num_inference_steps):
+    logits = model(sample).logits
+    output = scheduler.step(logits, step_index, sample, mask_token_id=tokenizer.mask_token_id)
+    sample = output.prev_sample
 ```
 
-- **`timesteps` is the corruption level `t`, a decreasing `float` in `(0, 1]`** — `1.0` is fully corrupted,
-  `0.0` is clean — with `num_inference_steps` entries starting at `1.0`. It is the loop variable; a scheduler
-  recovers its integer position from it (`index_for_timestep`) and then counts internally, exactly as the
-  continuous schedulers do, so per-step arithmetic never depends on float division.
-- **`step` takes `(model_output, timestep, sample)` and keyword-only `generator` / `return_dict`.** Everything
-  else — `temperature`, `top_k`, `top_p`, confidence thresholds, the entropy bound — is scheduler *config*, not
-  a per-call argument: `pipe.scheduler = UniformRefinementScheduler.from_config(pipe.scheduler.config,
-  temperature=0.7)`.
-- **Call `set_timesteps` once per block.** Block-diffusion pipelines denoise a sequence one block (or "canvas")
-  at a time, and `step_index` advances as the loop runs, so each block starts by rebuilding the schedule. That
-  also clears whatever per-block state a scheduler keeps.
-- **The two corruption processes differ in what an undecided position holds.** In the *absorbing* (masked)
-  process it holds `mask_token_id`, so the scheduler needs that ID in its config; in the *uniform* process every
-  position always holds a real token, and uncommitted ones are resampled each step.
+Set `temperature`, `top_k` and `top_p` on the pipeline call. Refinement schedulers also accept
+`threshold` and `editing_threshold` in `step`. Uniform refinement uses the accumulated `committed` mask
+to track which positions have already been filled.
 
 | Scheduler | Corruption process | Selects positions by |
 |---|---|---|

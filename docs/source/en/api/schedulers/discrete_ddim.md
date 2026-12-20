@@ -21,9 +21,8 @@ through `corrector_steps`.
 This scheduler is used by [`DiffusionGemmaPipeline`].
 
 
-This scheduler follows the shared [discrete diffusion scheduler](overview#discrete-diffusion-schedulers) contract: a decreasing
-`float` corruption level in `(0, 1]`, `step(model_output, timestep, sample)`, sampling knobs on the config, and a
-[`DiscreteSchedulerOutput`] return.
+The [discrete scheduler API](overview#discrete-diffusion-schedulers) uses a zero-based integer `step_index`.
+Each call to `step` returns a [`DiscreteSchedulerOutput`].
 
 ## DiscreteDDIMScheduler
 [[autodoc]] DiscreteDDIMScheduler

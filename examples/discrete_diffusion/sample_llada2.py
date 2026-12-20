@@ -215,16 +215,8 @@ def main():
         )
     model.eval()
 
-    # Create pipeline. The scheduler owns sampling and the confidence thresholds; the pipeline call
-    # takes only the loop's own arguments.
     scheduler = BlockRefinementScheduler(
         block_length=args.block_length,
-        temperature=args.temperature,
-        top_p=args.top_p,
-        top_k=args.top_k,
-        sampling_method=args.sampling_method,
-        threshold=args.threshold,
-        editing_threshold=args.editing_threshold,
     )
     pipe = LLaDA2Pipeline(model=model, scheduler=scheduler, tokenizer=tokenizer)
 
@@ -245,6 +237,12 @@ def main():
 
     # Generate
     output = pipe(
+        temperature=args.temperature,
+        top_p=args.top_p,
+        top_k=args.top_k,
+        sampling_method=args.sampling_method,
+        threshold=args.threshold,
+        editing_threshold=args.editing_threshold,
         prompt=args.prompt,
         use_chat_template=args.use_chat_template,
         add_generation_prompt=args.add_generation_prompt,

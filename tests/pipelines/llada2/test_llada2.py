@@ -66,10 +66,9 @@ class _AlternatingModel(_DummyCausalLM):
         return _DummyModelOutput(logits=logits)
 
 
-def _make_pipeline(tokenizer=None, **scheduler_kwargs):
+def _make_pipeline(tokenizer=None):
     model = _DummyCausalLM(vocab_size=32)
-    # A confidence threshold above 1.0 can never be met, which forces the pure top-k commit quota.
-    scheduler = BlockRefinementScheduler(**{"threshold": 2.0, **scheduler_kwargs})
+    scheduler = BlockRefinementScheduler()
     return LLaDA2Pipeline(model=model, scheduler=scheduler, tokenizer=tokenizer)
 
 
@@ -275,7 +274,7 @@ class TestLLaDA2Regression:
                 return super().forward(input_ids, attention_mask=attention_mask, position_ids=position_ids)
 
         model = _MaskCapturingModel(vocab_size=32)
-        scheduler = BlockRefinementScheduler(threshold=2.0)
+        scheduler = BlockRefinementScheduler()
         pipe = LLaDA2Pipeline(model=model, scheduler=scheduler).to("cpu")
 
         input_ids = torch.tensor([[10, 11, 12, 0], [20, 0, 0, 0]], dtype=torch.long)
@@ -393,7 +392,7 @@ class TestLLaDA2Regression:
                 return _DummyModelOutput(logits=logits)
 
         model = _EosThenJunkModel(vocab_size=32)
-        pipe = LLaDA2Pipeline(model=model, scheduler=BlockRefinementScheduler(threshold=2.0)).to("cpu")
+        pipe = LLaDA2Pipeline(model=model, scheduler=BlockRefinementScheduler()).to("cpu")
         out = pipe(
             input_ids=torch.tensor([[10], [20]], dtype=torch.long),
             use_chat_template=False,
@@ -428,8 +427,6 @@ class TestLLaDA2Regression:
 
 
 class TestLLaDA2RefinementLoop:
-    """The two-loop denoising structure: a `for` over `scheduler.timesteps`, then an explicit editing loop."""
-
     _COMMON = {
         "use_chat_template": False,
         "mask_token_id": 31,
@@ -438,57 +435,59 @@ class TestLLaDA2RefinementLoop:
         "output_type": "seq",
     }
 
-    def test_schedule_is_reset_for_every_block(self):
-        """`step_index` auto-advances, so each block must start from a fresh schedule."""
+    def test_non_divisible_quota_restarts_for_each_block(self):
         pipe = _make_pipeline().to("cpu")
-        num_inference_steps = 8
+        commits = []
+
+        def record_commits(pipe, step, timestep, callback_kwargs):
+            commits.append((timestep, callback_kwargs["committed_mask"].nonzero()[:, 1].tolist()))
+            return {}
 
         out = pipe(
             input_ids=torch.empty((1, 0), dtype=torch.long),
             gen_length=16,
             block_length=8,
-            num_inference_steps=num_inference_steps,
+            num_inference_steps=3,
+            threshold=1.0,
+            callback_on_step_end=record_commits,
+            callback_on_step_end_tensor_inputs=["committed_mask"],
             **self._COMMON,
         )
+        assert commits == [(0, [5, 6, 7]), (1, [2, 3, 4]), (2, [0, 1])] * 2
+        torch.testing.assert_close(out.sequences, torch.arange(16).unsqueeze(0))
 
-        # Two blocks of 8 positions at one commit per step: 8 steps each. The counter left on the scheduler
-        # is therefore the *second* block's, so a schedule that leaked across blocks would read 16 here.
-        assert pipe.scheduler.step_index == num_inference_steps
-        assert len(pipe.scheduler.timesteps) == num_inference_steps
-        assert not (out.sequences == 31).any().item()
-
-    def test_pipeline_steps_its_own_scheduler(self):
-        """
-        The loop must step `pipe.scheduler` itself.
-
-        Honouring the deprecated per-call knobs by running against a reconfigured *copy* is invisible to
-        the output but breaks everything keyed on identity — callbacks, `step_index` inspection, and any
-        wrapper a user has attached. The registered scheduler's own state is the evidence: it only carries
-        this call's schedule if it is the object that ran.
-        """
+    @pytest.mark.parametrize("filters", [{"top_k": 1}, {"top_p": 0.01}])
+    def test_sampling_filters_preserve_unscaled_confidence(self, filters):
         pipe = _make_pipeline().to("cpu")
-        num_inference_steps = 4
-        assert len(pipe.scheduler.timesteps) != num_inference_steps  # the config default, untouched so far
+        inputs = torch.empty((1, 0), dtype=torch.long)
+        kwargs = dict(self._COMMON, input_ids=inputs, gen_length=8, block_length=8, num_inference_steps=1)
+        observed = []
 
-        with pytest.warns(FutureWarning):
-            pipe(
-                input_ids=torch.empty((1, 0), dtype=torch.long),
-                gen_length=8,
-                block_length=8,
-                num_inference_steps=num_inference_steps,
-                threshold=2.0,
-                **self._COMMON,
-            )
+        def record_confidence(pipe, step, timestep, callback_kwargs):
+            observed.append(callback_kwargs["sampled_probs"])
+            return {}
 
-        assert len(pipe.scheduler.timesteps) == num_inference_steps
-        assert pipe.scheduler.step_index == num_inference_steps
+        output = pipe(
+            **kwargs,
+            temperature=2.0,
+            **filters,
+            generator=torch.Generator().manual_seed(0),
+            callback_on_step_end=record_confidence,
+            callback_on_step_end_tensor_inputs=["sampled_probs"],
+        )
+        torch.testing.assert_close(output.sequences, torch.arange(8).unsqueeze(0))
+        weights = (1.0 + 0.1 * torch.arange(8)).exp()
+        torch.testing.assert_close(observed[0], (weights / (weights + 31)).unsqueeze(0))
+        unfiltered = pipe(**kwargs, temperature=2.0, generator=torch.Generator().manual_seed(0))
+        assert not torch.equal(unfiltered.sequences, output.sequences)
+        torch.testing.assert_close(pipe(**kwargs).sequences, output.sequences)
 
     def test_editing_phase_runs_after_the_masks_are_gone(self):
         """Once every position is resolved there is no unmasking left to schedule."""
         model = _PeakedModel(vocab_size=32, token=9)
         pipe = LLaDA2Pipeline(
             model=model,
-            scheduler=BlockRefinementScheduler(threshold=0.5, editing_threshold=0.5),
+            scheduler=BlockRefinementScheduler(),
         ).to("cpu")
 
         out = pipe(
@@ -496,37 +495,44 @@ class TestLLaDA2RefinementLoop:
             gen_length=8,
             block_length=8,
             num_inference_steps=8,
+            editing_threshold=0.5,
             **self._COMMON,
         )
 
         # One confident step fills the whole block; one editing sweep then finds nothing to change.
         assert model.calls == 2
-        # `step_edit` consumes no schedule entry, which is what lets the phase outlast the schedule.
-        assert pipe.scheduler.step_index == 1
         assert (out.sequences == 9).all().item()
 
     def test_editing_phase_is_capped_by_max_post_steps(self):
-        """A model that never settles must still be bounded, and never consumes a schedule entry."""
         model = _AlternatingModel(vocab_size=32)
         pipe = LLaDA2Pipeline(
             model=model,
-            scheduler=BlockRefinementScheduler(threshold=0.5, editing_threshold=0.5),
+            scheduler=BlockRefinementScheduler(),
         ).to("cpu")
         max_post_steps = 3
+        history = []
 
-        pipe(
+        def record_edits(pipe, step, timestep, callback_kwargs):
+            history.append((timestep, callback_kwargs["edited_mask"].sum().item()))
+            return {}
+
+        out = pipe(
             input_ids=torch.empty((1, 0), dtype=torch.long),
             gen_length=8,
             block_length=8,
-            num_inference_steps=8,
+            num_inference_steps=1,
+            callback_on_step_end=record_edits,
+            callback_on_step_end_tensor_inputs=["edited_mask"],
             max_post_steps=max_post_steps,
+            editing_threshold=0.5,
             **self._COMMON,
         )
 
         # One mask-filling step, then `max_post_steps + 1` editing sweeps -- the iteration count the
         # released `while` loop reached, where the budget was checked after the sweep rather than before.
         assert model.calls == 1 + (max_post_steps + 1)
-        assert pipe.scheduler.step_index == 1
+        assert history == [(0, 0), (1, 8), (2, 8), (3, 8), (4, 8)]
+        assert (out.sequences == 5).all()
 
     def test_editing_does_not_overwrite_prompt_positions(self):
         """`prompt_mask` left the scheduler: the pipeline restores frozen positions itself."""
@@ -540,7 +546,7 @@ class TestLLaDA2RefinementLoop:
         prompt = torch.tensor([[5, 6, 7, 8]], dtype=torch.long)
         pipe = LLaDA2Pipeline(
             model=_Capturing(vocab_size=32, token=9),
-            scheduler=BlockRefinementScheduler(threshold=0.5, editing_threshold=0.5),
+            scheduler=BlockRefinementScheduler(),
         ).to("cpu")
 
         pipe(
@@ -548,6 +554,7 @@ class TestLLaDA2RefinementLoop:
             gen_length=8,
             block_length=8,
             num_inference_steps=8,
+            editing_threshold=0.5,
             **self._COMMON,
         )
 
@@ -571,18 +578,6 @@ class TestLLaDA2Deprecations:
         "eos_early_stop": False,
         "output_type": "seq",
     }
-
-    def test_sampling_arguments_are_honoured_and_restored(self):
-        pipe = _make_pipeline(threshold=0.95).to("cpu")
-        scheduler = pipe.scheduler
-
-        with pytest.warns(FutureWarning, match="threshold"):
-            pipe(threshold=2.0, **self._COMMON)
-
-        # Honoured for this call only: the user's scheduler is the same object, with the same config.
-        assert pipe.scheduler is scheduler
-        assert pipe.scheduler.config.threshold == 0.95
-        assert pipe.scheduler.config.mask_token_id is None
 
     def test_minimal_topk_warns(self):
         pipe = _make_pipeline().to("cpu")
@@ -608,16 +603,8 @@ class TestLLaDA2Deprecations:
         assert torch.equal(first["transfer_index"], first["committed_mask"])
         assert first["sampled_tokens"].shape == first["committed_mask"].shape
 
-    def test_mask_token_id_can_come_from_the_scheduler_config(self):
-        pipe = _make_pipeline(mask_token_id=31).to("cpu")
-        call_kwargs = {k: v for k, v in self._COMMON.items() if k != "mask_token_id"}
-        out = pipe(**call_kwargs)
-        assert not (out.sequences == 31).any().item()
-
     def test_non_block_refinement_scheduler_config_is_not_mutated(self):
-        # A discrete scheduler without `block_length`, `mask_token_id`, or `step_edit` must still denoise cleanly
-        # and keep its config identical after the call.
-        scheduler = UniformRefinementScheduler(threshold=0.5, editing_threshold=0.5)
+        scheduler = UniformRefinementScheduler()
         original_config = dict(scheduler.config)
         pipe = LLaDA2Pipeline(model=_PeakedModel(vocab_size=32, token=9), scheduler=scheduler).to("cpu")
         call_kwargs = {k: v for k, v in self._COMMON.items() if k != "block_length"}

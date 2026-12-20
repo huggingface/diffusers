@@ -15,15 +15,14 @@
 from __future__ import annotations
 
 import math
-from typing import Optional, Union
 
 import torch
 
 from ..configuration_utils import ConfigMixin, register_to_config
-from .scheduling_utils import DiscreteSchedulerOutput, SchedulerMixin
+from .scheduling_utils import DiscreteSchedulerMixin, DiscreteSchedulerOutput
 
 
-class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
+class DiscreteDDIMScheduler(DiscreteSchedulerMixin, ConfigMixin):
     """
     Discrete DDIM scheduler for the uniform corruption process, following "Structured Denoising Diffusion Models in
     Discrete State-Spaces" (D3PM, https://huggingface.co/papers/2107.03006).
@@ -44,10 +43,6 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
     Args:
         num_inference_steps (`int`, defaults to 32):
             The number of denoising steps, defining the linear time grid the posterior is evaluated on.
-        temperature (`float`, defaults to 0.0):
-            Sampling temperature applied to the logits when drawing the predicted clean tokens. `0.0` takes the argmax.
-            The reported `sampled_probs` are always measured on the unscaled distribution, so confidence thresholds do
-            not move with this value.
         corrector_steps (`int`, defaults to 0):
             Number of Gibbs corrector sweeps run after each predictor step. `0` recovers plain ancestral DDIM sampling.
         corrector_k (`int`, defaults to 1):
@@ -65,144 +60,12 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
     def __init__(
         self,
         num_inference_steps: int = 32,
-        temperature: float = 0.0,
         corrector_steps: int = 0,
         corrector_k: int = 1,
         corrector_selection: str = "lowest_log_margin",
         corrector_selection_tau: float = 1.0,
     ):
-        self._step_index = None
-        self._begin_index = None
         self.set_timesteps(num_inference_steps)
-
-    @property
-    def step_index(self):
-        """
-        The index counter for current timestep. It will increase 1 after each scheduler step.
-        """
-        return self._step_index
-
-    @property
-    def begin_index(self):
-        """
-        The index for the first timestep. It should be set from pipeline with `set_begin_index` method.
-        """
-        return self._begin_index
-
-    # Copied from diffusers.schedulers.scheduling_dpmsolver_multistep.DPMSolverMultistepScheduler.set_begin_index
-    def set_begin_index(self, begin_index: int = 0):
-        """
-        Sets the begin index for the scheduler. This function should be run from pipeline before the inference.
-
-        Args:
-            begin_index (`int`, defaults to `0`):
-                The begin index for the scheduler.
-        """
-        self._begin_index = begin_index
-
-    def set_timesteps(self, num_inference_steps: int, device: str | torch.device | None = None) -> None:
-        """
-        Set the discrete timestep grid the posterior is evaluated on.
-
-        Discrete diffusion parametrizes time as the corruption level: `t = 1` is fully noised, `t = 0` is clean, and
-        `timesteps` decreases, matching both the discrete diffusion literature and the `sigmas` of the continuous
-        schedulers. The survival probability of a clean token is `alpha = 1 - t`.
-
-        `timesteps` runs from `1.0` down to `1 / num_inference_steps`, so that the step after the last one lands on the
-        clean end `t = 0` where `alpha_s = 1` and the predicted clean tokens are committed deterministically.
-
-        `timesteps` is the public loop variable — what a pipeline iterates and what a t-conditioned denoiser would
-        consume. The grid arithmetic itself is derived from `step_index` rather than from these floats: `alpha_t =
-        step_index / num_inference_steps`. That is not a micro-optimization but a correctness requirement, because `1 -
-        i / n` in float32 is not exactly `(n - i) / n` for an `n` that is not a power of two, and the commit quota
-        `ceil(alpha_s * block_length)` flips by one token when the product lands just above an integer (`n = 3`,
-        `block_length = 15` gives 6 instead of 5). Integer indices keep every boundary exact; the continuous schedulers
-        index `self.sigmas[self.step_index]` for the same reason.
-
-        Args:
-            num_inference_steps (`int`):
-                The number of denoising steps.
-            device (`str` or `torch.device`, *optional*):
-                The device the timesteps should be moved to.
-        """
-        if num_inference_steps <= 0:
-            raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
-        self.num_inference_steps = num_inference_steps
-        self.timesteps = (
-            1.0 - torch.arange(num_inference_steps, device=device, dtype=torch.float32) / num_inference_steps
-        )
-        self._step_index = None
-        self._begin_index = None
-
-    # Copied from diffusers.schedulers.scheduling_flow_match_euler_discrete.FlowMatchEulerDiscreteScheduler.index_for_timestep
-    def index_for_timestep(
-        self,
-        timestep: Union[float, torch.FloatTensor],
-        schedule_timesteps: Optional[torch.FloatTensor] = None,
-    ) -> int:
-        """
-        Get the index for the given timestep.
-
-        Args:
-            timestep (`float` or `torch.FloatTensor`):
-                The timestep to find the index for.
-            schedule_timesteps (`torch.FloatTensor`, *optional*):
-                The schedule timesteps to validate against. If `None`, the scheduler's timesteps are used.
-
-        Returns:
-            `int`:
-                The index of the timestep.
-        """
-        if schedule_timesteps is None:
-            schedule_timesteps = self.timesteps
-
-        indices = (schedule_timesteps == timestep).nonzero()
-
-        # The sigma index that is taken for the **very** first `step`
-        # is always the second index (or the last index if there is only 1)
-        # This way we can ensure we don't accidentally skip a sigma in
-        # case we start in the middle of the denoising schedule (e.g. for image-to-image)
-        pos = 1 if len(indices) > 1 else 0
-
-        return indices[pos].item()
-
-    # Copied from diffusers.schedulers.scheduling_flow_match_euler_discrete.FlowMatchEulerDiscreteScheduler._init_step_index
-    def _init_step_index(self, timestep: Union[float, torch.FloatTensor]) -> None:
-        if self.begin_index is None:
-            if isinstance(timestep, torch.Tensor):
-                timestep = timestep.to(self.timesteps.device)
-            self._step_index = self.index_for_timestep(timestep)
-        else:
-            self._step_index = self._begin_index
-
-    @staticmethod
-    def _sample_from_logits(
-        logits: torch.Tensor,
-        *,
-        temperature: float,
-        generator: torch.Generator | None,
-    ) -> tuple[torch.LongTensor, torch.Tensor]:
-        """
-        Draw one token per position, returning the tokens and their probabilities.
-
-        The draw is temperature-scaled; the returned probabilities are gathered from the softmax of `logits` *before*
-        that scaling, so a confidence threshold does not move with `temperature`.
-        """
-        if temperature < 0:
-            raise ValueError(f"`temperature` must be >= 0, got {temperature}.")
-
-        vocab_size = logits.shape[-1]
-        flat_logits = logits.reshape(-1, vocab_size)
-        probs = torch.softmax(flat_logits.float(), dim=-1)
-
-        if temperature == 0.0:
-            token = flat_logits.argmax(dim=-1, keepdim=True)
-        else:
-            scaled_probs = torch.softmax(flat_logits.float() / temperature, dim=-1)
-            token = torch.multinomial(scaled_probs, num_samples=1, generator=generator)
-
-        token_prob = torch.gather(probs, -1, token)
-        return token.view(*logits.shape[:-1]), token_prob.view(*logits.shape[:-1])
 
     @staticmethod
     def _to_loo_logits(logits: torch.Tensor, tokens: torch.LongTensor, alpha: float) -> torch.Tensor:
@@ -223,54 +86,26 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
     def step(
         self,
         model_output: torch.Tensor,
-        timestep: float | torch.Tensor,
+        step_index: int | torch.Tensor,
         sample: torch.LongTensor,
         *,
+        sampling_logits: torch.Tensor | None = None,
         generator: torch.Generator | None = None,
         return_dict: bool = True,
     ) -> DiscreteSchedulerOutput | tuple:
         """
-        Sample the next block from the posterior `q(x_s | x_t, x0)` of the uniform corruption process.
+        Sample the posterior for the requested predictor step.
 
-        With `a = alpha_t / alpha_s` (survival probability from `s` to `t`) and `b = alpha_s`, the posterior mass of
-        each route is
-
-            clean: `b * (1 - a) / K + a * b * 1[x_t = x0]`, stay: `a * (1 - b) / K`, noise: `(1 - a) * (1 - b) / K`,
-
-        so the last step (`b = 1`) deterministically commits the predicted clean tokens.
-
-        Args:
-            model_output (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
-                Raw logits from the model for the current block.
-            timestep (`float` or `torch.Tensor`):
-                The current corruption level, one entry of [`~DiscreteDDIMScheduler.timesteps`].
-            sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
-                Current block token IDs `x_t`.
-            generator (`torch.Generator`, *optional*):
-                RNG for sampling.
-            return_dict (`bool`):
-                Whether to return a [`DiscreteSchedulerOutput`] or a plain tuple.
+        `step_index` starts at zero. Pass raw logits as `model_output` for confidence scoring and optionally
+        pass filtered logits as `sampling_logits` for the token draw.
         """
-        if self.step_index is None:
-            self._init_step_index(timestep)
-        if self.step_index >= self.num_inference_steps:
-            raise ValueError(
-                f"`step` was called {self.step_index + 1} times for a schedule of {self.num_inference_steps} steps. "
-                "Call `set_timesteps` to start a new block."
-            )
-
-        sampled_tokens, sampled_probs = self._sample_from_logits(
-            model_output, temperature=float(self.config.temperature), generator=generator
-        )
+        step_index = self._validate_step_index(step_index)
+        sampled_tokens, sampled_probs = self._sample_tokens(model_output, sampling_logits, generator)
 
         vocab_size = model_output.shape[-1]
         num_steps = self.num_inference_steps
-        # `alpha = 1 - t` is the survival probability of a clean token, so it increases towards the clean end and
-        # reaches `alpha_s = 1` on the final step, committing the predicted clean tokens deterministically. Both
-        # alphas come from the integer `step_index` rather than from `timestep`: see `set_timesteps` for why the
-        # float form is not safe here.
-        alpha_t = self.step_index / num_steps
-        alpha_s = (self.step_index + 1) / num_steps
+        alpha_t = step_index / num_steps
+        alpha_s = (step_index + 1) / num_steps
         survival = alpha_t / alpha_s
 
         same = (sample == sampled_tokens).float()
@@ -292,15 +127,14 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         # only route with mass, so every position commits.
         committed_mask = routes == 0
 
-        self._step_index += 1
-
+        pred_logits = model_output if sampling_logits is None else sampling_logits
         if not return_dict:
-            return prev_sample, sampled_tokens, sampled_probs, model_output, committed_mask, None
+            return prev_sample, sampled_tokens, sampled_probs, pred_logits, committed_mask, None
         return DiscreteSchedulerOutput(
             prev_sample=prev_sample,
             pred_original_sample=sampled_tokens,
             sampled_probs=sampled_probs,
-            pred_logits=model_output,
+            pred_logits=pred_logits,
             committed_mask=committed_mask,
         )
 
@@ -335,7 +169,7 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
     def step_correct(
         self,
         model_output: torch.Tensor,
-        timestep: float | torch.Tensor,
+        step_index: int | torch.Tensor,
         sample: torch.LongTensor,
         *,
         generator: torch.Generator | None = None,
@@ -353,10 +187,8 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         Args:
             model_output (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
                 Raw logits from the model recomputed on the current (post-predictor) `sample`.
-            timestep (`float` or `torch.Tensor`):
-                The corruption level of the predictor step just completed; the corrector runs at the following grid
-                point `s`. Resolved through [`~DiscreteDDIMScheduler.index_for_timestep`] rather than read off
-                `step_index`, so the sweep does not depend on how many predictor steps have run.
+            step_index (`int`):
+                Zero-based index of the predictor step that just finished.
             sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
                 Current block token IDs to refine.
             generator (`torch.Generator`, *optional*):
@@ -365,7 +197,7 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
                 Whether to return a [`DiscreteSchedulerOutput`] or a plain tuple.
         """
         # The corrector acts at the cleaner time `s` reached by the predictor, i.e. one grid point on.
-        alpha_s = (self.index_for_timestep(timestep) + 1) / self.num_inference_steps
+        alpha_s = (self._validate_step_index(step_index) + 1) / self.num_inference_steps
         vocab_size = model_output.shape[-1]
 
         # Match the reference corrector, which forms the conditional in float64 (the LOO correction reaches ~log(K)).

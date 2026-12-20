@@ -75,15 +75,11 @@ class TestDiffusionGemmaPipelineInput:
 
     def test_block_refinement_scheduler_converts_with_warning(self):
         model = _DummyModel(vocab_size=32, canvas_length=8)
-        legacy = BlockRefinementScheduler(
-            block_length=32, threshold=0.8, editing_threshold=0.6, num_inference_steps=16
-        )
+        legacy = BlockRefinementScheduler(block_length=32, num_inference_steps=16)
         with pytest.warns(FutureWarning, match="UniformRefinementScheduler"):
             pipe = DiffusionGemmaPipeline(model=model, scheduler=legacy, processor=None)
 
         assert isinstance(pipe.scheduler, UniformRefinementScheduler)
-        assert pipe.scheduler.config.threshold == 0.8
-        assert pipe.scheduler.config.editing_threshold == 0.6
         assert pipe.scheduler.config.num_inference_steps == 16
         assert "block_length" not in pipe.scheduler.config
         # The converted scheduler steps cleanly without needing a mask_token_id.
@@ -92,11 +88,6 @@ class TestDiffusionGemmaPipelineInput:
             torch.randn(1, 8, 32), pipe.scheduler.timesteps[0], torch.zeros(1, 8, dtype=torch.long)
         )
         assert out.prev_sample.shape == (1, 8)
-
-        # A masked BlockRefinementScheduler (with mask_token_id set) is left untouched.
-        masked = BlockRefinementScheduler(mask_token_id=10)
-        pipe_masked = DiffusionGemmaPipeline(model=model, scheduler=masked, processor=None)
-        assert pipe_masked.scheduler is masked
 
 
 # --- End-to-end generation: the prefill-once path drives the real encoder/decoder, so it needs the tiny model ---
@@ -252,14 +243,34 @@ class TestDiffusionGemmaPipeline:
             )
             assert out.sequences.shape == (1, self.canvas_length)
 
-    def test_schedule_is_reset_for_every_canvas(self):
-        """
-        `step_index` advances as the loop runs, so each canvas must get a fresh schedule.
+    @pytest.mark.parametrize(
+        "scheduler_cls", [UniformRefinementScheduler, DiscreteDDIMScheduler, EntropyBoundScheduler]
+    )
+    def test_top_k_one_commits_model_argmax(self, scheduler_cls):
+        self.pipe.scheduler = scheduler_cls()
+        predictions = []
 
-        `UniformRefinementScheduler` keeps per-canvas state (which positions it has committed) that only
-        `set_timesteps` clears, and the counter it derives its commit quota from is the same one `step`
-        advances. Leak either across canvases and the output silently degrades.
-        """
+        def record_prediction(pipe, step, timestep, callback_kwargs):
+            predictions.append(callback_kwargs["logits"].argmax(dim=-1))
+            return {}
+
+        result = self.pipe(
+            prompt=self.prompt,
+            gen_length=self.canvas_length * 2,
+            num_inference_steps=1,
+            temperature=None if scheduler_cls is EntropyBoundScheduler else 2.0,
+            top_k=1,
+            confidence_threshold=None,
+            eos_early_stop=False,
+            generator=torch.Generator().manual_seed(0),
+            callback_on_step_end=record_prediction,
+            callback_on_step_end_tensor_inputs=["logits"],
+            output_type="seq",
+        )
+        assert len(predictions) == 2
+        torch.testing.assert_close(result.sequences, torch.cat(predictions, dim=1))
+
+    def test_schedule_is_reset_for_every_canvas(self):
         num_inference_steps = 4
         kwargs = {
             "prompt": self.prompt,
@@ -273,8 +284,6 @@ class TestDiffusionGemmaPipeline:
             generator=torch.Generator().manual_seed(0), gen_length=self.canvas_length * 2, **kwargs
         )
 
-        # The counter left behind is the *second* canvas's, so a leaked schedule would read 8 here.
-        assert self.pipe.scheduler.step_index == num_inference_steps
         assert len(self.pipe.scheduler.timesteps) == num_inference_steps
         assert two_canvases.sequences.shape == (1, self.canvas_length * 2)
 

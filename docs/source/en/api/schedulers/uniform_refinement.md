@@ -14,18 +14,15 @@ specific language governing permissions and limitations under the License.
 
 The `UniformRefinementScheduler` denoises the uniform corruption process by committing tokens in order of
 confidence. Unlike the absorbing (masked) process of [`BlockRefinementScheduler`], there is no mask token: every
-position always holds a real token, so the set of positions still undecided is tracked as scheduler state and the
-undecided ones are renoised with uniformly random tokens after each step.
-
-Because that state is per-block, call [`~UniformRefinementScheduler.set_timesteps`] at the start of each block.
-Denoising past `num_inference_steps` raises rather than over-committing.
+position holds a real token. Start each canvas with an all-false `committed` mask. After each step,
+update it with `committed |= output.committed_mask` and pass it into the next step. The scheduler
+fills undecided positions with uniformly random tokens.
 
 This scheduler is used by [`DiffusionGemmaPipeline`].
 
 
-This scheduler follows the shared [discrete diffusion scheduler](overview#discrete-diffusion-schedulers) contract: a decreasing
-`float` corruption level in `(0, 1]`, `step(model_output, timestep, sample)`, sampling knobs on the config, and a
-[`DiscreteSchedulerOutput`] return.
+The [discrete scheduler API](overview#discrete-diffusion-schedulers) uses a zero-based integer `step_index`.
+Each call to `step` returns a [`DiscreteSchedulerOutput`].
 
 ## UniformRefinementScheduler
 [[autodoc]] UniformRefinementScheduler

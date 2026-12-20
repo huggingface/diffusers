@@ -206,7 +206,7 @@ def main():
         model, optimizer, train_dataloader, lr_scheduler
     )
 
-    noise_scheduler = BlockRefinementScheduler(block_length=cfg.block_length, mask_token_id=mask_token_id)
+    noise_scheduler = BlockRefinementScheduler(block_length=cfg.block_length)
 
     global_step = 0
     model.train()
@@ -220,7 +220,7 @@ def main():
                 gen = torch.Generator(device=input_ids.device).manual_seed(cfg.seed + global_step)
                 # One masking rate per example, redrawn every step.
                 rate = torch.rand((input_ids.shape[0], 1), device=input_ids.device, generator=gen)
-                _, masked = noise_scheduler.add_noise(input_ids, rate, generator=gen)
+                _, masked = noise_scheduler.add_noise(input_ids, rate, mask_token_id=mask_token_id, generator=gen)
 
                 # LLaDA2 trains on two complementary views: what one masks, the other keeps. `add_noise` returns a
                 # single view (the library-wide contract), so both are rebuilt here from its mask, restricted to the

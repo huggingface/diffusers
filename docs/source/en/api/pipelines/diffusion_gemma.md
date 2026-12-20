@@ -95,18 +95,14 @@ output = pipe(prompt="Why is the sky blue?", gen_length=256, num_inference_steps
 print(output.texts[0])
 ```
 
-Every sampling knob — `temperature`, the refinement `threshold`, the entropy bound, ... — is set on the scheduler,
-not passed to the pipeline:
+Pass sampling settings to the pipeline for each generation.
 
 ```py
-from diffusers import UniformRefinementScheduler
-
-pipe.scheduler = UniformRefinementScheduler.from_config(pipe.scheduler.config, threshold=0.9, temperature=0.7)
+output = pipe(prompt="Why is the sky blue?", threshold=0.9, temperature=0.7)
 ```
 
-`EntropyBoundScheduler` anneals its sampling temperature (`t_max`/`t_min`) internally over the denoising steps;
-[`UniformRefinementScheduler`] and [`DiscreteDDIMScheduler`] take a flat `temperature` (`0.0`, the default, is
-greedy).
+By default, [`EntropyBoundScheduler`] anneals the temperature toward `t_min`. A positive `temperature`
+overrides the schedule. Uniform refinement and discrete DDIM default to greedy sampling.
 
 ### Predictor-corrector sampling
 

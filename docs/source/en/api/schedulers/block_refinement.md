@@ -21,9 +21,8 @@ This scheduler is used by [`LLaDA2Pipeline`].
 For the uniform corruption process, which has no mask token, use [`UniformRefinementScheduler`] instead.
 
 
-This scheduler follows the shared [discrete diffusion scheduler](overview#discrete-diffusion-schedulers) contract: a decreasing
-`float` corruption level in `(0, 1]`, `step(model_output, timestep, sample)`, sampling knobs on the config, and a
-[`DiscreteSchedulerOutput`] return.
+The [discrete scheduler API](overview#discrete-diffusion-schedulers) uses a zero-based integer `step_index`.
+Each call to `step` returns a [`DiscreteSchedulerOutput`].
 
 ## BlockRefinementScheduler
 [[autodoc]] BlockRefinementScheduler

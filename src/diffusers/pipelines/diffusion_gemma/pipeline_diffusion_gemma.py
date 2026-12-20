@@ -28,6 +28,7 @@ from ...schedulers import (
     UniformRefinementScheduler,
 )
 from ...utils import deprecate, logging, replace_example_docstring
+from ..discrete_sampling import prepare_sampling_logits
 from ..pipeline_utils import DiffusionPipeline
 from .pipeline_output import DiffusionGemmaPipelineOutput
 
@@ -87,18 +88,15 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
         processor: Any,
     ):
         super().__init__()
-        if isinstance(scheduler, BlockRefinementScheduler) and scheduler.config.mask_token_id is None:
+        if isinstance(scheduler, BlockRefinementScheduler):
             deprecate(
                 "BlockRefinementScheduler",
                 "1.0.0",
-                "`BlockRefinementScheduler` without `mask_token_id` is deprecated for `DiffusionGemmaPipeline`; "
+                "`BlockRefinementScheduler` is deprecated for `DiffusionGemmaPipeline`; "
                 "use `UniformRefinementScheduler` instead. Converting automatically for now.",
             )
             scheduler = UniformRefinementScheduler(
                 num_inference_steps=scheduler.config.num_inference_steps,
-                temperature=scheduler.config.temperature,
-                threshold=scheduler.config.threshold,
-                editing_threshold=scheduler.config.editing_threshold,
             )
         self.register_modules(model=model, scheduler=scheduler, processor=processor)
         tokenizer = getattr(processor, "tokenizer", processor)
@@ -196,11 +194,16 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
         generator: torch.Generator | None = None,
         output_type: str = "text",
         return_dict: bool = True,
-        callback_on_step_end: Callable[[Any, int, float | torch.Tensor, dict], dict]
+        callback_on_step_end: Callable[[Any, int, int, dict], dict]
         | PipelineCallback
         | MultiPipelineCallbacks
         | None = None,
         callback_on_step_end_tensor_inputs: list[str] | None = None,
+        temperature: float | None = None,
+        top_k: int | None = None,
+        top_p: float | None = None,
+        threshold: float = 0.95,
+        editing_threshold: float | None = None,
     ) -> DiffusionGemmaPipelineOutput | tuple:
         """
         Generate text with block diffusion.
@@ -220,9 +223,17 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
             gen_length (`int`, defaults to `256`):
                 Number of tokens to generate, rounded up to a multiple of the model's `canvas_length`.
             num_inference_steps (`int`, defaults to `48`):
-                Number of denoising steps per canvas. Sampling knobs (`temperature`, `threshold`, `t_min`/`t_max`, ...)
-                belong to the scheduler, e.g. `pipe.scheduler =
-                UniformRefinementScheduler.from_config(pipe.scheduler.config, temperature=0.7)`.
+                Number of denoising steps per canvas.
+            temperature (`float`, *optional*):
+                Sampling temperature. Defaults to the entropy scheduler's annealed temperature or zero for greedy sampling.
+            top_k (`int`, *optional*):
+                Keep the highest scoring tokens up to this count.
+            top_p (`float`, *optional*):
+                Keep the smallest set of highest scoring tokens with at least this probability mass.
+            threshold (`float`, defaults to 0.95):
+                Confidence above which uniform refinement commits a token beyond the step quota.
+            editing_threshold (`float`, *optional*):
+                Positive confidence threshold for replacing a committed token during uniform refinement.
             cache_implementation (`str`, *optional*):
                 Set to `"static"` to prefill the encoder once per block into a persistent `StaticCache` and run the
                 decoder against it with fixed shapes, instead of re-encoding the full sequence on every step. The fixed
@@ -305,6 +316,7 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
             predictor_steps = num_inference_steps
 
         self._num_timesteps = predictor_steps * num_canvases
+        self.scheduler.set_timesteps(predictor_steps, device=device)
 
         cur_input_ids = prompt_ids
         cur_attention_mask = prompt_attention_mask
@@ -350,10 +362,9 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
                 decoder_attention_mask=decoder_attention_mask,
             )
 
-            # Every canvas is a fresh denoising problem: `step_index` advances as the loop runs, so the schedule
-            # has to be rebuilt here rather than once before the outer loop. This also clears whatever per-canvas
-            # state the scheduler keeps, which nothing else would reset.
-            self.scheduler.set_timesteps(predictor_steps, device=device)
+            step_kwargs = {}
+            if isinstance(self.scheduler, UniformRefinementScheduler):
+                step_kwargs.update(threshold=threshold, editing_threshold=editing_threshold, committed=None)
 
             # Start from a fully random canvas and denoise it.
             canvas = torch.randint(
@@ -368,9 +379,9 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
             )
 
             # Denoise the predictor steps of this canvas; the first `corrected_steps` also run corrector sweeps.
-            for i, t in enumerate(self.scheduler.timesteps):
+            for t in range(predictor_steps):
                 if corrected_steps:
-                    progress_bar.set_description("denoising (corrector)" if i < corrected_steps else "denoising")
+                    progress_bar.set_description("denoising (corrector)" if t < corrected_steps else "denoising")
                 # Mark a fresh step and clone the logits so a cudagraph-compiled decoder (`mode="reduce-overhead"`)
                 # does not overwrite the tensors that self-conditioning and the scheduler read next. Both are no-ops
                 # when the decoder is not cudagraph-compiled.
@@ -383,17 +394,31 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
                     decoder_position_ids=decoder_position_ids,
                 ).logits.clone()
 
-                scheduler_output = self.scheduler.step(logits, t, canvas, generator=generator, return_dict=True)
+                step_temperature = temperature
+                if isinstance(self.scheduler, EntropyBoundScheduler):
+                    if temperature is None:
+                        step_temperature = self.scheduler.get_temperature(t)
+                    elif temperature == 0:
+                        raise ValueError("`EntropyBoundScheduler` requires a positive sampling temperature.")
+                sampling_logits = prepare_sampling_logits(logits, step_temperature or 0.0, top_k, top_p)
+                scheduler_output = self.scheduler.step(
+                    logits, t, canvas, sampling_logits=sampling_logits, generator=generator, **step_kwargs
+                )
+                if "committed" in step_kwargs:
+                    committed = step_kwargs["committed"]
+                    step_kwargs["committed"] = (
+                        scheduler_output.committed_mask
+                        if committed is None
+                        else committed | scheduler_output.committed_mask
+                    )
                 canvas = scheduler_output.prev_sample
-                # Self-condition on the logits the scheduler sampled from: temperature-shaped for the reference
-                # EntropyBound sampler, the raw denoiser logits for the others.
                 pred_logits = scheduler_output.pred_logits
                 self_conditioning_logits = pred_logits
 
                 # Predictor-corrector (https://huggingface.co/papers/2605.22765): a scheduler exposing `corrector_steps`
                 # + `step_correct` refines the canvas with extra Gibbs sweeps on the first `corrected_steps` predictor
                 # steps (the budget split computed above). Each sweep needs fresh logits on the updated canvas.
-                if i < corrected_steps:
+                if t < corrected_steps:
                     for _ in range(corrector_steps):
                         torch.compiler.cudagraph_mark_step_begin()
                         corrector_logits = self.model(
@@ -404,7 +429,7 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
                             decoder_position_ids=decoder_position_ids,
                         ).logits.clone()
                         canvas = self.scheduler.step_correct(
-                            model_output=corrector_logits, timestep=t, sample=canvas, generator=generator
+                            model_output=corrector_logits, step_index=t, sample=canvas, generator=generator
                         ).prev_sample
 
                 if callback_on_step_end is not None:
