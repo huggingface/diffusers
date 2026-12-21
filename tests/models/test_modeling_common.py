@@ -17,7 +17,6 @@ import json
 import logging
 import os
 import tempfile
-import unittest
 import unittest.mock as mock
 import uuid
 
@@ -375,47 +374,80 @@ class TestModelPushToHub:
         delete_repo(repo_id, token=TOKEN)
 
 
-class FromPretrainedOfflineShardTester(unittest.TestCase):
+class TestFromPretrainedOfflineShard:
     """HF_HUB_OFFLINE=1 must behave like local_files_only=True in
     _get_checkpoint_shard_files: the model_info pre-check is skipped and
     snapshot_download is told to stay local (#14952)."""
 
-    def _make_index(self, tmpdir):
-        index_path = os.path.join(tmpdir, "diffusion_pytorch_model.safetensors.index.json")
+    REPO = "hf-internal-testing/tiny-flux-sharded"
+
+    def _make_cache(self, cache_dir):
+        """A real Hub cache layout: refs/main -> snapshots/<sha>/ files."""
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        snapshot = cache_dir / "models--hf-internal-testing--tiny-flux-sharded" / "snapshots" / sha
+        snapshot.mkdir(parents=True)
+        (cache_dir / "models--hf-internal-testing--tiny-flux-sharded" / "refs").mkdir(parents=True)
+        (cache_dir / "models--hf-internal-testing--tiny-flux-sharded" / "refs" / "main").write_text(sha)
+        with open(snapshot / "diffusion_pytorch_model.safetensors.index.json", "w") as f:
+            json.dump({"metadata": {}, "weight_map": {"linear.weight": "shard-00001-of-00002.safetensors"}}, f)
+        with open(snapshot / "shard-00001-of-00002.safetensors", "wb") as f:
+            f.write(b"0" * 8)
+        return snapshot
+
+    def _make_index(self, tmp_path):
+        index_path = tmp_path / "diffusion_pytorch_model.safetensors.index.json"
         with open(index_path, "w") as f:
             json.dump({"metadata": {}, "weight_map": {"linear.weight": "shard-00001-of-00002.safetensors"}}, f)
-        shard_path = os.path.join(tmpdir, "shard-00001-of-00002.safetensors")
-        with open(shard_path, "wb") as f:
-            f.write(b"0" * 8)
         return index_path
 
-    def test_offline_mode_skips_hub_precheck_and_stays_local(self):
+    def test_offline_mode_skips_hub_precheck_and_stays_local(self, tmp_path, monkeypatch):
+        """End to end against a real Hub cache: an offline run of a fully
+        cached sharded checkpoint resolves the shard without touching the
+        network, even though the pre-check alone would raise."""
+        import huggingface_hub
+
         from diffusers.utils import hub_utils
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            index_path = self._make_index(tmpdir)
-            with mock.patch.object(hub_utils, "HF_HUB_OFFLINE", True), mock.patch.object(
-                hub_utils, "model_info", side_effect=AssertionError("model_info must not run in offline mode")
-            ) as model_info_mock, mock.patch.object(
-                hub_utils, "snapshot_download", return_value=tmpdir
-            ) as snapshot_mock:
-                shard_filenames, _ = hub_utils._get_checkpoint_shard_files(
-                    "hf-internal-testing/tiny-flux-sharded", index_path
-                )
+        index_path = self._make_index(tmp_path)
+        snapshot = self._make_cache(tmp_path / "hub")
 
-            model_info_mock.assert_not_called()
-            self.assertEqual(snapshot_mock.call_args.kwargs["local_files_only"], True)
-            self.assertEqual(len(shard_filenames), 1)
+        monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+        monkeypatch.setattr(hub_utils, "HF_HUB_OFFLINE", True)
+        monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_OFFLINE", True)
 
-    def test_online_mode_keeps_the_hub_precheck(self):
+        shard_filenames, _ = hub_utils._get_checkpoint_shard_files(
+            self.REPO, str(index_path), cache_dir=str(tmp_path / "hub")
+        )
+
+        assert len(shard_filenames) == 1
+        assert os.path.dirname(os.path.realpath(shard_filenames[0])) == str(snapshot.resolve())
+
+    def test_offline_mode_on_a_cold_cache_raises_offline_mode_is_enabled(self, tmp_path, monkeypatch):
+        """The same offline call without a cache must fail with Hub's own
+        OfflineModeIsEnabled, not a confusing network error."""
+        import huggingface_hub
+
         from diffusers.utils import hub_utils
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            index_path = self._make_index(tmpdir)
-            sibling = mock.Mock(rfilename="transformer/shard-00001-of-00002.safetensors")
-            with mock.patch.object(hub_utils, "HF_HUB_OFFLINE", False), mock.patch.object(
-                hub_utils, "model_info", return_value=mock.Mock(siblings=[sibling])
-            ) as model_info_mock, mock.patch.object(hub_utils, "snapshot_download", return_value=tmpdir):
-                hub_utils._get_checkpoint_shard_files("hf-internal-testing/tiny-flux-sharded", index_path)
+        index_path = self._make_index(tmp_path)
 
-            model_info_mock.assert_called_once()
+        monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+        monkeypatch.setattr(hub_utils, "HF_HUB_OFFLINE", True)
+        monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_OFFLINE", True)
+
+        with pytest.raises(huggingface_hub.errors.OfflineModeIsEnabled):
+            hub_utils._get_checkpoint_shard_files(self.REPO, str(index_path), cache_dir=str(tmp_path / "hub"))
+
+    def test_online_mode_keeps_the_hub_precheck(self, tmp_path):
+        from diffusers.utils import hub_utils
+
+        index_path = self._make_index(tmp_path)
+        sibling = mock.Mock(rfilename="shard-00001-of-00002.safetensors")
+        with (
+            mock.patch.object(hub_utils, "HF_HUB_OFFLINE", False),
+            mock.patch.object(hub_utils, "model_info", return_value=mock.Mock(siblings=[sibling])) as model_info_mock,
+            mock.patch.object(hub_utils, "snapshot_download", return_value=str(tmp_path)),
+        ):
+            hub_utils._get_checkpoint_shard_files(self.REPO, str(index_path))
+
+        model_info_mock.assert_called_once()
