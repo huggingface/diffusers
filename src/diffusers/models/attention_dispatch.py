@@ -2398,6 +2398,17 @@ def all_to_all_single_any_o_async(x: torch.Tensor, group: dist.ProcessGroup, **k
     return wait
 
 
+class _CachedSavedTensorsCtx:
+    """Proxy that unpacks `ctx.saved_tensors` once for repeated reads across ring backward iterations."""
+
+    def __init__(self, ctx: torch.autograd.function.FunctionCtx) -> None:
+        self._ctx = ctx
+        self.saved_tensors = ctx.saved_tensors
+
+    def __getattr__(self, name: str):
+        return getattr(self._ctx, name)
+
+
 class TemplatedRingAttention(torch.autograd.Function):
     @staticmethod
     def forward(
@@ -2500,6 +2511,10 @@ class TemplatedRingAttention(torch.autograd.Function):
         grad_key = torch.zeros(ctx.kv_shape, dtype=accum_dtype, device=grad_out.device)
         grad_value = torch.zeros(ctx.kv_shape, dtype=accum_dtype, device=grad_out.device)
         next_grad_kv = None
+
+        # Cache `ctx.saved_tensors` once so calling `ctx.backward_op` across ring iterations does
+        # not unpack saved tensors more than once under `torch.utils.checkpoint`.
+        ctx = _CachedSavedTensorsCtx(ctx)
 
         # `query` stays fixed across ring iterations; `out`/`lse` are the fully-reduced tensors
         # (global softmax normalizer). Only key/value rotate, mirroring the forward pass — the
