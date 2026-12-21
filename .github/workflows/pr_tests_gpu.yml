@@ -103,7 +103,7 @@ jobs:
     runs-on:
       group: aws-general-8-plus
     container:
-      image: diffusers/diffusers-pytorch-cpu:latest
+      image: cr.hf.co/diffusers/diffusers-pytorch-cpu:latest
     outputs:
       pipeline_test_matrix: ${{ steps.fetch_pipeline_matrix.outputs.pipeline_test_matrix }}
     steps:
@@ -145,7 +145,7 @@ jobs:
     runs-on:
       group: aws-g4dn-2xlarge
     container:
-      image: diffusers/diffusers-pytorch-cuda:latest
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda:latest
       options: --shm-size "16gb" --ipc host --gpus all
     steps:
       - name: Checkout diffusers
@@ -258,7 +258,7 @@ jobs:
     runs-on:
       group: aws-g4dn-2xlarge
     container:
-      image: diffusers/diffusers-pytorch-cuda:latest
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda:latest
       options: --shm-size "16gb" --ipc host --gpus all
     defaults:
       run:
@@ -327,7 +327,7 @@ jobs:
       group: aws-g4dn-2xlarge
 
     container:
-      image: diffusers/diffusers-pytorch-cuda:latest
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda:latest
       options: --gpus all --shm-size "16gb" --ipc host
     steps:
     - name: Checkout diffusers
