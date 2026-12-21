@@ -132,7 +132,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    name: Torch Pipelines CUDA Tests
+    name: Torch Pipelines CUDA Tests (${{ matrix.module }})
     needs: setup_torch_cuda_pipeline_matrix
     strategy:
       fail-fast: false
