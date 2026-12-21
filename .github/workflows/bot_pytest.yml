@@ -54,7 +54,7 @@ jobs:
     runs-on:
       group: aws-g4dn-2xlarge
     container:
-      image: diffusers/diffusers-pytorch-cuda
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda
       options: --gpus all --shm-size "16gb" --ipc host
     # Least privilege: this job checks out and runs untrusted fork code, so it gets no
     # write token. Comment writes happen only in `gate`/`report`.

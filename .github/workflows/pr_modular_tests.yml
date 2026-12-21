@@ -97,7 +97,7 @@ jobs:
     runs-on:
       group: aws-highmemory-32-plus
     container:
-      image: diffusers/diffusers-pytorch-cpu
+      image: cr.hf.co/diffusers/diffusers-pytorch-cpu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install dependencies
@@ -122,7 +122,7 @@ jobs:
       group: aws-highmemory-32-plus
 
     container:
-      image: diffusers/diffusers-pytorch-cpu
+      image: cr.hf.co/diffusers/diffusers-pytorch-cpu
       options: --shm-size "16gb" --ipc host -v /mnt/hf_cache:/mnt/cache/
 
     defaults:

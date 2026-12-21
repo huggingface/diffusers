@@ -23,7 +23,7 @@ jobs:
     runs-on:
       group: aws-general-8-plus
     container:
-      image: diffusers/diffusers-pytorch-cpu
+      image: cr.hf.co/diffusers/diffusers-pytorch-cpu
       options: --shm-size "16gb" --ipc host -v /mnt/hf_cache:/mnt/cache/
     defaults:
       run:
@@ -86,7 +86,7 @@ jobs:
     runs-on:
       group: aws-general-8-plus
     container:
-      image: diffusers/diffusers-pytorch-cpu
+      image: cr.hf.co/diffusers/diffusers-pytorch-cpu
       options: --shm-size "16gb" --ipc host -v /mnt/hf_cache:/mnt/cache/
     defaults:
       run:
@@ -140,7 +140,7 @@ jobs:
           - name: Hub tests for models, schedulers, and pipelines
             framework: hub_tests_pytorch
             runner: aws-general-8-plus
-            image: diffusers/diffusers-pytorch-cpu
+            image: cr.hf.co/diffusers/diffusers-pytorch-cpu
             report: torch_hub
 
     name: ${{ matrix.config.name }}

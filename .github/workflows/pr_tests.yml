@@ -97,17 +97,17 @@ jobs:
           - name: Fast PyTorch Pipeline CPU tests
             framework: pytorch_pipelines
             runner: aws-highmemory-32-plus
-            image: diffusers/diffusers-pytorch-cpu
+            image: cr.hf.co/diffusers/diffusers-pytorch-cpu
             report: torch_cpu_pipelines
           - name: Fast PyTorch Models & Schedulers CPU tests
             framework: pytorch_models
             runner: aws-general-8-plus
-            image: diffusers/diffusers-pytorch-cpu
+            image: cr.hf.co/diffusers/diffusers-pytorch-cpu
             report: torch_cpu_models_schedulers
           - name: PyTorch Example CPU tests
             framework: pytorch_examples
             runner: aws-general-8-plus
-            image: diffusers/diffusers-pytorch-cpu
+            image: cr.hf.co/diffusers/diffusers-pytorch-cpu
             report: torch_example_cpu
     name: ${{ matrix.config.name }}
 
@@ -188,7 +188,7 @@ jobs:
             framework: hub_tests_pytorch
             runner:
               group: aws-general-8-plus
-            image: diffusers/diffusers-pytorch-cpu
+            image: cr.hf.co/diffusers/diffusers-pytorch-cpu
             report: torch_hub
 
     name: ${{ matrix.config.name }}
@@ -250,7 +250,7 @@ jobs:
       group: aws-general-8-plus
 
     container:
-      image: diffusers/diffusers-pytorch-cpu
+      image: cr.hf.co/diffusers/diffusers-pytorch-cpu
       options: --shm-size "16gb" --ipc host -v /mnt/hf_cache:/mnt/cache/
 
     defaults:
