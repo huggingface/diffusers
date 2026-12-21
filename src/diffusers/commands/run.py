@@ -109,7 +109,7 @@ _DEFAULT_REMOTE_DEPS = (
 # cold sandbox boots straight into the run instead of resolving and installing them first. Built
 # nightly from `docker/diffusers-cli-cuda/`. Its cuda12.8 base is the highest cuda12.x tag below
 # the HF Jobs host driver's CUDA 12.9 max.
-_DEFAULT_REMOTE_IMAGE = "diffusers/diffusers-cli-cuda:latest"
+_DEFAULT_REMOTE_IMAGE = "cr.hf.co/diffusers/diffusers-cli-cuda:latest"
 
 # Console-script name invoked inside the sandbox — baked into the default image, installed
 # with the `diffusers` dep on any other one.
