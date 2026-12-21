@@ -34,6 +34,7 @@ from ..testing_utils import (
     LoraTesterMixin,
     MemoryTesterMixin,
     ModelTesterMixin,
+    SingleFileTesterMixin,
     TrainingTesterMixin,
 )
 
@@ -236,3 +237,21 @@ def test_ideogram4_6_mrope_is_autocast_invariant():
 
 class TestIdeogram46TransformerLoRA(Ideogram46TransformerTesterConfig, LoraTesterMixin):
     pass
+
+
+class TestIdeogram46TransformerSingleFile(Ideogram46TransformerTesterConfig, SingleFileTesterMixin):
+    @property
+    def ckpt_path(self):
+        return "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/blob/main/diffusion_models/ideogram_4.6_bf16.safetensors"
+
+    @property
+    def pretrained_model_name_or_path(self):
+        return "ideogram-ai/Ideogram-4.6-dev"
+
+    @property
+    def pretrained_model_kwargs(self):
+        return {"subfolder": "transformer"}
+
+    @property
+    def torch_dtype(self):
+        return torch.bfloat16

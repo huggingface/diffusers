@@ -24,6 +24,7 @@ from ..testing_utils import (
     AttentionTesterMixin,
     BaseModelTesterConfig,
     ComfyTesterMixin,
+    ContextAndTensorParallelTesterMixin,
     ContextParallelTesterMixin,
     LoraTesterMixin,
     MemoryTesterMixin,
@@ -194,6 +195,17 @@ class TestMiniMaxH3TransformerTorchCompile(MiniMaxH3TransformerTesterConfig, Tor
     """Torch compile tests for the MiniMax-H3 transformer."""
 
 
+class TestMiniMaxH3TransformerContextAndTensorParallel(
+    MiniMaxH3TransformerTesterConfig, ContextAndTensorParallelTesterMixin
+):
+    def get_init_dict(self):
+        return {**super().get_init_dict(), "num_attention_heads": 8}
+
+    def get_dummy_inputs(self, batch_size=1, device="cpu"):
+        # Four text, six audio, and ten video tokens split evenly across two or four CP ranks.
+        return super().get_dummy_inputs(num_video_tokens=10, batch_size=batch_size, device=device)
+
+
 class TestMiniMaxH3TransformerContextParallel(MiniMaxH3TransformerTesterConfig, ContextParallelTesterMixin):
     """Context parallel inference tests for the MiniMax-H3 transformer."""
 
@@ -230,9 +242,6 @@ class TestMiniMaxH3TransformerComfy(MiniMaxH3TransformerTesterConfig, ComfyTeste
     @property
     def comfy_filename(self):
         return "https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/diffusion_models/minimax_h3_fl2va_int8_convrot.safetensors"
-
-    def get_init_dict(self) -> dict:
-        return {"patch_size": [1, 2, 2], "in_channels": 24, "audio_in_channels": 32, "text_dim": 5120}
 
     def get_dummy_inputs(self):
         inputs = super().get_dummy_inputs(batch_size=1)
