@@ -14,6 +14,7 @@
 # limitations under the License.
 
 import gc
+import json
 import re
 import tempfile
 
@@ -25,6 +26,8 @@ from diffusers import (
     AutoRoundConfig,
     BFLQuantizationConfig,
     BitsAndBytesConfig,
+    ComfyQuantizationConfig,
+    EntroPackConfig,
     GGUFQuantizationConfig,
     NunchakuLiteQuantizationConfig,
     NVIDIAModelOptConfig,
@@ -34,6 +37,7 @@ from diffusers import (
 from diffusers.loaders.single_file_model import SINGLE_FILE_LOADABLE_CLASSES, _get_single_file_loadable_mapping_class
 from diffusers.utils.import_utils import (
     is_bitsandbytes_available,
+    is_entropack_available,
     is_flashinfer_available,
     is_gguf_available,
     is_kernels_available,
@@ -48,7 +52,10 @@ from ...testing_utils import (
     is_autoround,
     is_bfl,
     is_bitsandbytes,
+    is_comfy,
+    is_entropack,
     is_gguf,
+    is_lora,
     is_modelopt,
     is_quantization,
     is_sdnq,
@@ -58,6 +65,7 @@ from ...testing_utils import (
     require_accelerator,
     require_auto_round_version_greater_or_equal,
     require_bitsandbytes_version_greater,
+    require_comfy_kitchen,
     require_gguf_version_greater_or_equal,
     require_modelopt_version_greater_or_equal,
     require_sdnq,
@@ -684,6 +692,7 @@ class BitsAndBytesTesterMixin(BitsAndBytesConfigMixin, QuantizationTesterMixin):
         assert model.device.type == torch.device(torch_device).type
         assert model.get_memory_footprint() == pytest.approx(mem_before)
 
+    @is_lora
     @pytest.mark.parametrize("config_name", ["4bit_nf4"], ids=["4bit_nf4"])
     def test_bnb_quantization_lora_inference(self, config_name):
         self._test_quantization_lora_inference(BitsAndBytesConfigMixin.BNB_CONFIGS[config_name])
@@ -914,6 +923,7 @@ class TorchAoTesterMixin(TorchAoConfigMixin, QuantizationTesterMixin):
     def test_torchao_quantized_layers(self, quant_type):
         self._test_quantized_layers(TorchAoConfigMixin.TORCHAO_QUANT_TYPES[quant_type])
 
+    @is_lora
     @pytest.mark.parametrize("quant_type", ["int8wo"], ids=["int8wo"])
     def test_torchao_quantization_lora_inference(self, quant_type):
         self._test_quantization_lora_inference(TorchAoConfigMixin.TORCHAO_QUANT_TYPES[quant_type])
@@ -1157,6 +1167,7 @@ class GGUFTesterMixin(GGUFConfigMixin, QuantizationTesterMixin):
     def test_gguf_quantization_dtype_assignment(self):
         self._test_quantization_dtype_assignment({"compute_dtype": torch.bfloat16})
 
+    @is_lora
     def test_gguf_quantization_lora_inference(self):
         self._test_quantization_lora_inference({"compute_dtype": torch.bfloat16})
 
@@ -1254,6 +1265,7 @@ class ModelOptTesterMixin(ModelOptConfigMixin, QuantizationTesterMixin):
     def test_modelopt_quantization_dtype_assignment(self, config_name):
         self._test_quantization_dtype_assignment(ModelOptConfigMixin.MODELOPT_CONFIGS[config_name])
 
+    @is_lora
     @pytest.mark.parametrize("config_name", ["fp8"], ids=["fp8"])
     def test_modelopt_quantization_lora_inference(self, config_name):
         self._test_quantization_lora_inference(ModelOptConfigMixin.MODELOPT_CONFIGS[config_name])
@@ -2040,6 +2052,7 @@ class BFLTesterMixin(BFLConfigMixin, QuantizationTesterMixin):
     def test_bfl_quantization_dtype_assignment(self, config_name):
         self._test_quantization_dtype_assignment(BFLConfigMixin.BFL_CONFIGS[config_name])
 
+    @is_lora
     @pytest.mark.parametrize("config_name", ["fp8r"], ids=["fp8r"])
     def test_bfl_quantization_lora_inference(self, config_name):
         self._test_quantization_lora_inference(BFLConfigMixin.BFL_CONFIGS[config_name])
@@ -2116,3 +2129,333 @@ class BFLCompileTesterMixin(BFLConfigMixin, QuantizationCompileTesterMixin):
     @pytest.mark.parametrize("config_name", ["fp8r"], ids=["fp8r"])
     def test_bfl_torch_compile_with_group_offload(self, config_name):
         self._test_torch_compile_with_group_offload(BFLConfigMixin.BFL_CONFIGS[config_name])
+
+
+class ComfyConfigMixin:
+    """
+    Base mixin providing Comfy quantization config and model creation.
+
+    The quantized model is the small test model, not a real checkpoint: the safetensors header of `comfy_filename`
+    says which linears the exporter quantized, and the tests quantize those same linears of the small test model to
+    INT8 with Comfy-Kitchen and load the result through [`~FromOriginalModelMixin.from_single_file`].
+
+    Expected class attributes:
+        - model_class: The model class to test
+
+    Expected methods to be implemented by subclasses:
+        - get_init_dict(): Returns the init kwargs of the small test model
+        - get_dummy_inputs(): Returns dict of inputs to pass to the model forward pass
+
+    Required properties (must be implemented by subclasses):
+        - comfy_filename: URL or path of the single-file checkpoint
+    """
+
+    COMFY_CONVROT_GROUPSIZE = 4
+    COMFY_DUMMY_FORMATS = ["int8_tensorwise", "float8_e4m3fn", "nvfp4", "mxfp8"]
+
+    @property
+    def comfy_filename(self):
+        raise NotImplementedError("Subclasses must implement the `comfy_filename` property.")
+
+    def _comfy_quantized_linears(self, model) -> set[str]:
+        """The checkpoint's quantized linears that the small model has, read from the safetensors header."""
+        metadata = fetch_checkpoint_metadata(self.comfy_filename)
+        if metadata is None:
+            pytest.skip(f"{self.comfy_filename} is not a safetensors checkpoint")
+
+        checkpoint = {}
+        for name in sorted(metadata.tensors):
+            if not name.endswith(".comfy_quant"):
+                continue
+            weight_name = f"{name.removesuffix('.comfy_quant')}.weight"
+            checkpoint[weight_name] = torch.empty(tuple(metadata.tensors[weight_name].shape), device="meta")
+        mapping_fn = SINGLE_FILE_LOADABLE_CLASSES[_get_single_file_loadable_mapping_class(self.model_class)][
+            "checkpoint_mapping_fn"
+        ]
+        converted = mapping_fn(checkpoint=checkpoint, config=None)
+        quantized_modules = {name.removesuffix(".weight") for name in converted}
+        linears = {name for name, module in model.named_modules() if isinstance(module, torch.nn.Linear)}
+        return quantized_modules & linears
+
+    @torch.no_grad()
+    def _comfy_quantized_state_dict(self, model, quant_format):
+        from comfy_kitchen.tensor import QuantizedTensor
+
+        from diffusers.quantizers.comfy.comfy_quantizer import COMFY_FORMATS
+
+        quantized_modules = self._comfy_quantized_linears(model)
+        assert quantized_modules, "the small model has none of the linears the checkpoint quantizes"
+
+        state_dict = {}
+        for name, tensor in model.state_dict().items():
+            module_name = name.removesuffix(".weight")
+            if not name.endswith(".weight") or module_name not in quantized_modules:
+                state_dict[name] = tensor
+                continue
+            layout = COMFY_FORMATS[quant_format][0]
+            marker = {"format": quant_format}
+            if quant_format == "int8_tensorwise":
+                # ConvRot rotates groups of input features, so linears whose width the group does not divide stay unrotated
+                convrot = tensor.shape[1] % self.COMFY_CONVROT_GROUPSIZE == 0
+                quantized = QuantizedTensor.from_float(
+                    tensor,
+                    layout,
+                    per_channel=True,
+                    convrot=convrot,
+                    convrot_groupsize=self.COMFY_CONVROT_GROUPSIZE,
+                )
+                marker.update(convrot=convrot, convrot_groupsize=self.COMFY_CONVROT_GROUPSIZE)
+            else:
+                quantized = QuantizedTensor.from_float(tensor.to(torch_device, torch.bfloat16), layout)
+            state_dict[name] = quantized._qdata.cpu()
+            if quant_format == "nvfp4":
+                state_dict[f"{module_name}.weight_scale"] = quantized.params.block_scale.cpu()
+                state_dict[f"{module_name}.weight_scale_2"] = quantized.params.scale.cpu()
+            else:
+                state_dict[f"{module_name}.weight_scale"] = quantized.params.scale.cpu()
+            state_dict[f"{module_name}.comfy_quant"] = torch.tensor(
+                list(json.dumps(marker).encode()), dtype=torch.uint8
+            )
+        return state_dict
+
+    def _create_quantized_model(self, config_kwargs=None, **extra_kwargs):
+        config_kwargs = dict(config_kwargs or {"compute_dtype": torch.bfloat16})
+        quant_format = config_kwargs.pop("quant_format", "int8_tensorwise")
+
+        config = ComfyQuantizationConfig(**config_kwargs)
+        torch.manual_seed(0)
+        model = self.model_class(**self.get_init_dict()).eval()
+        state_dict = self._comfy_quantized_state_dict(model, quant_format)
+        kwargs = {
+            "quantization_config": config,
+            "torch_dtype": config.compute_dtype,
+            "device_map": str(torch_device),
+        }
+        kwargs.update(extra_kwargs)
+        with tempfile.TemporaryDirectory() as config_dir:
+            model.save_config(config_dir)
+            return self.model_class.from_single_file(state_dict, config=config_dir, **kwargs)
+
+    def _verify_if_layer_quantized(self, name, module, config_kwargs=None):
+        from diffusers.quantizers.comfy.utils import ComfyLinear, ComfyQuantizedTensor
+
+        assert isinstance(module, ComfyLinear), f"{name} is not a ComfyLinear"
+        assert isinstance(module.weight, ComfyQuantizedTensor), f"{name} weight is not a ComfyQuantizedTensor"
+
+
+@is_quantization
+@is_comfy
+@require_accelerate
+@require_accelerator
+@require_comfy_kitchen
+class ComfyTesterMixin(ComfyConfigMixin, QuantizationTesterMixin):
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    def test_comfy_quantization_inference(self, quant_format):
+        self._test_quantization_inference({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
+
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    def test_comfy_keep_modules_in_fp32(self, quant_format):
+        _keep_in_fp32_modules = self.model_class._keep_in_fp32_modules
+        self.model_class._keep_in_fp32_modules = ["to_q"]
+
+        try:
+            self._test_keep_modules_in_fp32({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
+        finally:
+            self.model_class._keep_in_fp32_modules = _keep_in_fp32_modules
+
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    def test_comfy_quantization_dtype_assignment(self, quant_format):
+        self._test_quantization_dtype_assignment({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
+
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    def test_comfy_dequantize(self, quant_format):
+        self._test_dequantize({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
+
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    @torch.no_grad()
+    def test_comfy_group_offload(self, quant_format):
+        model = self._create_quantized_model({"compute_dtype": torch.bfloat16, "quant_format": quant_format})
+        model.enable_group_offload(
+            onload_device=torch.device(torch_device), offload_device=torch.device("cpu"), offload_type="leaf_level"
+        )
+
+        inputs = self.get_dummy_inputs()
+        output = model(**inputs, return_dict=False)[0]
+        assert output is not None, "Model output is None"
+        assert not torch.isnan(output).any(), "Model output contains NaN"
+
+    @pytest.mark.parametrize("quant_format", ComfyConfigMixin.COMFY_DUMMY_FORMATS)
+    @torch.no_grad()
+    def test_comfy_model_cpu_offload(self, quant_format):
+        from accelerate import cpu_offload_with_hook
+
+        model = self._create_quantized_model(
+            {"compute_dtype": torch.bfloat16, "quant_format": quant_format}, device_map="cpu"
+        )
+        _, hook = cpu_offload_with_hook(model, torch_device)
+
+        inputs = self.get_dummy_inputs()
+        output = model(**inputs, return_dict=False)[0]
+        assert output is not None, "Model output is None"
+        assert not torch.isnan(output).any(), "Model output contains NaN"
+
+        hook.offload()
+        assert model.device == torch.device("cpu"), f"Model should be on CPU after offload, but is on {model.device}"
+
+
+class EntroPackConfigMixin:
+    """
+    Base mixin providing EntroPack quantization config and model creation.
+
+    Expected class attributes:
+        - model_class: The model class to test
+        - pretrained_model_name_or_path: Hub repository ID for the pretrained model
+        - pretrained_model_kwargs: (Optional) Dict of kwargs to pass to from_pretrained
+    """
+
+    ENTROPACK_CONFIGS = {
+        "default": {"target_bpp": 4.0},
+        "int8": {"target_bpp": 4.0, "linear_type": "int8"},
+        "fp8": {"target_bpp": 4.0, "linear_type": "fp8"},
+        "int8_convrot_off": {"target_bpp": 4.0, "linear_type": "int8", "use_convrot": False},
+    }
+
+    def _create_quantized_model(self, config_kwargs, **extra_kwargs):
+        linear_type = config_kwargs.get("linear_type", "default")
+        if linear_type != "default" and torch_device != "cuda":
+            pytest.skip("W8A8 requires CUDA")
+        if linear_type == "int8" and torch.cuda.get_device_capability() < (8, 0):
+            pytest.skip("int8 W8A8 requires CUDA compute capability 8.0+")
+        if linear_type == "fp8" and torch.cuda.get_device_capability() < (8, 9):
+            pytest.skip("fp8 W8A8 requires CUDA compute capability 8.9+")
+        config = EntroPackConfig(**config_kwargs)
+        kwargs = getattr(self, "pretrained_model_kwargs", {}).copy()
+        kwargs["quantization_config"] = config
+        kwargs["device_map"] = str(torch_device)
+        kwargs.update(extra_kwargs)
+        return self.model_class.from_pretrained(self.pretrained_model_name_or_path, **kwargs)
+
+    def _verify_if_layer_quantized(self, name, module, config_kwargs):
+        import entropack
+
+        assert isinstance(module, entropack.CompressedLinear), (
+            f"Layer {name} is {type(module)}, expected an entropack CompressedLinear"
+        )
+
+
+@is_entropack
+@require_accelerator
+@pytest.mark.skipif(not is_entropack_available(), reason="test requires entropack")
+class EntroPackTesterMixin(EntroPackConfigMixin, QuantizationTesterMixin):
+    """
+    Mixin class for testing EntroPack quantization on models.
+
+    Expected class attributes:
+        - model_class: The model class to test
+        - pretrained_model_name_or_path: Hub repository ID for the pretrained model
+        - pretrained_model_kwargs: (Optional) Dict of kwargs to pass to from_pretrained
+
+    Expected methods to be implemented by subclasses:
+        - get_dummy_inputs(): Returns dict of inputs to pass to the model forward pass
+
+    Pytest mark: entropack
+        Use `pytest -m "not entropack"` to skip these tests
+    """
+
+    @pytest.mark.parametrize(
+        "config_name",
+        list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+        ids=list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+    )
+    def test_entropack_quantization_num_parameters(self, config_name):
+        self._test_quantization_num_parameters(EntroPackConfigMixin.ENTROPACK_CONFIGS[config_name])
+
+    @pytest.mark.parametrize(
+        "config_name",
+        list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+        ids=list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+    )
+    def test_entropack_quantization_memory_footprint(self, config_name):
+        self._test_quantization_memory_footprint(
+            EntroPackConfigMixin.ENTROPACK_CONFIGS[config_name], expected_memory_reduction=1.5
+        )
+
+    @pytest.mark.parametrize(
+        "config_name",
+        list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+        ids=list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+    )
+    def test_entropack_quantization_inference(self, config_name):
+        self._test_quantization_inference(EntroPackConfigMixin.ENTROPACK_CONFIGS[config_name])
+
+    @pytest.mark.parametrize(
+        "config_name",
+        list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+        ids=list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+    )
+    def test_entropack_quantized_layers(self, config_name):
+        self._test_quantized_layers(EntroPackConfigMixin.ENTROPACK_CONFIGS[config_name])
+
+    @pytest.mark.parametrize(
+        "config_name",
+        list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+        ids=list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+    )
+    def test_entropack_quantization_serialization(self, config_name, tmp_path):
+        self._test_quantization_serialization(EntroPackConfigMixin.ENTROPACK_CONFIGS[config_name], tmp_path)
+
+    # The generic sharded test sizes shards from get_memory_footprint() // 2; EntroPack's footprint
+    # reports the dense wrapper view rather than the packed bytes, so "auto" yields a single shard.
+    # Multi-shard reload is covered here with a fixed shard size instead.
+    @pytest.mark.parametrize(
+        "config_name",
+        list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+        ids=list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+    )
+    def test_entropack_quantization_sharded_serialization(self, config_name, tmp_path):
+        self._test_quantization_serialization(
+            EntroPackConfigMixin.ENTROPACK_CONFIGS[config_name], tmp_path, max_shard_size="16KB"
+        )
+
+    def test_entropack_modules_to_not_convert(self):
+        modules_to_exclude = getattr(self, "modules_to_not_convert_for_test", None)
+        if modules_to_exclude is None:
+            pytest.skip("modules_to_not_convert_for_test not defined for this model")
+        config_kwargs = {
+            **EntroPackConfigMixin.ENTROPACK_CONFIGS["default"],
+            "modules_to_not_convert": modules_to_exclude,
+        }
+        model = self._create_quantized_model(config_kwargs)
+        found_excluded = False
+        for name, module in model.named_modules():
+            if isinstance(module, torch.nn.Linear) and any(excluded in name for excluded in modules_to_exclude):
+                found_excluded = True
+                assert not self._is_module_quantized(module), f"Module {name} should not be quantized"
+        assert found_excluded, f"No linear layers found in excluded modules: {modules_to_exclude}"
+        with torch.no_grad():
+            output = model(**self.get_dummy_inputs(), return_dict=False)[0]
+        assert output is not None, "Model output is None"
+        assert not torch.isnan(output).any(), "Model output contains NaN"
+
+    @pytest.mark.parametrize(
+        "config_name",
+        list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+        ids=list(EntroPackConfigMixin.ENTROPACK_CONFIGS.keys()),
+    )
+    def test_entropack_dequantize(self, config_name):
+        self._test_dequantize(EntroPackConfigMixin.ENTROPACK_CONFIGS[config_name])
+
+    @pytest.mark.parametrize(
+        "config_name", ["int8", "fp8", "int8_convrot_off"], ids=["int8", "fp8", "int8_convrot_off"]
+    )
+    def test_entropack_w8a8_state(self, config_name):
+        import entropack
+
+        config_kwargs = EntroPackConfigMixin.ENTROPACK_CONFIGS[config_name]
+        model = self._create_quantized_model(config_kwargs)
+        layers = [m for m in model.modules() if isinstance(m, entropack.CompressedLinear)]
+        assert layers
+        assert all(m.weight_quant_scale.dtype == torch.float32 for m in layers)
+        if config_kwargs.get("linear_type") == "int8":
+            expected_convrot = config_kwargs.get("use_convrot", True)
+            assert all(m.use_convrot == expected_convrot for m in layers)

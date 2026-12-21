@@ -480,6 +480,9 @@ class Kandinsky6TI2VAPipeline(DiffusionPipeline):
         ).to(device)
         if generator is not None:
             torch.manual_seed(generator.initial_seed())
+        hook = getattr(text_encoder, "_hf_hook", None)
+        if hook is not None and hasattr(hook, "pre_forward"):
+            hook.pre_forward(text_encoder)
         generated = text_encoder.generate(**inputs, max_new_tokens=max_sequence_length)
         generated = generated[:, inputs["input_ids"].shape[1] :]
         return tokenizer.batch_decode(generated, skip_special_tokens=True, clean_up_tokenization_spaces=False)[0]
@@ -886,7 +889,7 @@ class Kandinsky6TI2VAPipeline(DiffusionPipeline):
                         cond_mask[:, -1] = 1
                     latent_model_input = torch.cat([latents, cond_latents, cond_mask], dim=-1)
 
-                with self.transformer.cache_context("cond"):
+                with self.transformer.cache_context("cond", timestep=t):
                     noise_pred = self.transformer(
                         hidden_states=latent_model_input,
                         audio_hidden_states=audio_latents,
@@ -899,7 +902,7 @@ class Kandinsky6TI2VAPipeline(DiffusionPipeline):
                         return_dict=False,
                     )
                 if self.do_classifier_free_guidance:
-                    with self.transformer.cache_context("uncond"):
+                    with self.transformer.cache_context("uncond", timestep=t):
                         noise_pred_uncond = self.transformer(
                             hidden_states=latent_model_input,
                             audio_hidden_states=audio_latents,

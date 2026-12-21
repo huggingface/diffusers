@@ -33,7 +33,7 @@ jobs:
     runs-on:
       group: aws-general-8-plus
     container:
-      image: diffusers/diffusers-pytorch-cpu
+      image: cr.hf.co/diffusers/diffusers-pytorch-cpu
     outputs:
       pipeline_test_matrix: ${{ steps.fetch_pipeline_matrix.outputs.pipeline_test_matrix }}
     steps:
@@ -73,7 +73,7 @@ jobs:
     runs-on:
       group: aws-g4dn-2xlarge
     container:
-      image: diffusers/diffusers-pytorch-cuda
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda
       options: --shm-size "16gb" --ipc host --gpus all
     steps:
       - name: Checkout diffusers
@@ -122,7 +122,7 @@ jobs:
     runs-on:
       group: aws-g4dn-2xlarge
     container:
-      image: diffusers/diffusers-pytorch-cuda
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda
       options: --shm-size "16gb" --ipc host --gpus all
     defaults:
       run:
@@ -197,7 +197,7 @@ jobs:
       group: aws-g4dn-2xlarge
 
     container:
-      image: diffusers/diffusers-pytorch-cuda
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda
       options: --gpus all --shm-size "16gb" --ipc host
 
     steps:
@@ -244,7 +244,7 @@ jobs:
     runs-on:
       group: aws-g6e-xlarge-plus
     container:
-      image: diffusers/diffusers-pytorch-cuda
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda
       options: --shm-size "16gb" --ipc host --gpus all
     steps:
       - name: Checkout diffusers
@@ -296,7 +296,7 @@ jobs:
     runs-on:
       group: aws-g4dn-2xlarge
     container:
-      image: diffusers/diffusers-pytorch-minimum-cuda
+      image: cr.hf.co/diffusers/diffusers-pytorch-minimum-cuda
       options: --shm-size "16gb" --ipc host --gpus all
     defaults:
       run:
@@ -366,13 +366,16 @@ jobs:
           - backend: "torchao"
             marker: "torchao"
             additional_deps: ["mslk"]
+          - backend: "comfy-kitchen"
+            marker: "comfy"
+            additional_deps: []
           - backend: "nvidia_modelopt"
             marker: "modelopt"
             additional_deps: []
     runs-on:
       group: aws-g6e-xlarge-plus
     container:
-      image: diffusers/diffusers-pytorch-cuda
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda
       options: --shm-size "20gb" --ipc host --gpus all
     steps:
       - name: Checkout diffusers
@@ -431,7 +434,7 @@ jobs:
     runs-on:
       group: aws-g6e-xlarge-plus
     container:
-      image: diffusers/diffusers-pytorch-cuda
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda
       options: --shm-size "20gb" --ipc host --gpus all
     steps:
       - name: Checkout diffusers
@@ -491,7 +494,7 @@ jobs:
     runs-on:
       group: aws-general-8-plus
     container:
-      image: diffusers/diffusers-pytorch-cpu
+      image: cr.hf.co/diffusers/diffusers-pytorch-cpu
     steps:
       - name: Checkout diffusers
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

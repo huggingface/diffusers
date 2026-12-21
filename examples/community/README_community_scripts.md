@@ -309,7 +309,7 @@ callback = MultiPipelineCallbacks(
 )
 
 image = pipeline(
-    prompt="prompt"
+    prompt="prompt",
     negative_prompt="negative prompt",
     callback_on_step_end=callback,
     callback_on_step_end_tensor_inputs=["prompt_embeds"],

@@ -20,6 +20,7 @@ import pytest
 import torch
 
 from diffusers import BitsAndBytesConfig, FluxTransformer2DModel, GGUFQuantizationConfig
+from diffusers.loaders.lora_conversion_utils import _convert_bfl_flux_control_lora_to_diffusers
 from diffusers.models.embeddings import ImageProjection
 from diffusers.models.transformers.transformer_flux import FluxIPAdapterAttnProcessor
 from diffusers.utils.torch_utils import randn_tensor
@@ -31,8 +32,10 @@ from ..testing_utils import (
     BaseModelTesterConfig,
     BitsAndBytesCompileTesterMixin,
     BitsAndBytesTesterMixin,
+    ContextAndTensorParallelTesterMixin,
     ContextParallelAttentionBackendsTesterMixin,
     ContextParallelTesterMixin,
+    EntroPackTesterMixin,
     FasterCacheTesterMixin,
     FirstBlockCacheTesterMixin,
     GGUFCompileTesterMixin,
@@ -283,6 +286,11 @@ class TestFluxTransformerTensorParallelTPU(FluxTransformerTesterConfig, TensorPa
         return {**super().get_init_dict(), "num_attention_heads": self.tp_world_size}
 
 
+class TestFluxTransformerContextAndTensorParallel(FluxTransformerTesterConfig, ContextAndTensorParallelTesterMixin):
+    def get_init_dict(self):
+        return {**super().get_init_dict(), "num_attention_heads": 8}
+
+
 class TestFluxTransformerTensorParallelNeuron(FluxTransformerTesterConfig, TensorParallelNeuronTesterMixin):
     """Tensor Parallel inference test for Flux Transformer on AWS Neuron."""
 
@@ -310,6 +318,29 @@ class TestFluxTransformerIPAdapter(FluxTransformerTesterConfig, IPAdapterTesterM
 
 class TestFluxTransformerLoRA(FluxTransformerTesterConfig, LoraTesterMixin):
     """LoRA adapter tests for Flux Transformer."""
+
+    def test_lora_bfl_control_final_layer_modulation(self):
+        # The original final layer orders its modulation (shift, scale) and diffusers' `norm_out` (scale, shift). Only
+        # lora_B's rows are the layer's outputs, so the converted update must be the original one with its halves swapped.
+        # The converter takes the number of blocks from the keys, so the state dict only needs the non-block layers.
+        modules = ["img_in", "txt_in", "time_in.in_layer", "time_in.out_layer", "vector_in.in_layer"]
+        modules += ["vector_in.out_layer", "final_layer.linear"]
+        state_dict = {}
+        for module in modules:
+            state_dict[f"{module}.lora_A.weight"] = torch.zeros(1, 1)
+            state_dict[f"{module}.lora_B.weight"] = torch.zeros(1, 1)
+
+        torch.manual_seed(0)
+        lora_A, lora_B = torch.randn(2, 16), torch.randn(32, 2)
+        state_dict["final_layer.adaLN_modulation.1.lora_A.weight"] = lora_A
+        state_dict["final_layer.adaLN_modulation.1.lora_B.weight"] = lora_B
+        converted = _convert_bfl_flux_control_lora_to_diffusers(state_dict)
+        delta = (
+            converted["transformer.norm_out.linear.lora_B.weight"]
+            @ converted["transformer.norm_out.linear.lora_A.weight"]
+        )
+        shift, scale = (lora_B @ lora_A).chunk(2, dim=0)
+        assert torch.allclose(delta, torch.cat([scale, shift]))
 
 
 class TestFluxTransformerLoRAHotSwap(FluxTransformerTesterConfig, LoraHotSwappingForModelTesterMixin):
@@ -386,6 +417,20 @@ class TestFluxTransformerBitsAndBytes(FluxTransformerTesterConfig, BitsAndBytesT
     def get_dummy_inputs(self):
         """Override to build inputs in the quantizer compute dtype (excluded/unquantized linears
         do strict-dtype matmuls)."""
+        inputs = super().get_dummy_inputs()
+        return {k: v.to(self.torch_dtype) if torch.is_floating_point(v) else v for k, v in inputs.items()}
+
+
+class TestFluxTransformerEntroPack(FluxTransformerTesterConfig, EntroPackTesterMixin):
+    """EntroPack quantization tests for Flux Transformer."""
+
+    modules_to_not_convert_for_test = ["proj_out"]
+
+    @property
+    def torch_dtype(self):
+        return torch.bfloat16
+
+    def get_dummy_inputs(self):
         inputs = super().get_dummy_inputs()
         return {k: v.to(self.torch_dtype) if torch.is_floating_point(v) else v for k, v in inputs.items()}
 

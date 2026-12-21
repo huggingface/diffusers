@@ -60,7 +60,7 @@ if is_wandb_available():
     import wandb
 
 # Will error if the minimal version of diffusers is not installed. Remove at your own risks.
-check_min_version("0.42.0.dev0")
+check_min_version("0.44.0.dev0")
 
 logger = get_logger(__name__)
 
@@ -200,7 +200,7 @@ These are Control weights trained on {base_model} with new type of conditioning.
 
 ## License
 
-Please adhere to the licensing terms as described [here](https://huggingface.co/THUDM/CogView4-6b/blob/main/LICENSE.md)
+Please adhere to the licensing terms as described [here](https://huggingface.co/zai-org/CogView4-6B/blob/main/LICENSE)
 """
 
     model_card = load_or_create_model_card(

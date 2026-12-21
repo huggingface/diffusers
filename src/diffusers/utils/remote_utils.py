@@ -279,6 +279,7 @@ def remote_decode(
     Returns:
         output (`Image.Image` or `list[Image.Image]` or `bytes` or `torch.Tensor`).
     """
+    deprecate("remote_decode", "1.0.0", "Remote VAE was an experimental feature and is no longer supported.")
     if input_tensor_type == "base64":
         deprecate(
             "input_tensor_type='base64'",
@@ -407,6 +408,7 @@ def remote_encode(
     Returns:
         output (`torch.Tensor`).
     """
+    deprecate("remote_encode", "1.0.0", "Remote VAE was an experimental feature and is no longer supported.")
     check_inputs_encode(
         endpoint,
         image,

@@ -37,12 +37,12 @@ jobs:
           - name: Fast PyTorch CPU tests on Ubuntu
             framework: pytorch
             runner: aws-general-8-plus
-            image: diffusers/diffusers-pytorch-cpu
+            image: cr.hf.co/diffusers/diffusers-pytorch-cpu
             report: torch_cpu
           - name: PyTorch Example CPU tests on Ubuntu
             framework: pytorch_examples
             runner: aws-general-8-plus
-            image: diffusers/diffusers-pytorch-cpu
+            image: cr.hf.co/diffusers/diffusers-pytorch-cpu
             report: torch_example_cpu
 
     name: ${{ matrix.config.name }}
@@ -69,7 +69,7 @@ jobs:
 
     - name: Install dependencies
       run: |
-        uv pip install -e ".[quality]" "pyarrow<26"
+        uv pip install -e ".[quality]" "pyarrow<26" "numpy>=2"
 
     - name: Environment
       run: |

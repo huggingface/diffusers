@@ -498,7 +498,6 @@ class CogVideoXPatchEmbed(nn.Module):
         post_patch_height = sample_height // self.patch_size
         post_patch_width = sample_width // self.patch_size
         post_time_compression_frames = (sample_frames - 1) // self.temporal_compression_ratio + 1
-        num_patches = post_patch_height * post_patch_width * post_time_compression_frames
 
         pos_embedding = get_3d_sincos_pos_embed(
             self.embed_dim,
@@ -510,10 +509,10 @@ class CogVideoXPatchEmbed(nn.Module):
             output_type="pt",
         )
         pos_embedding = pos_embedding.flatten(0, 1)
-        joint_pos_embedding = pos_embedding.new_zeros(
-            1, self.max_text_seq_length + num_patches, self.embed_dim, requires_grad=False
-        )
-        joint_pos_embedding.data[:, self.max_text_seq_length :].copy_(pos_embedding)
+        # Text tokens get no positional embedding. Build with `torch.cat` instead of writing through `.data`,
+        # which `torch.export` can't trace when this runs inside `forward` (non-default sample sizes).
+        text_pos_embedding = pos_embedding.new_zeros(self.max_text_seq_length, self.embed_dim)
+        joint_pos_embedding = torch.cat([text_pos_embedding, pos_embedding], dim=0).unsqueeze(0)
 
         return joint_pos_embedding
 
@@ -994,7 +993,10 @@ def apply_rotary_emb(
         else:
             raise ValueError(f"`use_real_unbind_dim={use_real_unbind_dim}` but should be -1 or -2.")
 
-        out = (x.float() * cos + x_rotated.float() * sin).to(x.dtype)
+        # cast `cos`/`sin` to at least float32 so that input is promoted to float32 inside the multiplication
+        compute_dtype = torch.promote_types(torch.float32, cos.dtype)
+        cos, sin = cos.to(compute_dtype), sin.to(compute_dtype)
+        out = (x * cos + x_rotated * sin).to(x.dtype)
 
         return out
     else:
@@ -1013,7 +1015,10 @@ def apply_rotary_emb_allegro(x: torch.Tensor, freqs_cis, positions):
         sin = F.embedding(pos, sin)[:, None, :, :]
         x1, x2 = tokens[..., : tokens.shape[-1] // 2], tokens[..., tokens.shape[-1] // 2 :]
         tokens_rotated = torch.cat((-x2, x1), dim=-1)
-        return (tokens.float() * cos + tokens_rotated.float() * sin).to(tokens.dtype)
+        # cast `cos`/`sin` to at least float32 so that input is promoted to float32 inside the multiplication
+        compute_dtype = torch.promote_types(torch.float32, cos.dtype)
+        cos, sin = cos.to(compute_dtype), sin.to(compute_dtype)
+        return (tokens * cos + tokens_rotated * sin).to(tokens.dtype)
 
     (t_cos, t_sin), (h_cos, h_sin), (w_cos, w_sin) = freqs_cis
     t, h, w = x.chunk(3, dim=-1)

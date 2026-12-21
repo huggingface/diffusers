@@ -181,7 +181,7 @@ It serves the same two workflows as the base model. `num_inference_steps` defaul
 
 ## Reproducible generation
 
-A `generator` fixes the noise the pipeline draws (see [Reproducibility](../../using-diffusers/reusing_seeds)). To reuse noise drawn elsewhere, pass it as `latents` with shape `(batch_size, 128, height // 16, width // 16)`. For example, the [BFL implementation](https://github.com/black-forest-labs/flux-3) draws its noise as image tokens on the CPU and casts it to bf16; this reproduces its sample for a given seed:
+A `generator` fixes the noise the pipeline draws (see [Reproducibility](../../using-diffusers/reusing_seeds)). To reuse noise drawn elsewhere, pass it as `latents` with shape `(batch_size, 128, height // 16, width // 16)`. For example, the [BFL implementation](https://github.com/black-forest-labs/flux-3-image-klein) draws its noise as image tokens on the CPU and casts it to bf16; this reproduces its sample for a given seed:
 
 ```python
 height, width = 1024, 1024
@@ -209,13 +209,12 @@ print(t2i.blocks.doc)
 
 ## Per-step callbacks
 
-To use an existing callback function, insert a block into the denoising loop. The [callbacks guide](../../using-diffusers/callback#modular-pipelines) has a simple example with the `CallbackOnStepEnd` block and the `walk_denoise_loops` helper:
+To use an existing callback function, call [`~modular_pipelines.insert_step_callback`] on the pipeline. See the [callbacks guide](../../using-diffusers/callback#modular-pipelines) for details:
 
 ```python
-blocks = Flux3AutoBlocks()  # or Flux3DistilledAutoBlocks
-for loop in walk_denoise_loops(blocks):
-    loop.sub_blocks["callback"] = CallbackOnStepEnd()
-pipe = blocks.init_pipeline("black-forest-labs/flux-3-image-klein-base")
+from diffusers.modular_pipelines import insert_step_callback
+
+insert_step_callback(pipe)
 
 image = pipe(prompt=caption, callback_on_step_end=my_callback, output="images")[0]
 ```
