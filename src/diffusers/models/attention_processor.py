@@ -32,6 +32,7 @@ logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 XFORMERS_DEPRECATION_MESSAGE = (
     "xFormers memory-efficient attention is deprecated and will be removed in version 0.46.0. It is no longer needed"
     " since PyTorch's native `F.scaled_dot_product_attention` is used by default, so you can remove this call."
+    " You can enable xformers if really needed via `set_attention_backend('xformers')`."
 )
 
 if is_torch_npu_available():
