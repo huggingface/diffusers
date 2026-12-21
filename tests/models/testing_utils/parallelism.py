@@ -109,15 +109,16 @@ def _add_random_lora_to_tp_layers(model, rank: int = 4) -> dict:
 
 
 # How the tensor-parallel workers combine the LoRA adapter with sharding, see `_tensor_parallel_worker`.
-LORA_TP_MODES = ["fuse", "shard_after_loading", "load_after_sharding", "hotswap"]
+LORA_TP_MODES = ["fuse", "shard_after_loading", "load_after_sharding", "hotswap", "reload"]
 
 
 def _prepare_tp_lora(model, mode: str, compile: bool = False) -> dict:
     """Add a random LoRA adapter to the reference `model`, and describe how the tensor-parallel workers load it."""
     state_dict = _add_random_lora_to_tp_layers(model)
     lora = {"mode": mode, "state_dict": state_dict, "compile": compile}
-    if mode == "hotswap":
-        # The workers load another adapter first, then hotswap the reference's adapter in.
+    if mode in ("hotswap", "reload"):
+        # The workers load another adapter first, then hotswap the reference's adapter in, or delete the other
+        # adapter and load the reference's under the same name.
         lora["first_state_dict"] = {k: torch.randn_like(v) * v.std() for k, v in state_dict.items()}
     return lora
 
@@ -402,6 +403,7 @@ def _tensor_parallel_worker(
     - `"shard_after_loading"`: load, then shard the model with the adapter loaded.
     - `"load_after_sharding"`: shard, then load the adapter into the sharded model.
     - `"hotswap"`: shard, load another adapter, then hotswap the reference's adapter in.
+    - `"reload"`: shard, load another adapter and delete it, then load the reference's adapter under the same name.
 
     With `lora["compile"]`, the model is compiled after loading. A hotswap then must not recompile.
     """
@@ -454,6 +456,11 @@ def _tensor_parallel_worker(
                 model.fuse_lora()
         elif lora_mode == "hotswap":
             model.load_lora_adapter(lora["first_state_dict"], prefix=None, adapter_name="adapter")
+        elif lora_mode == "reload":
+            # Both adapters get the default name `default_0`, so the second one reuses the deleted adapter's name.
+            model.load_lora_adapter(lora["first_state_dict"], prefix=None)
+            model.delete_adapters("default_0")
+            model.load_lora_adapter(lora["state_dict"], prefix=None)
 
         compiled = lora is not None and lora["compile"]
         forward_model = _compile_tp_model(model, device_type) if compiled else model

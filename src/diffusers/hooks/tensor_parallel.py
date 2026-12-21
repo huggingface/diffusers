@@ -606,9 +606,11 @@ def _shard_lora_adapters(model: torch.nn.Module, tp_plan: dict, tp_mesh) -> None
 
     for path, spec in _lora_shard_specs(model, tp_plan, tp_mesh.size()).items():
         layer = model.get_submodule(path)
-        sharded = layer.__dict__.setdefault("_tp_sharded_adapters", set())
-        for adapter_name in layer.lora_A.keys() - sharded:
-            lora_A = layer.lora_A[adapter_name]
+        for adapter_name, lora_A in layer.lora_A.items():
+            # Mark the module, not the adapter name: deleting an adapter and loading another under the same name
+            # creates new, unsharded modules.
+            if getattr(lora_A, "_tp_sharded", False):
+                continue
             if spec is None:
                 # The adapter is replicated, but PEFT may have sized `lora_A` from the base weight's shard. Its
                 # weights are loaded after this, so an empty full-size weight is enough.
@@ -621,7 +623,7 @@ def _shard_lora_adapters(model: torch.nn.Module, tp_plan: dict, tp_mesh) -> None
             else:
                 shard(lora_A, spec)
                 lora_A.register_forward_hook(partial(_all_reduce_lora_output, tp_mesh))
-            sharded.add(adapter_name)
+            lora_A._tp_sharded = True
 
 
 def _shard_lora_state_dict(model: torch.nn.Module, tp_plan: dict, tp_mesh, state_dict: dict) -> dict:
