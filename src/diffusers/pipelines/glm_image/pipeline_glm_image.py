@@ -325,7 +325,8 @@ class GlmImagePipeline(DiffusionPipeline):
         width: int,
         image: list[list[PIL.Image.Image]] | None = None,
         device: torch.device | None = None,
-        generator: torch.Generator | None = None,
+        generator: torch.Generator | list[torch.Generator] | None = None,
+        num_images_per_prompt: int = 1,
     ):
         """
         Generate prior tokens for the DiT model using the AR model.
@@ -337,14 +338,17 @@ class GlmImagePipeline(DiffusionPipeline):
             image: Normalized image input as List[List[PIL.Image]]. Should be pre-validated
                    using _validate_and_normalize_images() before calling this method.
             device: Target device
-            generator: Random generator for reproducibility
+            generator: Random generator or list of generators for reproducibility. A list should contain one
+                generator per generated image (`batch_size * num_images_per_prompt`).
+            num_images_per_prompt: Number of images to generate per prompt.
 
         Returns:
             Tuple of:
-                - prior_token_ids: Tensor of shape (batch_size, num_tokens) with upsampled prior tokens
-                - prior_token_image_ids_per_sample: List of tensors, one per sample. Each tensor contains
+                - prior_token_ids: Tensor of shape (batch_size * num_images_per_prompt, num_tokens) with
+                    upsampled prior tokens
+                - prior_token_image_ids_per_sample: List of tensors, one per prompt. Each tensor contains
                     the upsampled prior token ids for all condition images in that sample. None for t2i.
-                - source_image_grid_thw_per_sample: List of tensors, one per sample. Each tensor has shape
+                - source_image_grid_thw_per_sample: List of tensors, one per prompt. Each tensor has shape
                     (num_condition_images, 3) with upsampled grid info. None for t2i.
         """
         device = device or self._execution_device
@@ -352,60 +356,58 @@ class GlmImagePipeline(DiffusionPipeline):
         # Normalize prompt to list format
         prompt_list = [prompt] if isinstance(prompt, str) else prompt
         batch_size = len(prompt_list)
+        num_outputs = batch_size * num_images_per_prompt
+
+        if isinstance(generator, list):
+            if len(generator) != num_outputs:
+                raise ValueError(
+                    f"You have passed a list of generators of length {len(generator)}, but requested an effective batch"
+                    f" size of {num_outputs}. Make sure the batch size matches the length of the generators."
+                )
+            sample_generators = generator
+        else:
+            sample_generators = [generator] * num_outputs
 
         # Image is already normalized by _validate_and_normalize_images(): None or List[List[PIL.Image]]
         is_text_to_image = image is None
-        # Build messages for each sample in the batch
-        all_messages = []
-        for idx, p in enumerate(prompt_list):
+        num_condition_images = 0 if is_text_to_image else len(image[0])
+
+        all_prior_token_ids = []
+        prior_token_image_ids_per_sample = None
+        source_image_grid_thw_per_sample = None
+        if not is_text_to_image and num_condition_images > 0:
+            prior_token_image_ids_per_sample = []
+            source_image_grid_thw_per_sample = []
+
+        # The AR model samples from the global torch RNG, so a batched generate() draws one RNG stream for
+        # the whole batch and ignores all generators after the first. Run generate() per output image with
+        # its own generator seed so each image matches the same prompt and seed run on its own.
+        for prompt_idx, prompt_text in enumerate(prompt_list):
             content = []
             if not is_text_to_image:
-                for img in image[idx]:
+                for img in image[prompt_idx]:
                     content.append({"type": "image", "image": img})
-            content.append({"type": "text", "text": p})
-            all_messages.append([{"role": "user", "content": content}])
-        # Process with the processor (supports batch with left padding)
-        inputs = self.processor.apply_chat_template(
-            all_messages,
-            tokenize=True,
-            padding=True if batch_size > 1 else False,
-            target_h=height,
-            target_w=width,
-            return_dict=True,
-            return_tensors="pt",
-        ).to(device)
+            content.append({"type": "text", "text": prompt_text})
+            messages = [[{"role": "user", "content": content}]]
 
-        image_grid_thw = inputs.get("image_grid_thw")
-        images_per_sample = inputs.get("images_per_sample")
+            inputs = self.processor.apply_chat_template(
+                messages,
+                tokenize=True,
+                padding=False,
+                target_h=height,
+                target_w=width,
+                return_dict=True,
+                return_tensors="pt",
+            ).to(device)
 
-        # Determine number of condition images and grids per sample
-        num_condition_images = 0 if is_text_to_image else len(image[0])
-        if images_per_sample is not None:
-            num_grids_per_sample = images_per_sample[0].item()
-        else:
-            # Fallback for batch_size=1: total grids is for single sample
-            num_grids_per_sample = image_grid_thw.shape[0]
+            image_grid_thw = inputs.get("image_grid_thw")
+            max_new_tokens, large_image_offset, token_h, token_w = self._compute_generation_params(
+                image_grid_thw=image_grid_thw, is_text_to_image=is_text_to_image
+            )
 
-        # Compute generation params (same for all samples in homogeneous batch)
-        first_sample_grids = image_grid_thw[:num_grids_per_sample]
-        max_new_tokens, large_image_offset, token_h, token_w = self._compute_generation_params(
-            image_grid_thw=first_sample_grids, is_text_to_image=is_text_to_image
-        )
-
-        # Generate source image tokens (prior_token_image_ids) for i2i mode
-        prior_token_image_ids = None
-        source_image_grid_thw = None
-        if not is_text_to_image:
-            # Extract source grids by selecting condition image indices (skip target grids)
-            # Grid order from processor: [s0_cond1, s0_cond2, ..., s0_target, s1_cond1, s1_cond2, ..., s1_target, ...]
-            # We need indices: [0, 1, ..., num_condition_images-1, num_grids_per_sample, num_grids_per_sample+1, ...]
-            source_indices = []
-            for sample_idx in range(batch_size):
-                base = sample_idx * num_grids_per_sample
-                source_indices.extend(range(base, base + num_condition_images))
-            source_grids = image_grid_thw[source_indices]
-
-            if len(source_grids) > 0:
+            # Generate source image tokens (prior_token_image_ids) for i2i mode
+            if not is_text_to_image and num_condition_images > 0:
+                source_grids = image_grid_thw[:num_condition_images]
                 prior_token_image_embed = self.vision_language_encoder.get_image_features(
                     inputs["pixel_values"], source_grids
                 ).pooler_output
@@ -421,55 +423,37 @@ class GlmImagePipeline(DiffusionPipeline):
                     t, h, w = source_grids[i].tolist()
                     upsampled = self._upsample_token_ids(prior_ids, int(h), int(w))
                     upsampled_prior_ids.append(upsampled.squeeze(0))
-                prior_token_image_ids = torch.cat(upsampled_prior_ids, dim=0)
+                prior_token_image_ids_per_sample.append(torch.cat(upsampled_prior_ids, dim=0))
                 # Upsample grid dimensions for later splitting
                 upsampled_grids = source_grids.clone()
                 upsampled_grids[:, 1] = upsampled_grids[:, 1] * 2
                 upsampled_grids[:, 2] = upsampled_grids[:, 2] * 2
-                source_image_grid_thw = upsampled_grids
+                source_image_grid_thw_per_sample.append(upsampled_grids)
 
-        # Generate with AR model
-        # Set torch random seed from generator for reproducibility
-        # (transformers generate() doesn't accept generator parameter)
-        if generator is not None:
-            seed = generator.initial_seed()
-            torch.manual_seed(seed)
-            if device is not None:
-                TorchDeviceBackend(device).manual_seed(seed)
-        outputs = self.vision_language_encoder.generate(
-            **inputs,
-            max_new_tokens=max_new_tokens,
-            do_sample=True,
-        )
+            for image_idx in range(num_images_per_prompt):
+                sample_generator = sample_generators[prompt_idx * num_images_per_prompt + image_idx]
+                # Set torch random seed from generator for reproducibility
+                # (transformers generate() doesn't accept generator parameter)
+                if sample_generator is not None:
+                    seed = sample_generator.initial_seed()
+                    torch.manual_seed(seed)
+                    if device is not None:
+                        TorchDeviceBackend(device).manual_seed(seed)
+                outputs = self.vision_language_encoder.generate(
+                    **inputs,
+                    max_new_tokens=max_new_tokens,
+                    do_sample=True,
+                )
 
-        # Extract and upsample prior tokens for each sample
-        # For left-padded inputs, generated tokens start after the padded input sequence
-        all_prior_token_ids = []
-        max_input_length = inputs["input_ids"].shape[-1]
-        for idx in range(batch_size):
-            # For left-padded sequences, generated tokens start at max_input_length
-            # (padding is on the left, so all sequences end at the same position)
-            prior_token_ids_d32 = self._extract_large_image_tokens(
-                outputs[idx : idx + 1], max_input_length, large_image_offset, token_h * token_w
-            )
-            prior_token_ids = self._upsample_token_ids(prior_token_ids_d32, token_h, token_w)
-            all_prior_token_ids.append(prior_token_ids)
+                # Extract and upsample prior tokens for the generated image
+                # For left-padded inputs, generated tokens start after the padded input sequence
+                prior_token_ids_d32 = self._extract_large_image_tokens(
+                    outputs, inputs["input_ids"].shape[-1], large_image_offset, token_h * token_w
+                )
+                prior_token_ids = self._upsample_token_ids(prior_token_ids_d32, token_h, token_w)
+                all_prior_token_ids.append(prior_token_ids)
+
         prior_token_ids = torch.cat(all_prior_token_ids, dim=0)
-
-        # Split prior_token_image_ids and source_image_grid_thw into per-sample lists for easier consumption
-        prior_token_image_ids_per_sample = None
-        source_image_grid_thw_per_sample = None
-        if prior_token_image_ids is not None and source_image_grid_thw is not None:
-            # Split grids: each sample has num_condition_images grids
-            source_image_grid_thw_per_sample = list(torch.split(source_image_grid_thw, num_condition_images))
-            # Split prior_token_image_ids: tokens per sample may vary due to different image sizes
-            tokens_per_image = source_image_grid_thw.prod(dim=-1).tolist()
-            tokens_per_sample = []
-            for i in range(batch_size):
-                start_idx = i * num_condition_images
-                end_idx = start_idx + num_condition_images
-                tokens_per_sample.append(sum(tokens_per_image[start_idx:end_idx]))
-            prior_token_image_ids_per_sample = list(torch.split(prior_token_image_ids, tokens_per_sample))
 
         return prior_token_ids, prior_token_image_ids_per_sample, source_image_grid_thw_per_sample
 
@@ -778,8 +762,9 @@ class GlmImagePipeline(DiffusionPipeline):
                 Guidance scale for classifier-free guidance.
             num_images_per_prompt (`int`, *optional*, defaults to `1`):
                 The number of images to generate per prompt.
-            generator (`torch.Generator`, *optional*):
-                Random generator for reproducibility.
+            generator (`torch.Generator` or `list[torch.Generator]`, *optional*):
+                One or a list of random generators for reproducibility. A list should contain one generator per
+                generated image (`batch_size * num_images_per_prompt`).
             latents (`torch.Tensor`, *optional*):
                 Pre-generated noisy latents to be used as inputs for image generation.
             prompt_embeds (`torch.Tensor`, *optional*):
@@ -847,8 +832,6 @@ class GlmImagePipeline(DiffusionPipeline):
         normalized_image = self._validate_and_normalize_images(image, batch_size)
 
         # 3. Generate prior tokens (batch mode)
-        # Get a single generator for AR model (use first if list provided)
-        ar_generator = generator[0] if isinstance(generator, list) else generator
         if prior_token_ids is None:
             prior_token_ids, prior_token_image_ids_per_sample, source_image_grid_thw_per_sample = (
                 self.generate_prior_tokens(
@@ -857,13 +840,16 @@ class GlmImagePipeline(DiffusionPipeline):
                     height=height,
                     width=width,
                     device=device,
-                    generator=ar_generator,
+                    generator=generator,
+                    num_images_per_prompt=num_images_per_prompt,
                 )
             )
         else:
             # User provided prior_token_ids directly (from generate_prior_tokens)
             prior_token_image_ids_per_sample = prior_token_image_ids
             source_image_grid_thw_per_sample = source_image_grid_thw
+            if num_images_per_prompt > 1 and prior_token_ids.shape[0] == batch_size:
+                prior_token_ids = prior_token_ids.repeat_interleave(num_images_per_prompt, dim=0)
 
         # 4. Preprocess images for VAE encoding
         preprocessed_images = None
@@ -984,9 +970,6 @@ class GlmImagePipeline(DiffusionPipeline):
         transformer_dtype = self.transformer.dtype
         num_warmup_steps = max(len(timesteps) - num_inference_steps * self.scheduler.order, 0)
 
-        # Repeat prior_token_ids for num_images_per_prompt
-        if num_images_per_prompt > 1:
-            prior_token_ids = prior_token_ids.repeat_interleave(num_images_per_prompt, dim=0)
         prior_token_drop_cond = torch.full_like(prior_token_ids, False, dtype=torch.bool)
         prior_token_drop_uncond = torch.full_like(prior_token_ids, True, dtype=torch.bool)
         with self.progress_bar(total=num_inference_steps) as progress_bar:
