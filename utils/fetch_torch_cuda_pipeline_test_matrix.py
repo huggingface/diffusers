@@ -80,19 +80,35 @@ def fetch_pipeline_modules_to_test():
     return test_modules
 
 
+def fetch_modular_pipeline_test_matrix():
+    modular_tests_path = PATH_TO_REPO / "tests" / "modular_pipelines"
+
+    common_test_files = sorted(f"tests/modular_pipelines/{path.name}" for path in modular_tests_path.glob("test_*.py"))
+    test_matrix = [{"module": "modular_pipelines", "path": " ".join(common_test_files)}]
+
+    test_modules = sorted({path.parent.name for path in modular_tests_path.glob("*/test_*.py")})
+    for module in test_modules:
+        test_matrix.append({"module": f"modular_{module}", "path": f"tests/modular_pipelines/{module}"})
+
+    return test_matrix
+
+
 def main():
     test_modules = fetch_pipeline_modules_to_test()
     test_modules.extend(ALWAYS_TEST_PIPELINE_MODULES)
 
     # Get unique modules
     test_modules = sorted(set(test_modules))
-    print(json.dumps(test_modules))
+    test_matrix = [{"module": module, "path": f"tests/pipelines/{module}"} for module in test_modules]
+    test_matrix.extend(fetch_modular_pipeline_test_matrix())
+
+    print(json.dumps(test_matrix))
 
     save_path = f"{PATH_TO_REPO}/reports"
     os.makedirs(save_path, exist_ok=True)
 
     with open(f"{save_path}/test-pipelines.json", "w") as f:
-        json.dump({"pipeline_test_modules": test_modules}, f)
+        json.dump({"pipeline_test_modules": test_matrix}, f)
 
 
 if __name__ == "__main__":
