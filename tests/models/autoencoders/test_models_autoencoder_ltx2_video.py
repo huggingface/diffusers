@@ -108,6 +108,20 @@ class TestAutoencoderKLLTX2VideoMemory(AutoencoderKLLTX2VideoTesterConfig, Memor
 class TestAutoencoderKLLTX2VideoSlicingTiling(AutoencoderKLLTX2VideoTesterConfig, AutoencoderTesterMixin):
     """Slicing and tiling tests for AutoencoderKLLTX2Video."""
 
+    @pytest.mark.parametrize("num_timesteps", [1, 3])
+    @pytest.mark.parametrize("causal", [True, False])
+    def test_decode_slicing_mismatched_timesteps(self, num_timesteps, causal):
+        init_dict = self.get_init_dict()
+        init_dict["timestep_conditioning"] = True
+        torch.manual_seed(0)
+        model = self.model_class(**init_dict).to(torch_device).eval()
+        latents = randn_tensor(
+            (2, init_dict["latent_channels"], 2, 2, 2), generator=self.generator, device=torch_device
+        )
+        model.enable_slicing()
+        with torch.no_grad(), pytest.raises(ValueError):
+            model.decode(latents, temb=torch.ones(num_timesteps, device=torch_device), causal=causal)
+
     @pytest.mark.parametrize("batch_size", [1, 2, 3])
     @pytest.mark.parametrize("return_dict", [True, False])
     @pytest.mark.parametrize("causal", [None, True, False])

@@ -171,6 +171,19 @@ class AutoencoderKLLTXVideo091TesterConfig(BaseModelTesterConfig):
 class TestAutoencoderKLLTXVideo091(AutoencoderKLLTXVideo091TesterConfig, ModelTesterMixin):
     base_precision = 1e-2
 
+    @pytest.mark.parametrize("num_timesteps", [1, 3])
+    def test_decode_slicing_mismatched_timesteps(self, num_timesteps):
+        init_dict = self.get_init_dict()
+        init_dict["decoder_inject_noise"] = (False, False, False, False)
+        torch.manual_seed(0)
+        model = self.model_class(**init_dict).to(torch_device).eval()
+        latents = randn_tensor(
+            (2, init_dict["latent_channels"], 2, 2, 2), generator=self.generator, device=torch_device
+        )
+        model.enable_slicing()
+        with torch.no_grad(), pytest.raises(ValueError):
+            model.decode(latents, temb=torch.ones(num_timesteps, device=torch_device))
+
     @pytest.mark.parametrize("batch_size", [1, 2, 3])
     @pytest.mark.parametrize("return_dict", [True, False])
     def test_decode_slicing_with_timestep(self, batch_size, return_dict):
