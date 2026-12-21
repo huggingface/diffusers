@@ -22,9 +22,17 @@ from torch.nn import functional as F
 from diffusers import ComfyQuantizationConfig
 from diffusers.quantizers.comfy import ComfyQuantizer
 from diffusers.quantizers.comfy.comfy_quantizer import COMFY_FORMATS
-from diffusers.utils import is_comfy_kitchen_available
+from diffusers.utils import is_comfy_kitchen_available, logging
+from diffusers.utils.state_dict_utils import _TorchStateDict
 
-from ...testing_utils import is_comfy, is_quantization, require_comfy_kitchen
+from ...testing_utils import (
+    CaptureLogger,
+    is_comfy,
+    is_quantization,
+    require_accelerator,
+    require_comfy_kitchen,
+    torch_device,
+)
 
 
 if is_comfy_kitchen_available():
@@ -88,7 +96,7 @@ def bundle(state):
 def padded_checkpoint(quant_format, rows, columns, prefix="linear"):
     torch.manual_seed(0)
     layout = COMFY_FORMATS[quant_format][0]
-    q = QuantizedTensor.from_float(torch.randn(rows, columns), layout)
+    q = QuantizedTensor.from_float(torch.randn(rows, columns, dtype=torch.bfloat16).to(torch_device), layout)
     state = {"weight": q._qdata, "comfy_quant": marker(format=quant_format)}
     if quant_format == "nvfp4":
         state.update(weight_scale=q.params.block_scale, weight_scale_2=q.params.scale)
@@ -99,6 +107,7 @@ def padded_checkpoint(quant_format, rows, columns, prefix="linear"):
 
 @is_quantization
 @is_comfy
+@require_accelerator
 @require_comfy_kitchen
 class TestComfyQuantization:
     @pytest.mark.parametrize("quant_format", FORMATS)
@@ -141,6 +150,17 @@ class TestComfyQuantization:
                 decoded.view(torch.uint8), stored[index * 32 : (index + 1) * 32].view(torch.uint8), rtol=0, atol=0
             )
 
+    def test_header_metadata_matches_marker_tensors(self):
+        expected = bundle(checkpoint())["linear.weight"]
+        state = checkpoint()
+        del state["linear.comfy_quant"]
+        header = json.dumps({"format_version": "1.0", "layers": {"linear": {"format": "int8_tensorwise"}}})
+        q = bundle(_TorchStateDict(state, metadata={"_quantization_metadata": header}))["linear.weight"]
+        assert isinstance(q, ComfyQuantizedTensor), f"Expected a ComfyQuantizedTensor, got {type(q)}"
+        assert q._layout_cls == expected._layout_cls, f"{q._layout_cls} != {expected._layout_cls}"
+        torch.testing.assert_close(q._qdata, expected._qdata, rtol=0, atol=0)
+        torch.testing.assert_close(q.params.scale, expected.params.scale, rtol=0, atol=0)
+
     def test_negative_transpose_dims_match_positive_dims(self):
         original = bundle(checkpoint(rows=96))["linear.weight"]
         q = original.view(2, 3, 16, 256)
@@ -160,12 +180,12 @@ class TestComfyQuantization:
         model = nn.Sequential(nn.Linear(50, 100, bias=False, device="meta"))
         quantizer = ComfyQuantizer(ComfyQuantizationConfig())
         quantizer.preprocess_model(model, device_map=None, state_dict=state, keep_in_fp32_modules=[])
-        quantizer.create_quantized_param(model, state["0.weight"], "0.weight", "cpu", state)
+        quantizer.create_quantized_param(model, state["0.weight"], "0.weight", torch_device, state)
         assert model[0].weight.shape == (100, 50)
         torch.testing.assert_close(
             model[0].weight.dequantize().float(), reference.dequantize().float(), rtol=0.01, atol=1e-3
         )
-        inputs = torch.randn(3, 50, dtype=torch.bfloat16)
+        inputs = torch.randn(3, 50, dtype=torch.bfloat16).to(torch_device)
         with torch.inference_mode(), kitchen.use_backend("eager"):
             assert model(inputs).shape == (3, 100)
 
@@ -206,11 +226,11 @@ class TestComfyQuantization:
 
     @pytest.mark.parametrize("quant_format", FORMATS)
     def test_linear_runtime_matches_layout_reference(self, quant_format):
-        q = bundle(checkpoint(quant_format, rows=128))["linear.weight"]
+        q = bundle(checkpoint(quant_format, rows=128))["linear.weight"].to(torch_device)
         linear = ComfyLinear(256, 128, bias=False, dtype=torch.bfloat16)
         linear.weight = nn.Parameter(q, requires_grad=False)
         torch.manual_seed(42)
-        inputs = torch.randn(2, 3, 256, dtype=torch.bfloat16)
+        inputs = torch.randn(2, 3, 256, dtype=torch.bfloat16).to(torch_device)
         with torch.inference_mode(), kitchen.use_backend("eager"):
             actual = linear(inputs)
             reference_input = inputs.reshape(-1, 256)
@@ -225,6 +245,33 @@ class TestComfyQuantization:
         assert actual.dtype == torch.bfloat16
         relative_error = (actual.float() - reference.float()).norm() / reference.float().norm()
         assert relative_error < (0.25 if quant_format == "convrot_w4a4" else 0.04), relative_error.item()
+
+    def test_linear_warns_on_dequantized_fallback(self, monkeypatch):
+        q = bundle(checkpoint("float8_e4m3fn", rows=128))["linear.weight"].to(torch_device)
+        linear = ComfyLinear(256, 128, bias=False, dtype=torch.bfloat16)
+        linear.weight = nn.Parameter(q, requires_grad=False)
+        torch.manual_seed(42)
+        inputs = torch.randn(6, 256, dtype=torch.bfloat16).to(torch_device)
+        with torch.inference_mode():
+            quantized = QuantizedTensor.from_float(inputs, q._layout_cls, scale=q.input_scale, dtype=q.storage_dtype)
+            expected = F.linear(quantized.dequantize(), q.dequantize().to(q.dtype))
+
+        native_linear = F.linear
+        error = "scaled_mm rejected the operands in test_linear_warns_on_dequantized_fallback"
+
+        def linear_without_scaled_mm(input, weight, bias=None):
+            if isinstance(weight, QuantizedTensor):
+                raise ValueError(error)
+            return native_linear(input, weight, bias)
+
+        monkeypatch.setattr(F, "linear", linear_without_scaled_mm)
+        logger = logging.get_logger("diffusers.quantizers.comfy.utils")
+        logger.setLevel(30)
+        with torch.inference_mode(), CaptureLogger(logger) as cap_logger:
+            actual = linear(inputs)
+        assert "dequantized matmul" in cap_logger.out, cap_logger.out
+        assert error in cap_logger.out, cap_logger.out
+        torch.testing.assert_close(actual, expected)
 
     def test_full_precision_mm_keeps_input_scaling(self):
         state = checkpoint("float8_e4m3fn", full_precision_matrix_mult=True)
