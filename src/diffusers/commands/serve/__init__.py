@@ -297,6 +297,9 @@ class ServeCommand(BaseDiffusersCLICommand):
                 raise SystemExit(f"{flag} must not be negative, got {value}.")
         if args.log_level is not None:
             logging.set_verbosity(logging.get_log_levels_dict()[args.log_level])
+        logger.warning(
+            "`diffusers serve` is experimental. Its options and behavior may change without a deprecation cycle."
+        )
 
         # TODO(DN6): support --context-parallel once the encoders and the VAE decode are not repeated on every rank.
         if args.context_parallel:

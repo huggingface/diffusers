@@ -15,6 +15,10 @@ specific language governing permissions and limitations under the License.
 `diffusers serve` serves a pipeline over HTTP with the [Generative Media Spec](./gms) (GMS) API: clients discover what the
 model accepts, create a generation, follow it while it runs, and download the results.
 
+> [!WARNING]
+> `diffusers serve` is experimental. Its options and behavior may change without a deprecation cycle, and the GMS spec it
+> implements is in alpha.
+
 ```bash
 pip install "diffusers[serve]"
 diffusers serve black-forest-labs/FLUX.2-klein-4B
@@ -34,7 +38,8 @@ option. To run the server on Hugging Face hardware instead, see [Remote serving]
 
 ## Manifests
 
-`GET /v1/models/<model>` returns the model's manifest: its tasks, inputs, parameters and capabilities.
+`GET /v1/models/<model>` returns the model's manifest (its tasks, inputs and parameters) and the server's
+capabilities.
 
 ```bash
 curl localhost:8000/v1/models/black-forest-labs/FLUX.2-klein-4B
@@ -43,6 +48,7 @@ curl localhost:8000/v1/models/black-forest-labs/FLUX.2-klein-4B
 ```json
 {
   "spec": "gms/0.1",
+  "server": {"capabilities": ["sse", "wait", "adapters"]},
   "manifest": {
     "id": "black-forest-labs/FLUX.2-klein-4B",
     "modalities": {"in": ["image"], "out": ["image"]},
@@ -60,22 +66,38 @@ curl localhost:8000/v1/models/black-forest-labs/FLUX.2-klein-4B
         "x-diffusers": {"parameters": {"steps": "num_inference_steps", "seed": "generator"}}
       }
     },
-    "capabilities": ["sse", "wait", "adapters"],
     "adapters": {"lora": {"targets": ["transformer"]}}
   }
 }
 ```
 
 `serve` uses the file passed with `--manifest`, else a `gms.json` in the model repo, else a manifest derived from the
-pipeline's `__call__` signature. [Publish a `gms.json`](./gms#publishing-a-manifest) to add value ranges or presets. The server checks the manifest at
-startup and refuses to start if it declares something the pipeline can't do.
+pipeline's `__call__` signature. [Publish a `gms.json`](./gms#publishing-a-manifest) to add value ranges or presets.
+
+The server serves as much of the manifest as the pipeline can run, and reports the rest in the `server` part of the
+response:
+
+- A parameter or optional input the pipeline doesn't take is disabled. It is listed under `server.limits` as `false`,
+  and a request that sets it is rejected, as is a preset that sets a disabled parameter.
+- A task is not hosted when the pipeline lacks one of its required inputs or can't produce its outputs. `server.tasks`
+  lists the hosted tasks and the presets each supports.
+
+Each case is logged as a warning at startup. The server refuses to start only when no task is left.
 
 A derived manifest for a modular pipeline has one task per workflow the pipeline declares.
 
-`x-diffusers` maps a manifest's names to pipeline arguments where they differ, and `capabilities` lists what the server
-supports: `sse` (event streams), `wait` (`Prefer: wait`) and `adapters` (per-request LoRAs). The manifest above is
-abridged. The server turns each request into pipeline arguments with these mappings, and with built-in aliases for
-common names such as `steps` and `seed`.
+`x-diffusers` maps a manifest's names to pipeline arguments where they differ. The manifest above is abridged. The
+server turns each request into pipeline arguments with these mappings, and with built-in aliases for common names
+such as `steps` and `seed`.
+
+## Capabilities
+
+`server.capabilities` in the response lists what this server supports:
+
+- `sse`: progress as server-sent events from `GET /v1/generations/<id>/events`.
+- `wait`: `Prefer: wait` holds the response until the generation finishes.
+- `adapters`: per-request LoRAs, when the pipeline can load LoRAs and the manifest has an `adapters` section. It is
+  off when the server is started with `--compile`.
 
 ## Generations
 
@@ -267,8 +289,7 @@ Then add a `gms.json` that declares the new inputs:
       },
       "outputs": {"video": {"type": "video"}, "audio": {"type": "audio"}}
     }
-  },
-  "capabilities": ["sse", "wait"]
+  }
 }
 ```
 
