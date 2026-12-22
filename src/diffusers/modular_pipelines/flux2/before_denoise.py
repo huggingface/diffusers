@@ -19,7 +19,7 @@ import torch
 
 from ...models import Flux2Transformer2DModel
 from ...schedulers import FlowMatchEulerDiscreteScheduler
-from ...utils import logging
+from ...utils import deprecate, logging
 from ...utils.torch_utils import randn_tensor
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
@@ -541,8 +541,16 @@ class Flux2PrepareImageLatentsStep(ModularPipelineBlocks):
         batch_size = block_state.batch_size * block_state.num_images_per_prompt
 
         # `image_latents` has one list of latents per item: 1 item (shared by all prompts) or
-        # `batch_size` items (one per prompt). A flat list of tensors, the form before this change, is one item.
+        # `batch_size` items (one per prompt). A flat list of tensors is the deprecated form: it is read as one item.
         if all(isinstance(latent, torch.Tensor) for latent in image_latents):
+            deprecate(
+                "flat list of image_latents",
+                "1.0.0",
+                "Passing `image_latents` as a flat list of tensors is deprecated and will be removed in version "
+                "1.0.0. Pass a list of lists instead, with one list of latents per prompt, e.g. `[image_latents]` "
+                "for a list shared by all prompts.",
+                standard_warn=False,
+            )
             image_latents = [image_latents]
 
         # pack each item into one sequence

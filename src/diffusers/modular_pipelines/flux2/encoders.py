@@ -19,7 +19,7 @@ from transformers import AutoProcessor, Mistral3ForConditionalGeneration, Qwen2T
 from ...configuration_utils import FrozenDict
 from ...guiders import ClassifierFreeGuidance
 from ...models import AutoencoderKLFlux2
-from ...utils import logging
+from ...utils import deprecate, logging
 from ...utils.torch_utils import get_module_execution_device
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam
@@ -605,6 +605,20 @@ class Flux2VaeEncoderStep(ModularPipelineBlocks):
         device = components._execution_device
         dtype = components.vae.dtype
 
+        # A flat list of tensors, e.g. [(1, 3, 1024, 1024), (1, 3, 1024, 1024)], is the deprecated form: it is read as
+        # one item, and the latents are returned as a flat list too.
+        is_flat_list = all(isinstance(image, torch.Tensor) for image in condition_images)
+        if is_flat_list:
+            deprecate(
+                "flat list of condition_images",
+                "1.0.0",
+                "Passing `condition_images` as a flat list of tensors is deprecated and will be removed in version "
+                "1.0.0. Pass a list of lists instead, with one list of images per prompt, e.g. `[condition_images]` "
+                "for a list shared by all prompts.",
+                standard_warn=False,
+            )
+            condition_images = [condition_images]
+
         # One list of latents per item
         image_latents = []
         for item in condition_images:
@@ -619,7 +633,7 @@ class Flux2VaeEncoderStep(ModularPipelineBlocks):
                 item_latents.append(latent)
             image_latents.append(item_latents)
 
-        block_state.image_latents = image_latents
+        block_state.image_latents = image_latents[0] if is_flat_list else image_latents
 
         self.set_block_state(state, block_state)
         return components, state
