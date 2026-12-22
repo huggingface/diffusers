@@ -384,6 +384,15 @@ class ZImageAdditionalInputsStep(ModularPipelineBlocks):
             block_state.height = block_state.height or height
             block_state.width = block_state.width or width
 
+            # 2. Expand batch size: 1 image is shared by all prompts, otherwise there is one image per prompt
+            image_latent_tensor = repeat_tensor_to_batch_size(
+                input_name=image_latent_input_name,
+                input_tensor=image_latent_tensor,
+                num_images_per_prompt=block_state.num_images_per_prompt,
+                batch_size=block_state.batch_size,
+            )
+            setattr(block_state, image_latent_input_name, image_latent_tensor)
+
         # Process additional batch inputs (only batch expansion)
         for input_name in self._additional_batch_inputs:
             input_tensor = getattr(block_state, input_name)

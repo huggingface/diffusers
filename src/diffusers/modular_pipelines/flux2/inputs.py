@@ -18,7 +18,7 @@ from ...configuration_utils import FrozenDict
 from ...pipelines.flux2.image_processor import Flux2ImageProcessor
 from ...utils import logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam, normalize_condition
 from .modular_pipeline import Flux2ModularPipeline
 
 
@@ -196,51 +196,61 @@ class Flux2ProcessImagesInputStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("image"),
+            # One item is the list of reference images of one request
+            InputParam("image", condition_type="image", condition_multiple=True),
             InputParam("height"),
             InputParam("width"),
         ]
 
     @property
     def intermediate_outputs(self) -> list[OutputParam]:
-        return [OutputParam(name="condition_images", type_hint=list[torch.Tensor])]
+        return [
+            OutputParam(
+                name="condition_images",
+                type_hint=list[list[torch.Tensor]],
+                description="The preprocessed reference images: one list per item (1 item, or one per prompt)",
+            )
+        ]
 
     @torch.no_grad()
     def __call__(
         self, components: Flux2ModularPipeline, state: PipelineState
     ) -> tuple[Flux2ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
-        images = block_state.image
+
+        # a list of items. Each item is the list of reference images of one prompt: 1 item is shared by all
+        # prompts, otherwise there is one item per prompt.
+        images = normalize_condition(self.inputs, "image", block_state.image)
 
         if images is None:
             block_state.condition_images = None
             self.set_block_state(state, block_state)
             return components, state
 
-        if not isinstance(images, list):
-            images = [images]
-
         condition_images = []
-        for img in images:
-            components.image_processor.check_image_input(img)
+        for item in images:
+            item_images = []
+            for img in item:
+                components.image_processor.check_image_input(img)
 
-            image_width, image_height = img.size
-            if image_width * image_height > 1024 * 1024:
-                img = components.image_processor._resize_to_target_area(img, 1024 * 1024)
                 image_width, image_height = img.size
+                if image_width * image_height > 1024 * 1024:
+                    img = components.image_processor._resize_to_target_area(img, 1024 * 1024)
+                    image_width, image_height = img.size
 
-            multiple_of = components.vae_scale_factor * 2
-            image_width = (image_width // multiple_of) * multiple_of
-            image_height = (image_height // multiple_of) * multiple_of
-            condition_img = components.image_processor.preprocess(
-                img, height=image_height, width=image_width, resize_mode="crop"
-            )
-            condition_images.append(condition_img)
+                multiple_of = components.vae_scale_factor * 2
+                image_width = (image_width // multiple_of) * multiple_of
+                image_height = (image_height // multiple_of) * multiple_of
+                condition_img = components.image_processor.preprocess(
+                    img, height=image_height, width=image_width, resize_mode="crop"
+                )
+                item_images.append(condition_img)
 
-            if block_state.height is None:
-                block_state.height = image_height
-            if block_state.width is None:
-                block_state.width = image_width
+                if block_state.height is None:
+                    block_state.height = image_height
+                if block_state.width is None:
+                    block_state.width = image_width
+            condition_images.append(item_images)
 
         block_state.condition_images = condition_images
 

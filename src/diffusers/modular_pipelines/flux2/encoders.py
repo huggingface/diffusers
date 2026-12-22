@@ -80,7 +80,7 @@ class Flux2TextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
+            InputParam("prompt", condition_type="text"),
             InputParam("max_sequence_length", type_hint=int, default=512, required=False),
             InputParam("text_encoder_out_layers", type_hint=tuple[int], default=(10, 20, 30), required=False),
         ]
@@ -195,7 +195,7 @@ class Flux2RemoteTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
+            InputParam("prompt", condition_type="text"),
         ]
 
     @property
@@ -274,7 +274,7 @@ class Flux2KleinTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
+            InputParam("prompt", condition_type="text"),
             InputParam("max_sequence_length", type_hint=int, default=512, required=False),
             InputParam("text_encoder_out_layers", type_hint=tuple[int], default=(9, 18, 27), required=False),
         ]
@@ -412,7 +412,7 @@ class Flux2KleinBaseTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
+            InputParam("prompt", condition_type="text"),
             InputParam("max_sequence_length", type_hint=int, default=512, required=False),
             InputParam("text_encoder_out_layers", type_hint=tuple[int], default=(9, 18, 27), required=False),
         ]
@@ -554,7 +554,7 @@ class Flux2VaeEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("condition_images", type_hint=list[torch.Tensor]),
+            InputParam("condition_images", type_hint=list[list[torch.Tensor]]),
             InputParam("generator"),
         ]
 
@@ -563,8 +563,8 @@ class Flux2VaeEncoderStep(ModularPipelineBlocks):
         return [
             OutputParam(
                 "image_latents",
-                type_hint=list[torch.Tensor],
-                description="List of latent representations for each reference image",
+                type_hint=list[list[torch.Tensor]],
+                description="Latents of the reference images: one list per item (1 item, or one per prompt)",
             ),
         ]
 
@@ -605,15 +605,19 @@ class Flux2VaeEncoderStep(ModularPipelineBlocks):
         device = components._execution_device
         dtype = components.vae.dtype
 
+        # One list of latents per item
         image_latents = []
-        for image in condition_images:
-            image = image.to(device=device, dtype=dtype)
-            latent = self._encode_vae_image(
-                vae=components.vae,
-                image=image,
-                generator=block_state.generator,
-            )
-            image_latents.append(latent)
+        for item in condition_images:
+            item_latents = []
+            for image in item:
+                image = image.to(device=device, dtype=dtype)
+                latent = self._encode_vae_image(
+                    vae=components.vae,
+                    image=image,
+                    generator=block_state.generator,
+                )
+                item_latents.append(latent)
+            image_latents.append(item_latents)
 
         block_state.image_latents = image_latents
 

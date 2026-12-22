@@ -22,7 +22,7 @@ from ...image_processor import VaeImageProcessor
 from ...models import AutoencoderKLFlux2
 from ...utils import is_opencv_available, logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam, normalize_condition
 from .modular_pipeline import Ideogram46ModularPipeline
 
 
@@ -360,6 +360,9 @@ class Ideogram46SnapbackStep(ModularPipelineBlocks):
                 required=True,
                 type_hint=list,
                 description="The reference images of the edit; images snap back to the first one.",
+                # One item is the list of reference images of one prompt
+                condition_type="image",
+                condition_multiple=True,
             ),
             InputParam.template("output_type", default="pil"),
         ]
@@ -386,9 +389,8 @@ class Ideogram46SnapbackStep(ModularPipelineBlocks):
             )
 
         image_processor = components.image_processor
-        # One list of images shared by every prompt, or one list of images per prompt.
-        reference_images = block_state.reference_images
-        per_prompt = all(isinstance(images, list) for images in reference_images)
+        # A list of lists of images: 1 list is shared by every prompt, otherwise there is one list per prompt.
+        image_lists = normalize_condition(self.inputs, "reference_images", block_state.reference_images)
         images = block_state.images
         for i in range(len(images)):
             if output_type == "pil":
@@ -398,9 +400,7 @@ class Ideogram46SnapbackStep(ModularPipelineBlocks):
             else:
                 output = image_processor.numpy_to_pil(image_processor.pt_to_numpy(images[i : i + 1]))[0]
             # Image i belongs to prompt i // num_images_per_prompt.
-            reference = (
-                reference_images[i * len(reference_images) // len(images)][0] if per_prompt else reference_images[0]
-            )
+            reference = image_lists[i * len(image_lists) // len(images)][0]
             if output.size != reference.size:
                 continue
             snapped = diff_snapback(output, reference)

@@ -465,7 +465,7 @@ class Flux2PrepareImageLatentsStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("image_latents", type_hint=list[torch.Tensor]),
+            InputParam("image_latents", type_hint=list[list[torch.Tensor]]),
             InputParam("batch_size", required=True, type_hint=int),
             InputParam("num_images_per_prompt", default=1, type_hint=int),
         ]
@@ -540,19 +540,43 @@ class Flux2PrepareImageLatentsStep(ModularPipelineBlocks):
         device = components._execution_device
         batch_size = block_state.batch_size * block_state.num_images_per_prompt
 
-        image_latent_ids = self._prepare_image_ids(image_latents)
+        # `image_latents` has one list of latents per item: 1 item (shared by all prompts) or
+        # `batch_size` items (one per prompt). A flat list of tensors, the form before this change, is one item.
+        if all(isinstance(latent, torch.Tensor) for latent in image_latents):
+            image_latents = [image_latents]
 
-        packed_latents = []
-        for latent in image_latents:
-            packed = self._pack_latents(latent)
-            packed = packed.squeeze(0)
-            packed_latents.append(packed)
+        # pack each item into one sequence
+        item_latents, item_latent_ids = [], []
+        for item in image_latents:
+            item_latent_ids.append(self._prepare_image_ids(item))
+            item_latents.append(torch.cat([self._pack_latents(latent).squeeze(0) for latent in item], dim=0))
 
-        image_latents = torch.cat(packed_latents, dim=0)
-        image_latents = image_latents.unsqueeze(0)
+        # pipeline-specific check: the items go into one batch, so they need the same sequence length
+        if len({latents.shape[0] for latents in item_latents}) > 1:
+            raise ValueError(
+                "The reference images of every prompt must give the same number of tokens to be batched together, "
+                f"but got {[latents.shape[0] for latents in item_latents]}. Use the same number of reference images "
+                "with the same sizes for every prompt, or call the pipeline once per prompt."
+            )
+        image_latents = torch.stack(item_latents, dim=0)
+        image_latent_ids = torch.cat(item_latent_ids, dim=0)
 
-        image_latents = image_latents.repeat(batch_size, 1, 1)
-        image_latent_ids = image_latent_ids.repeat(batch_size, 1, 1)
+        # same rule as any precomputed input: batch 1 is shared, batch `batch_size` is one per prompt
+        if image_latents.shape[0] == 1:
+            repeat_by = batch_size
+        elif image_latents.shape[0] == block_state.batch_size:
+            repeat_by = block_state.num_images_per_prompt
+        else:
+            # e.g. two sets of reference images for one prompt
+            expected = "1 item (shared by all prompts)"
+            if block_state.batch_size > 1:
+                expected += f" or {block_state.batch_size} items (one per prompt)"
+            raise ValueError(
+                f"The reference images have {image_latents.shape[0]} items, but the call has "
+                f"{block_state.batch_size} prompt(s). Pass {expected}."
+            )
+        image_latents = image_latents.repeat_interleave(repeat_by, dim=0)
+        image_latent_ids = image_latent_ids.repeat_interleave(repeat_by, dim=0)
         image_latent_ids = image_latent_ids.to(device)
 
         block_state.image_latents = image_latents

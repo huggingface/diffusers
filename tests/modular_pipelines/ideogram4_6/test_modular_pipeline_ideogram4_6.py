@@ -214,7 +214,7 @@ class TestIdeogram46ModularPipelineFast(Ideogram46ModularPipelineTesterConfig, M
 
     def test_edit_needs_reference_images(self):
         pipe = self.get_pipeline().to(torch_device)
-        with pytest.raises(TypeError, match="non-empty list of PIL images"):
+        with pytest.raises(ValueError, match="takes a list of images per prompt"):
             pipe(**self.get_dummy_inputs(), reference_images=[], output="images")
 
     def test_output_size_is_checked(self):
