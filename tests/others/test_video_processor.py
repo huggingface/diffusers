@@ -165,3 +165,65 @@ class TestVideoProcessor:
                 (self.to_np(input) * 255.0).round().astype("uint8") if output_type == "pil" else self.to_np(input)
             )
             assert np.abs(input_np - out_np).max() < 1e-6, f"Decoded output does not match input for {output_type=}"
+
+    @pytest.mark.parametrize("output_type", ["np", "pil"])
+    def test_postprocess_video_moves_to_cpu_before_denormalize(self, output_type):
+        video_processor = VideoProcessor(do_resize=False, do_normalize=True)
+        video = torch.randn(2, 3, 4, 8, 8)
+        events = []
+
+        orig_cpu = torch.Tensor.cpu
+        orig_denorm = video_processor._denormalize_conditionally
+
+        def tracked_cpu(tensor, *args, **kwargs):
+            events.append("cpu")
+            return orig_cpu(tensor, *args, **kwargs)
+
+        def tracked_denorm(images, do_denormalize=None):
+            events.append("denormalize")
+            return orig_denorm(images, do_denormalize)
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(torch.Tensor, "cpu", tracked_cpu)
+            mp.setattr(video_processor, "_denormalize_conditionally", tracked_denorm)
+            out = video_processor.postprocess_video(video, output_type=output_type)
+
+        assert events, "Expected cpu and denormalize events to be recorded"
+        assert events[0] == "cpu", f"Expected .cpu() before denormalize for {output_type=}, got {events}"
+        assert len(out) == 2
+
+    def test_postprocess_video_pt_does_not_force_cpu_before_denormalize(self):
+        video_processor = VideoProcessor(do_resize=False, do_normalize=True)
+        video = torch.randn(1, 3, 4, 8, 8)
+        events = []
+
+        orig_cpu = torch.Tensor.cpu
+        orig_denorm = video_processor._denormalize_conditionally
+
+        def tracked_cpu(tensor, *args, **kwargs):
+            events.append("cpu")
+            return orig_cpu(tensor, *args, **kwargs)
+
+        def tracked_denorm(images, do_denormalize=None):
+            events.append("denormalize")
+            return orig_denorm(images, do_denormalize)
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(torch.Tensor, "cpu", tracked_cpu)
+            mp.setattr(video_processor, "_denormalize_conditionally", tracked_denorm)
+            out = video_processor.postprocess_video(video, output_type="pt")
+
+        assert events == ["denormalize"], f"Unexpected events for output_type='pt': {events}"
+        assert out.shape == (1, 4, 3, 8, 8)
+
+    @pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
+    @pytest.mark.parametrize("output_type", ["np", "pil"])
+    def test_postprocess_video_dtypes_cpu(self, dtype, output_type):
+        video_processor = VideoProcessor(do_resize=False, do_normalize=True)
+        video = torch.linspace(-1, 1, steps=1 * 3 * 2 * 4 * 4, dtype=dtype).reshape(1, 3, 2, 4, 4)
+        out = video_processor.postprocess_video(video, output_type=output_type)
+        if output_type == "np":
+            assert out.shape == (1, 2, 4, 4, 3)
+            assert out.dtype == np.float32
+        else:
+            assert len(out) == 1 and len(out[0]) == 2
