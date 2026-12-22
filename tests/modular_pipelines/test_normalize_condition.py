@@ -18,7 +18,7 @@ import pytest
 import torch
 
 from diffusers.modular_pipelines import InputParam
-from diffusers.modular_pipelines.modular_pipeline_utils import normalize_condition
+from diffusers.modular_pipelines.modular_pipeline_utils import normalize_condition, repeat_tensor_to_batch_size
 
 
 # `normalize_condition` returns a list of items.
@@ -246,3 +246,42 @@ class TestDeclaration:
     def test_condition_multiple_needs_a_condition_type(self):
         with pytest.raises(ValueError, match="sets `condition_multiple` but is not a condition"):
             InputParam("image", condition_multiple=True)
+
+
+# `repeat_tensor_to_batch_size` maps the items to the batch: 1 item is shared by all prompts, otherwise there is one
+# item per prompt. Each item is then repeated for `num_images_per_prompt`.
+class TestRepeatToBatchSize:
+    def test_one_item_is_shared_by_all_prompts(self):
+        # 2 prompts, 2 images per prompt
+        #   [a]        -> [a, a, a, a]
+        tensor = torch.tensor([[1.0, 2.0]])
+        out = repeat_tensor_to_batch_size("image_latents", tensor, batch_size=2, num_images_per_prompt=2)
+        assert out.tolist() == [[1.0, 2.0]] * 4
+        assert repeat_tensor_to_batch_size("lengths", [7], batch_size=2, num_images_per_prompt=2) == [7, 7, 7, 7]
+
+    def test_one_item_per_prompt(self):
+        # 2 prompts, 2 images per prompt
+        #   [a, b]     -> [a, a, b, b]
+        tensor = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+        out = repeat_tensor_to_batch_size("image_latents", tensor, batch_size=2, num_images_per_prompt=2)
+        assert out.tolist() == [[1.0, 2.0], [1.0, 2.0], [3.0, 4.0], [3.0, 4.0]]
+        assert repeat_tensor_to_batch_size("lengths", [7, 9], batch_size=2, num_images_per_prompt=2) == [7, 7, 9, 9]
+
+    def test_list_entries_can_be_anything(self):
+        # the entries of a list are repeated as they are, e.g. tensors of different sizes
+        short, long = torch.zeros(3, 4), torch.zeros(5, 4)
+        out = repeat_tensor_to_batch_size("reference_latents", [short, long], batch_size=2, num_images_per_prompt=2)
+        assert [entry.shape[0] for entry in out] == [3, 3, 5, 5]
+        assert out[0] is short and out[1] is short
+
+    def test_any_other_count_is_an_error(self):
+        # 2 prompts
+        #   [a, b, c]  -> error
+        #   []         -> error
+        for value in (torch.zeros(3, 2), [7, 8, 9], []):
+            with pytest.raises(ValueError, match="Pass batch size 1 .shared by all prompts. or 2 .one per prompt."):
+                repeat_tensor_to_batch_size("image_latents", value, batch_size=2)
+
+    def test_not_a_tensor_or_a_list_is_an_error(self):
+        with pytest.raises(ValueError, match="must be a tensor or a list"):
+            repeat_tensor_to_batch_size("image_latents", (7, 9), batch_size=2)

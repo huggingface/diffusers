@@ -26,10 +26,16 @@ from ...models.transformers.transformer_ideogram4_6 import (
     Ideogram46Transformer2DModel,
 )
 from ...schedulers import FlowMatchEulerDiscreteScheduler
-from ...utils import logging
+from ...utils import deprecate, logging
 from ...utils.torch_utils import randn_tensor
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import (
+    ComponentSpec,
+    ConfigSpec,
+    InputParam,
+    OutputParam,
+    repeat_tensor_to_batch_size,
+)
 from .modular_pipeline import Ideogram46ModularPipeline
 
 
@@ -83,33 +89,6 @@ def _resolution_aware_mu(
     return base_mu + alpha * math.log(num_pixels / base_pixels)
 
 
-# Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6._expand_tensor_to_effective_batch
-def _expand_tensor_to_effective_batch(
-    tensor: torch.Tensor,
-    batch_size: int,
-    num_per_prompt: int,
-    tensor_name: str | None = None,
-) -> torch.Tensor:
-    """Replicate `tensor` along dim 0 from `batch_size` (or 1) to `batch_size * num_per_prompt`."""
-    target_batch_size = batch_size * num_per_prompt
-
-    if tensor.shape[0] == target_batch_size:
-        return tensor
-
-    if tensor.shape[0] == 1:
-        repeat_by = target_batch_size
-    elif tensor.shape[0] == batch_size:
-        repeat_by = num_per_prompt
-    else:
-        tensor_name = f"`{tensor_name}`" if tensor_name is not None else "Tensor"
-        raise ValueError(
-            f"{tensor_name} batch size must be 1, `batch_size` ({batch_size}), or "
-            f"`batch_size * num_*_per_prompt` ({target_batch_size}), but got {tensor.shape[0]}."
-        )
-
-    return torch.repeat_interleave(tensor, repeats=repeat_by, dim=0, output_size=tensor.shape[0] * repeat_by)
-
-
 # Copied from diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6._reference_position_ids
 def _reference_position_ids(grids: list[tuple[int, int]], start_position: int) -> torch.Tensor:
     """(t, h, w) positions for reference tokens, anchored just past the text tokens.
@@ -132,7 +111,6 @@ def _reference_position_ids(grids: list[tuple[int, int]], start_position: int) -
 
 
 # auto_docstring
-# Copied from diffusers.modular_pipelines.ideogram4.before_denoise.Ideogram4TextInputsStep with Ideogram4->Ideogram46, ideogram4->ideogram4_6
 class Ideogram46TextInputsStep(ModularPipelineBlocks):
     """
     Input step that determines `batch_size`/`dtype` from the per-prompt `text_features` and replicates the text outputs
@@ -148,7 +126,7 @@ class Ideogram46TextInputsStep(ModularPipelineBlocks):
 
       Outputs:
           batch_size (`int`):
-              Effective batch size (num prompts * num_images_per_prompt).
+              Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.
           dtype (`dtype`):
               The dtype of the text features.
           text_features (`Tensor`):
@@ -190,7 +168,7 @@ class Ideogram46TextInputsStep(ModularPipelineBlocks):
             OutputParam(
                 name="batch_size",
                 type_hint=int,
-                description="Effective batch size (num prompts * num_images_per_prompt).",
+                description="Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.",
             ),
             OutputParam(name="dtype", type_hint=torch.dtype, description="The dtype of the text features."),
             OutputParam(name="text_features", type_hint=torch.Tensor, description="Text features, batch-expanded."),
@@ -207,11 +185,13 @@ class Ideogram46TextInputsStep(ModularPipelineBlocks):
         num_per_prompt = block_state.num_images_per_prompt
 
         block_state.dtype = block_state.text_features.dtype
-        block_state.text_features = _expand_tensor_to_effective_batch(
-            block_state.text_features, prompt_batch, num_per_prompt, "text_features"
+        block_state.text_features = repeat_tensor_to_batch_size(
+            "text_features", block_state.text_features, prompt_batch, num_per_prompt
         )
-        block_state.text_lengths = [n for n in block_state.text_lengths for _ in range(num_per_prompt)]
-        block_state.batch_size = prompt_batch * num_per_prompt
+        block_state.text_lengths = repeat_tensor_to_batch_size(
+            "text_lengths", block_state.text_lengths, prompt_batch, num_per_prompt
+        )
+        block_state.batch_size = prompt_batch
 
         self.set_block_state(state, block_state)
         return components, state
@@ -239,7 +219,9 @@ class Ideogram46PrepareLatentsStep(ModularPipelineBlocks):
           generator (`Generator`, *optional*):
               Torch generator for deterministic generation.
           batch_size (`int`):
-              Effective batch size.
+              Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.
+          num_images_per_prompt (`int`, *optional*, defaults to 1):
+              The number of images to generate per prompt.
 
       Outputs:
           latents (`Tensor`):
@@ -278,7 +260,13 @@ class Ideogram46PrepareLatentsStep(ModularPipelineBlocks):
             InputParam.template("height"),
             InputParam.template("width"),
             InputParam.template("generator"),
-            InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
+            InputParam(
+                name="batch_size",
+                required=True,
+                type_hint=int,
+                description="Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.",
+            ),
+            InputParam.template("num_images_per_prompt", default=1),
         ]
 
     @property
@@ -351,7 +339,8 @@ class Ideogram46PrepareLatentsStep(ModularPipelineBlocks):
         num_image_tokens = grid_h * grid_w
         latent_dim = components.transformer.config.in_channels
 
-        shape = (block_state.batch_size, num_image_tokens, latent_dim)
+        batch_size = block_state.batch_size * block_state.num_images_per_prompt
+        shape = (batch_size, num_image_tokens, latent_dim)
         if block_state.latents is None:
             block_state.latents = randn_tensor(
                 shape, generator=block_state.generator, device=device, dtype=torch.float32
@@ -389,7 +378,9 @@ class Ideogram46ImageConditionedPrepareLatentsStep(Ideogram46PrepareLatentsStep)
           generator (`Generator`, *optional*):
               Torch generator for deterministic generation.
           batch_size (`int`):
-              Effective batch size.
+              Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.
+          num_images_per_prompt (`int`, *optional*, defaults to 1):
+              The number of images to generate per prompt.
 
       Outputs:
           latents (`Tensor`):
@@ -418,7 +409,13 @@ class Ideogram46ImageConditionedPrepareLatentsStep(Ideogram46PrepareLatentsStep)
             InputParam.template("height", required=True),
             InputParam.template("width", required=True),
             InputParam.template("generator"),
-            InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
+            InputParam(
+                name="batch_size",
+                required=True,
+                type_hint=int,
+                description="Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.",
+            ),
+            InputParam.template("num_images_per_prompt", default=1),
         ]
 
 
@@ -521,7 +518,9 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
           text_lengths (`list`):
               Batch-expanded text-token counts.
           batch_size (`int`):
-              Effective batch size.
+              Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.
+          num_images_per_prompt (`int`, *optional*, defaults to 1):
+              The number of images to generate per prompt.
 
       Outputs:
           prompt_embeds (`Tensor`):
@@ -560,7 +559,13 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
             InputParam(
                 name="text_lengths", required=True, type_hint=list, description="Batch-expanded text-token counts."
             ),
-            InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
+            InputParam(
+                name="batch_size",
+                required=True,
+                type_hint=int,
+                description="Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.",
+            ),
+            InputParam.template("num_images_per_prompt", default=1),
         ]
 
     @property
@@ -644,7 +649,7 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
         grid_w = block_state.width // pixels_per_token
 
         text_features = block_state.text_features
-        batch_size = block_state.batch_size
+        batch_size = block_state.batch_size * block_state.num_images_per_prompt
         text_lengths = block_state.text_lengths
         # The text features are already left-padded to `cond_len` tokens.
         cond_len = text_features.shape[1]
@@ -689,12 +694,12 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
           text_lengths (`list`):
               Batch-expanded text-token counts.
           batch_size (`int`):
-              Effective batch size.
+              Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.
           num_images_per_prompt (`int`, *optional*, defaults to 1):
               The number of images to generate per prompt.
           reference_latents (`list`):
-              The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
-              per image: a flat list when the prompts share the references, one list per prompt otherwise.
+              The normalized latents of the reference images from the reference image encoder, as a list of lists with
+              one (1, C, H, W) tensor per image: 1 list shared by every prompt, or one list per prompt.
 
       Outputs:
           prompt_embeds (`Tensor`):
@@ -736,16 +741,21 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
             InputParam(
                 name="text_lengths", required=True, type_hint=list, description="Batch-expanded text-token counts."
             ),
-            InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
+            InputParam(
+                name="batch_size",
+                required=True,
+                type_hint=int,
+                description="Number of prompts, the final batch size of model inputs should be `batch_size * num_images_per_prompt`.",
+            ),
             InputParam.template("num_images_per_prompt", default=1),
             InputParam(
                 name="reference_latents",
                 required=True,
                 type_hint=list,
                 description=(
-                    "The normalized latents of each reference image from the reference image encoder, one "
-                    "(1, C, H, W) tensor per image: a flat list when the prompts share the references, one list per "
-                    "prompt otherwise."
+                    "The normalized latents of the reference images from the reference image encoder, as a list of "
+                    "lists with one (1, C, H, W) tensor per image: 1 list shared by every prompt, or one list per "
+                    "prompt."
                 ),
             ),
         ]
@@ -837,17 +847,19 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
         grid_w = block_state.width // pixels_per_token
 
         text_features = block_state.text_features
-        batch_size = block_state.batch_size
+        batch_size = block_state.batch_size * block_state.num_images_per_prompt
 
-        # A flat list holds the references every prompt shares, a list of lists holds each prompt's own.
-        reference_latents = block_state.reference_latents
-        per_prompt = isinstance(reference_latents[0], list)
-        latent_lists = reference_latents if per_prompt else [reference_latents]
-        num_prompts = batch_size // block_state.num_images_per_prompt
-        if per_prompt and len(latent_lists) != num_prompts:
-            raise ValueError(
-                f"`reference_images` has {len(latent_lists)} lists, expected one list per prompt ({num_prompts})."
+        # A flat list of tensors, e.g. [(1, C, H, W), (1, C, H, W)], is the deprecated form: it is read as one list.
+        latent_lists = block_state.reference_latents
+        if all(isinstance(latents, torch.Tensor) for latents in latent_lists):
+            deprecate(
+                "flat list of reference_latents",
+                "1.0.0",
+                "Passing `reference_latents` as a flat list of tensors is deprecated and will be removed in version "
+                "1.0.0. Pass a list of lists instead, e.g. `[reference_latents]` for a list shared by all prompts.",
+                standard_warn=False,
             )
+            latent_lists = [latent_lists]
 
         # Pack each reference's latent grid into tokens; its token grid follows from the latent's shape.
         reference_patch_size = components.reference_patch_size
@@ -866,10 +878,14 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
             reference_tokens.append(torch.cat(packed_latents))
             reference_grids.append(grids)
 
-        # One entry per image of the batch: a prompt's references repeat for its `num_images_per_prompt` images.
-        repeats = block_state.num_images_per_prompt if per_prompt else batch_size
-        reference_tokens = [tokens for tokens in reference_tokens for _ in range(repeats)]
-        reference_grids = [grids for grids in reference_grids for _ in range(repeats)]
+        # One entry per image of the batch: 1 list is shared by every prompt, otherwise there is one list per prompt,
+        # repeated for its `num_images_per_prompt` images.
+        reference_tokens = repeat_tensor_to_batch_size(
+            "reference_latents", reference_tokens, block_state.batch_size, block_state.num_images_per_prompt
+        )
+        reference_grids = repeat_tensor_to_batch_size(
+            "reference_latents", reference_grids, block_state.batch_size, block_state.num_images_per_prompt
+        )
         reference_lengths = [tokens.shape[0] for tokens in reference_tokens]
 
         # Layout: [pad][text][reference latents][image]. The text features are already left-padded, so the

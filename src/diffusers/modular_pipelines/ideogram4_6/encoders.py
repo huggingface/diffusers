@@ -323,8 +323,8 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
 
       Outputs:
           reference_latents (`list`):
-              The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list when the
-              prompts share the references, one list per prompt otherwise.
+              The normalized latents of the reference images: one list per list of `reference_images`, with one (1, C,
+              H, W) tensor per image.
           height (`int`):
               The height the image is generated at (derived from the first reference image if not given).
           width (`int`):
@@ -391,8 +391,8 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
                 name="reference_latents",
                 type_hint=list,
                 description=(
-                    "The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list "
-                    "when the prompts share the references, one list per prompt otherwise."
+                    "The normalized latents of the reference images: one list per list of `reference_images`, with "
+                    "one (1, C, H, W) tensor per image."
                 ),
             ),
             OutputParam(
@@ -482,7 +482,7 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
     ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
 
-        # A list of lists of images: 1 list is shared by every prompt, otherwise there is one list per prompt.
+        # A list of lists of images
         image_lists = normalize_condition(self.inputs, "reference_images", block_state.reference_images)
         for images in image_lists:
             if not all(isinstance(image, PIL.Image.Image) for image in images):
@@ -535,8 +535,7 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
                 )
                 latents.append(z)
             reference_latents.append(latents)
-        # a flat list when every prompt shares the references, a list of lists when each prompt has its own
-        block_state.reference_latents = reference_latents if len(image_lists) > 1 else reference_latents[0]
+        block_state.reference_latents = reference_latents
 
         self.set_block_state(state, block_state)
         return components, state
