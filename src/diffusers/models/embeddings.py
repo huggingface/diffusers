@@ -498,7 +498,6 @@ class CogVideoXPatchEmbed(nn.Module):
         post_patch_height = sample_height // self.patch_size
         post_patch_width = sample_width // self.patch_size
         post_time_compression_frames = (sample_frames - 1) // self.temporal_compression_ratio + 1
-        num_patches = post_patch_height * post_patch_width * post_time_compression_frames
 
         pos_embedding = get_3d_sincos_pos_embed(
             self.embed_dim,
@@ -510,10 +509,10 @@ class CogVideoXPatchEmbed(nn.Module):
             output_type="pt",
         )
         pos_embedding = pos_embedding.flatten(0, 1)
-        joint_pos_embedding = pos_embedding.new_zeros(
-            1, self.max_text_seq_length + num_patches, self.embed_dim, requires_grad=False
-        )
-        joint_pos_embedding.data[:, self.max_text_seq_length :].copy_(pos_embedding)
+        # Text tokens get no positional embedding. Build with `torch.cat` instead of writing through `.data`,
+        # which `torch.export` can't trace when this runs inside `forward` (non-default sample sizes).
+        text_pos_embedding = pos_embedding.new_zeros(self.max_text_seq_length, self.embed_dim)
+        joint_pos_embedding = torch.cat([text_pos_embedding, pos_embedding], dim=0).unsqueeze(0)
 
         return joint_pos_embedding
 

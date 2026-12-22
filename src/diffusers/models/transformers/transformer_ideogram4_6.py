@@ -398,7 +398,7 @@ class Ideogram46Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, Peft
         timestep: torch.Tensor,
         encoder_hidden_states: torch.Tensor,
         position_ids: torch.Tensor,
-        segment_ids: torch.Tensor,
+        segment_ids: torch.Tensor | None,
         indicator: torch.Tensor,
         reference_hidden_states: torch.Tensor | None = None,
         attention_kwargs: dict | None = None,
@@ -412,18 +412,22 @@ class Ideogram46Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, Peft
                 Packed sequence of patchified noisy image tokens. Non-image positions are masked out internally.
             timestep (`torch.Tensor` of shape `(batch_size,)` or `(batch_size, sequence_length)`):
                 Flow-matching time in `[0, 1]` (0 is pure noise, 1 is clean data).
-            encoder_hidden_states (`torch.Tensor` of shape `(batch_size, sequence_length, llm_features_dim)`):
-                Per-token text conditioning features. Non-text positions are masked out internally.
+            encoder_hidden_states (`torch.Tensor` of shape `(batch_size, text_sequence_length, llm_features_dim)`):
+                Per-token text conditioning features. A tensor of the full `sequence_length` is also accepted and
+                non-text positions are masked out internally.
             position_ids (`torch.Tensor` of shape `(batch_size, sequence_length, 3)`):
                 `(t, h, w)` coordinates consumed by the multi-axis RoPE.
-            segment_ids (`torch.Tensor` of shape `(batch_size, sequence_length)`):
-                Per-token sample id within a packed batch. Positions sharing a `segment_id` attend to each other.
+            segment_ids (`torch.Tensor` of shape `(batch_size, sequence_length)`, *optional*):
+                Per-token sample id within a packed batch. Positions sharing a `segment_id` attend to each other. Pass
+                `None` when the batch has no padding.
             indicator (`torch.Tensor` of shape `(batch_size, sequence_length)`):
                 Per-token role: `LLM_TOKEN_INDICATOR` (text), `INPUT_IMAGE_LATENT_INDICATOR` (reference latents) or
                 `OUTPUT_IMAGE_INDICATOR` (image).
-            reference_hidden_states (`torch.Tensor` of shape `(batch_size, sequence_length, ref_in_channels)`, *optional*):
-                Packed sequence of patchified reference-image latent tokens for image-conditioned generation.
-                Non-reference positions are masked out internally. Required when `indicator` has reference positions.
+            reference_hidden_states (`torch.Tensor` of shape `(batch_size, conditioning_sequence_length, ref_in_channels)`, *optional*):
+                Patchified reference-image latent tokens, for image-conditioned generation. It is aligned with the
+                start of the packed sequence, so `conditioning_sequence_length` covers the text positions followed by
+                the reference tokens. A tensor of the full `sequence_length` is also accepted and non-reference
+                positions are masked out internally. Required when `indicator` has reference positions.
             attention_kwargs (`dict`, *optional*):
                 A kwargs dictionary passed along to the attention processor. A `"scale"` entry scales the LoRA weights
                 (when the PEFT backend is active).
@@ -446,7 +450,12 @@ class Ideogram46Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, Peft
                 f"{reference_hidden_states.shape[-1]}."
             )
 
-        llm_token_mask = (indicator == LLM_TOKEN_INDICATOR).to(hidden_states.dtype).unsqueeze(-1)
+        # `hidden_states` has shape (batch_size, seq_len, in_channels), where `seq_len` is the length of the
+        # entire packed sequence [text][reference latents][image]. `encoder_hidden_states` holds only the
+        # [text] tokens, with shape (batch_size, text_seq_len, llm_features_dim), so we project just those
+        # and pad the result back to `seq_len` before adding it to `hidden_states`.
+        text_seq_len = encoder_hidden_states.shape[1]
+        llm_token_mask = (indicator[:, :text_seq_len] == LLM_TOKEN_INDICATOR).to(hidden_states.dtype).unsqueeze(-1)
         output_image_mask = (indicator == OUTPUT_IMAGE_INDICATOR).to(hidden_states.dtype).unsqueeze(-1)
 
         encoder_hidden_states = encoder_hidden_states * llm_token_mask
@@ -461,12 +470,20 @@ class Ideogram46Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, Peft
 
         encoder_hidden_states = self.llm_cond_norm(encoder_hidden_states)
         encoder_hidden_states = self.llm_cond_proj(encoder_hidden_states) * llm_token_mask
+        encoder_hidden_states = F.pad(encoder_hidden_states, (0, 0, 0, seq_len - text_seq_len))
 
         hidden_states = hidden_states + encoder_hidden_states
         if reference_hidden_states is not None:
-            ref_latent_mask = (indicator == INPUT_IMAGE_LATENT_INDICATOR).to(hidden_states.dtype).unsqueeze(-1)
+            # `reference_hidden_states` holds only the [text][reference latents] tokens, with shape
+            # (batch_size, ref_seq_len, ref_in_channels). Its [text] positions are zeros and are masked out,
+            # so we project just these tokens and pad the result back to `seq_len` before adding it to
+            # `hidden_states`.
+            ref_seq_len = reference_hidden_states.shape[1]
+            ref_latent_mask = (indicator[:, :ref_seq_len] == INPUT_IMAGE_LATENT_INDICATOR).to(hidden_states.dtype)
+            ref_latent_mask = ref_latent_mask.unsqueeze(-1)
             reference_hidden_states = reference_hidden_states * ref_latent_mask
             reference_hidden_states = self.ref_latent_proj(reference_hidden_states) * ref_latent_mask
+            reference_hidden_states = F.pad(reference_hidden_states, (0, 0, 0, seq_len - ref_seq_len))
             hidden_states = hidden_states + reference_hidden_states
 
         image_indicator_embedding = self.embed_image_indicator((indicator == OUTPUT_IMAGE_INDICATOR).to(torch.long))
@@ -483,7 +500,9 @@ class Ideogram46Transformer2DModel(ModelMixin, ConfigMixin, AttentionMixin, Peft
         image_rotary_emb = (cos, sin)
 
         # Block-diagonal mask from segment ids: tokens only attend within their segment. Shared by every block.
-        attention_mask = (segment_ids.unsqueeze(2) == segment_ids.unsqueeze(1)).unsqueeze(1)
+        attention_mask = None
+        if segment_ids is not None:
+            attention_mask = (segment_ids.unsqueeze(2) == segment_ids.unsqueeze(1)).unsqueeze(1)
 
         for block in self.layers:
             if torch.is_grad_enabled() and self.gradient_checkpointing:

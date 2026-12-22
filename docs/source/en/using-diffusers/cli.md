@@ -242,7 +242,7 @@ Run the same call inside a [Hugging Face Sandbox](https://huggingface.co/docs/hu
 — an isolated cloud VM the CLI drives over HTTP: it uploads inputs, runs the pipeline, downloads outputs, then
 terminates the sandbox. Requires `huggingface_hub>=1.23`.
 
-The sandbox boots from [`diffusers/diffusers-cli-cuda`](https://hub.docker.com/r/diffusers/diffusers-cli-cuda), a
+The sandbox boots from [`cr.hf.co/diffusers/diffusers-cli-cuda`](https://huggingface.co/containers/diffusers/diffusers-cli-cuda), a
 prebuilt image that already ships torch, CUDA, and the CLI's dependencies, so a cold run starts generating instead
 of installing first.
 
