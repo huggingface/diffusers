@@ -314,6 +314,18 @@ class TestManifest:
         assert resolved.seed == 7
         assert resolved.task == "text_to_video"
 
+    def test_derived_workflow_tasks_keep_the_prompt(self):
+        workflow_map = {"text2image": {"prompt": True}, "image_conditioned": {"image": True, "prompt": True}}
+        manifest = derive_manifest(MODEL_ID, FakePipeline, FAKE_SIGNATURE, ["sse", "wait"], workflow_map=workflow_map)
+        inputs = {name: set(task["inputs"]) for name, task in manifest["tasks"].items()}
+        assert set(inputs) == {"text_to_image", "image_to_image"}, inputs
+        assert all("prompt" in keys for keys in inputs.values()), "`prompt` triggers every workflow, so each takes it"
+        assert "image" not in inputs["text_to_image"], "an input that only triggers another workflow is left out"
+        assert "image" in inputs["image_to_image"], inputs
+
+        resolved = _manifest(manifest=manifest).resolve({"model": MODEL_ID, "inputs": {"prompt": "a cat"}})
+        assert resolved.task == "text_to_image", "a prompt alone should resolve to the text workflow"
+
     def test_parameter_the_pipeline_does_not_take_is_disabled(self):
         manifest = json.loads(json.dumps(VIDEO_MANIFEST))
         task = manifest["tasks"]["text_to_video"]
