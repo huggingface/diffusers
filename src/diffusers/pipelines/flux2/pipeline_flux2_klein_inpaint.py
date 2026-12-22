@@ -1025,7 +1025,9 @@ class Flux2KleinInpaintPipeline(DiffusionPipeline, Flux2LoraLoaderMixin):
         # 2.2 Preprocess reference image
         processed_image_reference = None
         if image_reference is not None and not (
-            isinstance(image_reference, torch.Tensor) and image_reference.size(1) == self.latent_channels * 4
+            isinstance(image_reference, torch.Tensor)
+            and image_reference.ndim == 4
+            and image_reference.size(1) == self.latent_channels * 4
         ):
             if (
                 isinstance(image_reference, list)
