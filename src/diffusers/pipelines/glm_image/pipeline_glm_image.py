@@ -339,7 +339,9 @@ class GlmImagePipeline(DiffusionPipeline):
                    using _validate_and_normalize_images() before calling this method.
             device: Target device
             generator: Random generator or list of generators for reproducibility. A list should contain one
-                generator per generated image (`batch_size * num_images_per_prompt`).
+                generator per generated image (`batch_size * num_images_per_prompt`). With a single generator
+                and multiple images per prompt, the first image uses the initial seed and the remaining seeds
+                are drawn from a copy of the generator so latent sampling is unaffected.
             num_images_per_prompt: Number of images to generate per prompt.
 
         Returns:
@@ -351,7 +353,7 @@ class GlmImagePipeline(DiffusionPipeline):
                 - source_image_grid_thw_per_sample: List of tensors, one per prompt. Each tensor has shape
                     (num_condition_images, 3) with upsampled grid info. None for t2i.
         """
-        device = device or self._execution_device
+        device = torch.device(device or self._execution_device)
 
         # Normalize prompt to list format
         prompt_list = [prompt] if isinstance(prompt, str) else prompt
@@ -364,9 +366,21 @@ class GlmImagePipeline(DiffusionPipeline):
                     f"You have passed a list of generators of length {len(generator)}, but requested an effective batch"
                     f" size of {num_outputs}. Make sure the batch size matches the length of the generators."
                 )
-            sample_generators = generator
+            prior_seeds = [gen.initial_seed() for gen in generator]
+        elif generator is None:
+            prior_seeds = [None] * num_outputs
+        elif num_images_per_prompt == 1:
+            prior_seeds = [generator.initial_seed()] * batch_size
         else:
-            sample_generators = [generator] * num_outputs
+            extra_seeds = torch.randint(
+                0,
+                2**31 - 1,
+                (num_outputs - 1,),
+                generator=generator.clone_state(),
+                device=generator.device,
+                dtype=torch.int32,
+            )
+            prior_seeds = [generator.initial_seed(), *extra_seeds.tolist()]
 
         # Image is already normalized by _validate_and_normalize_images(): None or List[List[PIL.Image]]
         is_text_to_image = image is None
@@ -379,9 +393,9 @@ class GlmImagePipeline(DiffusionPipeline):
             prior_token_image_ids_per_sample = []
             source_image_grid_thw_per_sample = []
 
-        # The AR model samples from the global torch RNG, so a batched generate() draws one RNG stream for
-        # the whole batch and ignores all generators after the first. Run generate() per output image with
-        # its own generator seed so each image matches the same prompt and seed run on its own.
+        # Transformers generate() samples from the global RNG. Fork only the CPU and the execution device
+        # so each seeded call leaves the caller's random streams untouched.
+        rng_devices = [] if device.type == "cpu" else [device]
         for prompt_idx, prompt_text in enumerate(prompt_list):
             content = []
             if not is_text_to_image:
@@ -431,19 +445,18 @@ class GlmImagePipeline(DiffusionPipeline):
                 source_image_grid_thw_per_sample.append(upsampled_grids)
 
             for image_idx in range(num_images_per_prompt):
-                sample_generator = sample_generators[prompt_idx * num_images_per_prompt + image_idx]
-                # Set torch random seed from generator for reproducibility
-                # (transformers generate() doesn't accept generator parameter)
-                if sample_generator is not None:
-                    seed = sample_generator.initial_seed()
-                    torch.manual_seed(seed)
-                    if device is not None:
-                        TorchDeviceBackend(device).manual_seed(seed)
-                outputs = self.vision_language_encoder.generate(
-                    **inputs,
-                    max_new_tokens=max_new_tokens,
-                    do_sample=True,
-                )
+                seed = prior_seeds[prompt_idx * num_images_per_prompt + image_idx]
+                with torch.random.fork_rng(devices=rng_devices, device_type=device.type, enabled=seed is not None):
+                    if seed is not None:
+                        torch.default_generator.manual_seed(seed)
+                        if rng_devices:
+                            device_generator = torch.Generator(device=device).manual_seed(seed)
+                            TorchDeviceBackend(device).set_rng_state(device_generator.get_state(), device)
+                    outputs = self.vision_language_encoder.generate(
+                        **inputs,
+                        max_new_tokens=max_new_tokens,
+                        do_sample=True,
+                    )
 
                 # Extract and upsample prior tokens for the generated image
                 # For left-padded inputs, generated tokens start after the padded input sequence

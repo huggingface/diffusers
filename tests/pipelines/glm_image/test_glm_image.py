@@ -263,6 +263,40 @@ class TestGlmImagePipelinePriorGenerators(GlmImagePipelineTesterConfig, BasePipe
         assert torch.equal(batched[0], single[0])
         assert torch.equal(batched[1], single[0])
 
+    def test_generate_prior_tokens_single_generator_multiple_images(self):
+        pipe = self.get_pipeline()
+        prompt = self.get_dummy_inputs()["prompt"]
+        generator = self.get_generator(0)
+        state = generator.get_state()
+        rng_state = torch.get_rng_state()
+
+        batched = self._generate_prior(pipe, prompt, generator, num_images_per_prompt=3)
+
+        assert not torch.equal(batched[0], batched[1])
+        assert torch.equal(generator.get_state(), state)
+        assert torch.equal(torch.get_rng_state(), rng_state)
+        assert torch.equal(batched[0], self._generate_prior(pipe, prompt, self.get_generator(0))[0])
+        repeated = self._generate_prior(pipe, prompt, self.get_generator(0), num_images_per_prompt=3)
+        assert torch.equal(batched, repeated)
+
+        torch.rand(1, generator=generator)
+        advanced = self._generate_prior(pipe, prompt, generator, num_images_per_prompt=3)
+        assert not torch.equal(advanced[1:], batched[1:])
+
+    def test_inference_single_generator_matches_precomputed_priors(self):
+        pipe = self.get_pipeline()
+        inputs = self.get_dummy_inputs()
+        inputs["num_images_per_prompt"] = 2
+        priors = self._generate_prior(pipe, inputs["prompt"], self.get_generator(0), num_images_per_prompt=2)
+
+        generated = pipe(**inputs).images
+        state = inputs["generator"].get_state()
+        inputs["generator"] = self.get_generator(0)
+        expected = pipe(**inputs, prior_token_ids=priors).images
+
+        assert torch.equal(inputs["generator"].get_state(), state)
+        assert_tensors_close(generated, expected, atol=1e-3, rtol=1e-3)
+
     def test_generate_prior_tokens_per_image_generators(self):
         pipe = self.get_pipeline()
         prompt = self.get_dummy_inputs()["prompt"]
