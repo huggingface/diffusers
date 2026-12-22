@@ -125,12 +125,12 @@ class Flux2SetTimestepsStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("num_inference_steps", default=50),
+            InputParam.template("num_inference_steps"),
             InputParam("timesteps"),
             InputParam("sigmas"),
             InputParam("latents", type_hint=torch.Tensor),
-            InputParam("height", type_hint=int),
-            InputParam("width", type_hint=int),
+            InputParam.template("height"),
+            InputParam.template("width"),
         ]
 
     @property
@@ -203,11 +203,11 @@ class Flux2PrepareLatentsStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("height", type_hint=int),
-            InputParam("width", type_hint=int),
+            InputParam.template("height"),
+            InputParam.template("width"),
             InputParam("latents", type_hint=torch.Tensor | None),
-            InputParam("num_images_per_prompt", type_hint=int, default=1),
-            InputParam("generator"),
+            InputParam.template("num_images_per_prompt"),
+            InputParam.template("generator"),
             InputParam(
                 "batch_size",
                 required=True,
@@ -467,7 +467,7 @@ class Flux2PrepareImageLatentsStep(ModularPipelineBlocks):
         return [
             InputParam("image_latents", type_hint=list[torch.Tensor]),
             InputParam("batch_size", required=True, type_hint=int),
-            InputParam("num_images_per_prompt", default=1, type_hint=int),
+            InputParam.template("num_images_per_prompt"),
         ]
 
     @property
@@ -572,8 +572,8 @@ class Flux2PrepareGuidanceStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("guidance_scale", default=4.0),
-            InputParam("num_images_per_prompt", default=1),
+            InputParam("guidance_scale", type_hint=float, default=4.0, metadata={"gms": {"min": 1.0, "max": 20.0}}),
+            InputParam.template("num_images_per_prompt"),
             InputParam(
                 "batch_size",
                 required=True,

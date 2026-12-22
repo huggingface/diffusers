@@ -51,14 +51,14 @@ class Flux2KleinVaeEncoderSequentialStep(SequentialPipelineBlocks):
           - vae (`AutoencoderKLFlux2`)
 
       Inputs:
-          image (`None`, *optional*):
-              TODO: Add description.
-          height (`None`, *optional*):
-              TODO: Add description.
-          width (`None`, *optional*):
-              TODO: Add description.
-          generator (`None`, *optional*):
-              TODO: Add description.
+          image (`Image | list`, *optional*):
+              Reference image(s) for denoising. Can be a single image or list of images.
+          height (`int`, *optional*):
+              The height in pixels of the generated image.
+          width (`int`, *optional*):
+              The width in pixels of the generated image.
+          generator (`Generator`, *optional*):
+              Torch generator for deterministic generation.
 
       Outputs:
           condition_images (`list`):
@@ -90,14 +90,14 @@ class Flux2KleinAutoVaeEncoderStep(AutoPipelineBlocks):
           - vae (`AutoencoderKLFlux2`)
 
       Inputs:
-          image (`None`, *optional*):
-              TODO: Add description.
-          height (`None`, *optional*):
-              TODO: Add description.
-          width (`None`, *optional*):
-              TODO: Add description.
-          generator (`None`, *optional*):
-              TODO: Add description.
+          image (`Image | list`, *optional*):
+              Reference image(s) for denoising. Can be a single image or list of images.
+          height (`int`, *optional*):
+              The height in pixels of the generated image.
+          width (`int`, *optional*):
+              The width in pixels of the generated image.
+          generator (`Generator`, *optional*):
+              Torch generator for deterministic generation.
 
       Outputs:
           condition_images (`list`):
@@ -149,20 +149,20 @@ class Flux2KleinCoreDenoiseStep(SequentialPipelineBlocks):
           - transformer (`Flux2Transformer2DModel`)
 
       Inputs:
-          num_images_per_prompt (`None`, *optional*, defaults to 1):
-              TODO: Add description.
+          num_images_per_prompt (`int`, *optional*, defaults to 1):
+              The number of images to generate per prompt.
           prompt_embeds (`Tensor`):
               Pre-generated text embeddings. Can be generated from text_encoder step.
           height (`int`, *optional*):
-              TODO: Add description.
+              The height in pixels of the generated image.
           width (`int`, *optional*):
-              TODO: Add description.
+              The width in pixels of the generated image.
           latents (`Tensor | NoneType`, *optional*):
               TODO: Add description.
-          generator (`None`, *optional*):
-              TODO: Add description.
-          num_inference_steps (`None`, *optional*, defaults to 50):
-              TODO: Add description.
+          generator (`Generator`, *optional*):
+              Torch generator for deterministic generation.
+          num_inference_steps (`int`, *optional*, defaults to 50):
+              The number of denoising steps.
           timesteps (`None`, *optional*):
               TODO: Add description.
           sigmas (`None`, *optional*):
@@ -218,22 +218,22 @@ class Flux2KleinImageConditionedCoreDenoiseStep(SequentialPipelineBlocks):
           - transformer (`Flux2Transformer2DModel`)
 
       Inputs:
-          num_images_per_prompt (`None`, *optional*, defaults to 1):
-              TODO: Add description.
+          num_images_per_prompt (`int`, *optional*, defaults to 1):
+              The number of images to generate per prompt.
           prompt_embeds (`Tensor`):
               Pre-generated text embeddings. Can be generated from text_encoder step.
           image_latents (`list`, *optional*):
               TODO: Add description.
           height (`int`, *optional*):
-              TODO: Add description.
+              The height in pixels of the generated image.
           width (`int`, *optional*):
-              TODO: Add description.
+              The width in pixels of the generated image.
           latents (`Tensor | NoneType`, *optional*):
               TODO: Add description.
-          generator (`None`, *optional*):
-              TODO: Add description.
-          num_inference_steps (`None`, *optional*, defaults to 50):
-              TODO: Add description.
+          generator (`Generator`, *optional*):
+              Torch generator for deterministic generation.
+          num_inference_steps (`int`, *optional*, defaults to 50):
+              The number of denoising steps.
           timesteps (`None`, *optional*):
               TODO: Add description.
           sigmas (`None`, *optional*):
@@ -275,22 +275,22 @@ class Flux2KleinAutoCoreDenoiseStep(AutoPipelineBlocks):
           - transformer (`Flux2Transformer2DModel`)
 
       Inputs:
-          num_images_per_prompt (`None`, *optional*, defaults to 1):
-              TODO: Add description.
+          num_images_per_prompt (`int`, *optional*, defaults to 1):
+              The number of images to generate per prompt.
           prompt_embeds (`Tensor`):
               Pre-generated text embeddings. Can be generated from text_encoder step.
           image_latents (`list`, *optional*):
               TODO: Add description.
           height (`int`, *optional*):
-              TODO: Add description.
+              The height in pixels of the generated image.
           width (`int`, *optional*):
-              TODO: Add description.
+              The width in pixels of the generated image.
           latents (`Tensor | NoneType`):
               TODO: Add description.
-          generator (`None`, *optional*):
-              TODO: Add description.
-          num_inference_steps (`None`):
-              TODO: Add description.
+          generator (`Generator`, *optional*):
+              Torch generator for deterministic generation.
+          num_inference_steps (`int`):
+              The number of denoising steps.
           timesteps (`None`):
               TODO: Add description.
           sigmas (`None`, *optional*):
@@ -346,28 +346,28 @@ class Flux2KleinAutoBlocks(SequentialPipelineBlocks):
           - is_distilled (default: True)
 
       Inputs:
-          prompt (`None`, *optional*):
-              TODO: Add description.
+          prompt (`str`, *optional*):
+              The prompt or prompts to guide image generation.
           max_sequence_length (`int`, *optional*, defaults to 512):
               TODO: Add description.
           text_encoder_out_layers (`tuple`, *optional*, defaults to (9, 18, 27)):
               TODO: Add description.
-          image (`None`, *optional*):
-              TODO: Add description.
-          height (`None`, *optional*):
-              TODO: Add description.
-          width (`None`, *optional*):
-              TODO: Add description.
-          generator (`None`, *optional*):
-              TODO: Add description.
-          num_images_per_prompt (`None`, *optional*, defaults to 1):
-              TODO: Add description.
+          image (`Image | list`, *optional*):
+              Reference image(s) for denoising. Can be a single image or list of images.
+          height (`int`, *optional*):
+              The height in pixels of the generated image.
+          width (`int`, *optional*):
+              The width in pixels of the generated image.
+          generator (`Generator`, *optional*):
+              Torch generator for deterministic generation.
+          num_images_per_prompt (`int`, *optional*, defaults to 1):
+              The number of images to generate per prompt.
           image_latents (`list`, *optional*):
               TODO: Add description.
           latents (`Tensor | NoneType`):
               TODO: Add description.
-          num_inference_steps (`None`):
-              TODO: Add description.
+          num_inference_steps (`int`):
+              The number of denoising steps.
           timesteps (`None`):
               TODO: Add description.
           sigmas (`None`, *optional*):
