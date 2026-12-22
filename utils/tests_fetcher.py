@@ -54,9 +54,11 @@ import argparse
 import ast
 import collections
 import json
+import os
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Dict, List, Optional, Tuple
 
 from git import Repo
@@ -66,9 +68,6 @@ PATH_TO_REPO = Path(__file__).parent.parent.resolve()
 sys.path.insert(0, str(PATH_TO_REPO))
 from tests.conftest import NON_CORE_MARKERS, marker_decorators  # noqa: E402
 
-
-PATH_TO_DIFFUSERS = PATH_TO_REPO / "src/diffusers"
-PATH_TO_TESTS = PATH_TO_REPO / "tests"
 
 # `tests/models` and `tests/pipelines` compose one test class per feature mixin, and each mixin carries a
 # pytest marker (see the `is_*` decorators in tests/testing_utils.py). Each group below becomes its own
@@ -108,14 +107,24 @@ if _unknown:
 
 
 @contextmanager
-def checkout_commit(repo: Repo, commit_id: str):
-    """Check out `commit_id` for the duration of the block, restoring the prior HEAD on exit."""
-    current_head = repo.head.commit if repo.head.is_detached else repo.head.ref
-    try:
-        repo.git.checkout(commit_id)
-        yield
-    finally:
-        repo.git.checkout(current_head)
+def pr_worktree(repo: Repo, pr_number: int):
+    with TemporaryDirectory(prefix="diffusers-pr-") as directory:
+        repo.git.worktree("add", "--detach", "--no-checkout", directory, "HEAD")
+        try:
+            with Repo(directory) as worktree:
+                worktree.git.fetch(
+                    "--no-tags",
+                    "--no-recurse-submodules",
+                    "origin",
+                    f"refs/pull/{pr_number}/head",
+                    "refs/heads/main:refs/remotes/origin/main",
+                )
+                worktree.git(c=["core.symlinks=false", f"core.hooksPath={os.devnull}"]).checkout(
+                    "--detach", "FETCH_HEAD"
+                )
+                yield Path(directory)
+        finally:
+            repo.git.worktree("remove", "--force", directory)
 
 
 # ============================================================
@@ -147,15 +156,14 @@ def _strip_comments_and_docstrings(source: str) -> str:
     return ast.unparse(tree)
 
 
-def diff_is_docstring_only(repo: Repo, branching_point, filename: str) -> bool:
+def diff_is_docstring_only(branching_point, filename: str) -> bool:
     """True if the diff in `filename` between `branching_point` and HEAD only changes docstrings/comments."""
-    with checkout_commit(repo, branching_point):
-        old_content = (PATH_TO_REPO / filename).read_text(encoding="utf-8")
+    old_content = (branching_point.tree / filename).data_stream.read().decode("utf-8")
     new_content = (PATH_TO_REPO / filename).read_text(encoding="utf-8")
     return _strip_comments_and_docstrings(old_content) == _strip_comments_and_docstrings(new_content)
 
 
-def get_diff(repo: Repo, base_commit, commits) -> List[str]:
+def get_diff(base_commit, commits) -> List[str]:
     """Return Python files changed between `commits` (branching point) and `base_commit` (HEAD)."""
     code_diff = []
     for commit in commits:
@@ -167,7 +175,7 @@ def get_diff(repo: Repo, base_commit, commits) -> List[str]:
             # docstring/comment-only.
             if d.change_type in ("A", "D") or d.a_path != d.b_path:
                 code_diff.extend(paths)
-            elif not diff_is_docstring_only(repo, commit, d.b_path):
+            elif not diff_is_docstring_only(commit, d.b_path):
                 code_diff.append(d.b_path)
     return list(dict.fromkeys(code_diff))
 
@@ -183,7 +191,9 @@ def get_modified_python_files(diff_with_last_commit: bool = False) -> List[str]:
         base_label = f"merge-base with main ({upstream_main.commit})"
         commits = repo.merge_base(upstream_main, repo.head)
     print(f"Diffing HEAD ({repo.head.commit}) against {base_label}: {[str(c) for c in commits]}")
-    return get_diff(repo, repo.head.commit, commits)
+    if not commits:
+        raise ValueError(f"No merge base found between HEAD and {base_label}. Fetch the full history and retry.")
+    return get_diff(repo.head.commit, commits)
 
 
 # ============================================================
@@ -354,7 +364,8 @@ def create_direct_dependency_map() -> Dict[str, List[str]]:
     cache: Dict[str, List[Tuple[str, List[str]]]] = {}
     all_modules = [
         str(p.relative_to(PATH_TO_REPO))
-        for p in list(PATH_TO_DIFFUSERS.glob("**/*.py")) + list(PATH_TO_TESTS.glob("**/*.py"))
+        for directory in ("src/diffusers", "tests")
+        for p in (PATH_TO_REPO / directory).glob("**/*.py")
     ]
     return {m: get_module_dependencies(m, cache) for m in all_modules}
 
@@ -574,7 +585,7 @@ def _write_summary(
     lines = [
         "## Test fetcher",
         "",
-        f"{len(modified_files)} Python {files} changed. {len(test_files)} test files will run.",
+        f"{len(modified_files)} Python {files} changed. {len(test_files)} test files selected.",
         "",
         "| Changed file | Test files it reaches |",
         "|---|---|",
@@ -666,7 +677,7 @@ def _mixin_markers(bucket: str, decorators: Dict[str, str]) -> Dict[str, List[st
     unmarked `IPAdapterTesterMixin` vs. the models' marked one)."""
     bases: Dict[str, List[str]] = {}
     markers: Dict[str, set] = {}
-    for module in (PATH_TO_TESTS / bucket / "testing_utils").glob("*.py"):
+    for module in (PATH_TO_REPO / "tests" / bucket / "testing_utils").glob("*.py"):
         for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -763,7 +774,9 @@ def fetch_tests_to_run(json_output_file: str, summary_file: str, diff_with_last_
 def _all_test_files() -> List[str]:
     """Every `tests/.../test_*.py`: the full suite, and the denominator for suite coverage in the summary."""
     return sorted(
-        str(p.relative_to(PATH_TO_REPO)) for p in PATH_TO_TESTS.glob("**/test_*.py") if "__pycache__" not in p.parts
+        str(p.relative_to(PATH_TO_REPO))
+        for p in (PATH_TO_REPO / "tests").glob("**/test_*.py")
+        if "__pycache__" not in p.parts
     )
 
 
@@ -786,17 +799,31 @@ if __name__ == "__main__":
         default="test_fetcher_summary.md",
         help="Where to store the markdown report appended to the CI job summary.",
     )
-    parser.add_argument(
+    diff_mode = parser.add_mutually_exclusive_group()
+    diff_mode.add_argument(
+        "--pr-number",
+        type=int,
+        help="Preview tests for a pull request from origin in a temporary worktree.",
+    )
+    diff_mode.add_argument(
         "--diff-with-last-commit",
         action="store_true",
         help="Diff against the previous commit instead of main (use on main branch jobs)",
     )
-    parser.add_argument(
+    diff_mode.add_argument(
         "--force-full-suite",
         action="store_true",
         help="Bypass selection and write outputs that schedule the entire test suite.",
     )
     args = parser.parse_args()
+
+    if args.pr_number is not None and args.pr_number < 1:
+        parser.error("--pr-number must be a positive integer")
+
+    if args.pr_number is not None:
+        with pr_worktree(Repo(PATH_TO_REPO), args.pr_number) as PATH_TO_REPO:
+            fetch_tests_to_run(args.json_output_file, args.summary_output_file, diff_with_last_commit=False)
+        raise SystemExit(0)
 
     if args.force_full_suite:
         print("Forcing full test suite.")
