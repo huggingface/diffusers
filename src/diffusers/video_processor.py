@@ -105,6 +105,8 @@ class VideoProcessor(VaeImageProcessor):
         outputs = []
         for batch_idx in range(batch_size):
             batch_vid = video[batch_idx].permute(1, 0, 2, 3)
+            if output_type in ("np", "pil"):
+                batch_vid = batch_vid.cpu()
             batch_output = self.postprocess(batch_vid, output_type, **kwargs)
             outputs.append(batch_output)
 
