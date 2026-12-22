@@ -327,10 +327,12 @@ class ServeCommand(BaseDiffusersCLICommand):
 
         try:
             import fastapi  # noqa: F401
+            import safehttpx  # noqa: F401
             import uvicorn
         except ImportError as e:
             raise SystemExit(
-                '`diffusers-cli serve` requires FastAPI and uvicorn. Install them with: pip install "diffusers[serve]"'
+                "`diffusers-cli serve` requires FastAPI, uvicorn and safehttpx. Install them with: "
+                'pip install "diffusers[serve]"'
             ) from e
 
         from .app import create_app
