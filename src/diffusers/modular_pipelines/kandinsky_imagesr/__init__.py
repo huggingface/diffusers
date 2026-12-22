@@ -21,8 +21,8 @@ except OptionalDependencyNotAvailable:
 
     _dummy_objects.update(get_objects_from_module(dummy_torch_and_transformers_objects))
 else:
-    _import_structure["modular_blocks_kandinsky_imagesr"] = ["KandinskyImageSRBlocks"]
-    _import_structure["modular_pipeline"] = ["KandinskyImageSRModularPipeline"]
+    _import_structure["modular_blocks_kandinsky_imagesr"] = ["KandinskyImageSRBlocks", "KandinskyImageSRFlashBlocks"]
+    _import_structure["modular_pipeline"] = ["KandinskyImageSRModularPipeline", "KandinskyImageSRFlashModularPipeline"]
 
 if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     try:
@@ -31,8 +31,8 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
     except OptionalDependencyNotAvailable:
         from ...utils.dummy_torch_and_transformers_objects import *  # noqa F403
     else:
-        from .modular_blocks_kandinsky_imagesr import KandinskyImageSRBlocks
-        from .modular_pipeline import KandinskyImageSRModularPipeline
+        from .modular_blocks_kandinsky_imagesr import KandinskyImageSRBlocks, KandinskyImageSRFlashBlocks
+        from .modular_pipeline import KandinskyImageSRFlashModularPipeline, KandinskyImageSRModularPipeline
 else:
     import sys
 

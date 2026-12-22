@@ -12,16 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
+
 import torch
 import torch.nn.functional as F
 
-from ...configuration_utils import FrozenDict
-from ...image_processor import PipelineImageInput, VaeImageProcessor
+from ...image_processor import PipelineImageInput
 from ...models import AutoencoderKL
+from ...models.transformers.transformer_kandinsky_imagesr import FLASH_WINDOW_SIZE
 from ...utils import logging
-from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
-from .modular_pipeline import KandinskyImageSRModularPipeline
+from ..modular_pipeline import PipelineState
+from ..modular_pipeline_utils import InputParam, OutputParam
+from .modular_pipeline import (
+    KandinskyImageSRFlashModularPipeline,
+    KandinskyImageSRModularPipeline,
+    KandinskyImageSRVaeStep,
+)
+from .tiling import apply_vae_tiles
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -37,7 +44,7 @@ def encode_image(vae: AutoencoderKL, image: torch.Tensor) -> torch.Tensor:
     return latents.float() * vae.config.scaling_factor
 
 
-class KandinskyImageSRVaeEncoderStep(ModularPipelineBlocks):
+class KandinskyImageSRVaeEncoderStep(KandinskyImageSRVaeStep):
     model_name = "kandinsky-imagesr"
 
     @property
@@ -46,19 +53,6 @@ class KandinskyImageSRVaeEncoderStep(ModularPipelineBlocks):
             "VAE encoder step that splits every image into overlapping low-resolution tiles, upscales each tile "
             "bicubically to the transformer tile size and encodes it."
         )
-
-    @property
-    def expected_components(self) -> list[ComponentSpec]:
-        return [
-            ComponentSpec("vae", AutoencoderKL),
-            ComponentSpec(
-                "image_processor",
-                VaeImageProcessor,
-                # Images keep their exact size and stay in [0, 1]; the pipeline pads and normalizes the tiles itself.
-                config=FrozenDict({"do_resize": False, "do_normalize": False, "do_convert_rgb": True}),
-                default_creation_method="from_config",
-            ),
-        ]
 
     @property
     def inputs(self) -> list[InputParam]:
@@ -80,8 +74,7 @@ class KandinskyImageSRVaeEncoderStep(ModularPipelineBlocks):
                 "overlap",
                 type_hint=float,
                 default=0.25,
-                description="Overlap between neighbouring low-resolution tiles as a fraction of the tile size, in "
-                "`(0, 1)`.",
+                description="Overlap between neighbouring tiles as a fraction of the tile size, in `(0, 1)`.",
             ),
         ]
 
@@ -93,6 +86,11 @@ class KandinskyImageSRVaeEncoderStep(ModularPipelineBlocks):
                 type_hint=list[torch.Tensor],
                 description="Scaled VAE latents of the tiles of every image, one `(num_tiles, channels, latent_size, "
                 "latent_size)` tensor per image.",
+            ),
+            OutputParam(
+                "reference_images",
+                type_hint=list[torch.Tensor],
+                description="Unpadded RGB images for wavelet correction, if enabled.",
             ),
             OutputParam(
                 "tile_positions",
@@ -128,6 +126,7 @@ class KandinskyImageSRVaeEncoderStep(ModularPipelineBlocks):
         block_state.image_latents = []
         block_state.tile_positions = []
         block_state.image_sizes = []
+        block_state.reference_images = images if components.config.wavelet_correction else None
         for pixels in images:
             pixels = pixels.to(device=components._execution_device, dtype=torch.float32)
             height, width = pixels.shape[-2:]
@@ -146,6 +145,89 @@ class KandinskyImageSRVaeEncoderStep(ModularPipelineBlocks):
             block_state.image_latents.append(torch.cat(tile_latents))
             block_state.tile_positions.append(tile_positions)
             block_state.image_sizes.append((height, width))
+
+        self.set_block_state(state, block_state)
+        return components, state
+
+
+class KandinskyImageSRFlashVaeEncoderStep(KandinskyImageSRVaeEncoderStep):
+    model_name = "kandinsky-imagesr-flash"
+    default_wavelet_correction = True
+
+    @property
+    def description(self):
+        return "Upscale each image and blend its encoded VAE tiles into one latent grid."
+
+    @property
+    def intermediate_outputs(self):
+        return [
+            OutputParam.template(
+                "image_latents", type_hint=list[torch.Tensor], description="One shared latent grid per image."
+            ),
+            OutputParam(
+                "reference_images",
+                type_hint=list[torch.Tensor],
+                description="Unpadded RGB images for wavelet correction, if enabled.",
+            ),
+            OutputParam(
+                "tile_positions",
+                type_hint=list[list[tuple[int, int, int, int]]],
+                description="VAE tile bounds (top, left, bottom, right) in output pixels.",
+            ),
+            OutputParam(
+                "output_sizes",
+                type_hint=list[tuple[int, int]],
+                description="Output height and width of each image before padding.",
+            ),
+        ]
+
+    @torch.no_grad()
+    def __call__(self, components: KandinskyImageSRFlashModularPipeline, state: PipelineState) -> PipelineState:
+        block_state = self.get_block_state(state)
+        self.check_inputs(block_state)
+        images = block_state.image if isinstance(block_state.image, list) else [block_state.image]
+        images = [pixels for item in images for pixels in components.image_processor.preprocess(item).split(1)]
+
+        scale = components.vae_scale_factor
+        # Each visual token covers a 2 x 2 patch of VAE latents.
+        alignment = 2 * scale
+        minimum = FLASH_WINDOW_SIZE * alignment
+        tile_size = components.tile_size
+        overlap = block_state.overlap
+        block_state.image_latents = []
+        block_state.tile_positions = []
+        block_state.output_sizes = []
+        block_state.reference_images = [] if components.config.wavelet_correction else None
+        for image in images:
+            image = image.to(device=components._execution_device, dtype=torch.float32)
+            if block_state.upscale_factor != 1:
+                image = F.interpolate(
+                    image, scale_factor=block_state.upscale_factor, mode="bicubic", align_corners=False
+                ).clamp_(0, 1)
+            height, width = image.shape[-2:]
+            block_state.output_sizes.append((height, width))
+            if block_state.reference_images is not None:
+                block_state.reference_images.append(image)
+            pad_h = max(minimum - height, -height % alignment)
+            pad_w = max(minimum - width, -width % alignment)
+            image = F.pad(image, (0, pad_w, 0, pad_h), mode="replicate")
+
+            # Evenly distribute aligned VAE tiles. The last tile ends at the padded image boundary.
+            axes = []
+            for length in image.shape[-2:]:
+                if length <= tile_size:
+                    axes.append([(0, length)])
+                    continue
+                # Keep at least one token of overlap for the Hann window and one token of stride for distinct tiles.
+                shared = min(tile_size - alignment, max(alignment, tile_size * overlap))
+                count = 1 + math.ceil((length - tile_size) / (tile_size - shared))
+                size = (length + (count - 1) * shared) / count
+                size = min(tile_size, math.ceil(size / alignment) * alignment)
+                starts = [round(i * (length - size) / (count - 1) / alignment) * alignment for i in range(count)]
+                axes.append([(start, start + size) for start in starts])
+            positions = [(top, left, bottom, right) for top, bottom in axes[0] for left, right in axes[1]]
+            block_state.tile_positions.append(positions)
+            block_state.image_latents.append(apply_vae_tiles(components.vae, encode_image, image, positions, 1, scale))
 
         self.set_block_state(state, block_state)
         return components, state

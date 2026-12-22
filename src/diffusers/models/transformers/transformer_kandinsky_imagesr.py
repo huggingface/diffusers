@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import math
+from collections.abc import Callable
 
 import torch
 import torch.nn as nn
@@ -28,6 +29,7 @@ from ..modeling_utils import ModelMixin
 
 # Tokens per axis the RoPE tables cover, as in Kandinsky 5.
 ROPE_MAX_POSITIONS = 128
+FLASH_WINDOW_SIZE = 31
 
 
 # Copied from diffusers.models.transformers.transformer_kandinsky.get_freqs
@@ -72,8 +74,12 @@ class KandinskyImageSRVisualEmbeddings(nn.Module):
 # Adapted from diffusers.models.transformers.transformer_kandinsky.Kandinsky5RoPE3D without the position scale factors,
 # which are always 1 for ImageSR.
 class KandinskyImageSRRoPE3D(nn.Module):
-    def __init__(self, axes_dims: tuple[int, int, int]):
+    def __init__(self, axes_dims: tuple[int, int, int], dynamic: bool = False):
         super().__init__()
+        self.axes_dims = axes_dims
+        self.dynamic = dynamic
+        if dynamic:
+            return
         for i, axes_dim in enumerate(axes_dims):
             freq = get_freqs(axes_dim // 2)
             pos = torch.arange(ROPE_MAX_POSITIONS, dtype=freq.dtype)
@@ -81,9 +87,19 @@ class KandinskyImageSRRoPE3D(nn.Module):
 
     def forward(self, shape: torch.Size, pos: list[Tensor]) -> Tensor:
         batch_size, duration, height, width = shape
-        args_t = self.args_0[pos[0]]
-        args_h = self.args_1[pos[1]]
-        args_w = self.args_2[pos[2]]
+        if self.dynamic:
+            # Flash uses absolute positions across the entire image, including grids larger than 128 tokens.
+            angles = []
+            for positions, dim in zip(pos, self.axes_dims):
+                half_dim = dim // 2
+                frequencies = torch.arange(half_dim, device=positions.device, dtype=torch.float32)
+                frequencies = torch.exp((-math.log(10000) / half_dim) * frequencies)
+                angles.append(torch.outer(positions.float(), frequencies))
+            args_t, args_h, args_w = angles
+        else:
+            args_t = self.args_0[pos[0]]
+            args_h = self.args_1[pos[1]]
+            args_w = self.args_2[pos[2]]
 
         args = torch.cat(
             [
@@ -140,6 +156,62 @@ class KandinskyImageSRAttnProcessor:
         return attn.out_layer(hidden_states.flatten(-2, -1))
 
 
+class KandinskyImageSRNeighborhoodAttnProcessor:
+    """Sliding 2D attention for ImageSR Flash. Pass `natten.functional.na2d` to use NATTEN on a supported GPU."""
+
+    _attention_backend = None
+
+    def __init__(self, na2d: Callable | None = None):
+        self.na2d = na2d
+
+    @staticmethod
+    def _spans(length, window, device):
+        # Group queries in 16 x 16 blocks. At an edge the whole window slides inward to keep its size.
+        spans = []
+        starts = (torch.arange(length, device=device) - window // 2).clamp(0, length - window)
+        for start in range(0, length, 16):
+            end = min(start + 16, length)
+            left = max(0, min(start - window // 2, length - window))
+            right = min(length, max(window, end + window // 2))
+            offsets = torch.arange(left, right, device=device)[None, :] - starts[start:end, None]
+            spans.append((slice(start, end), slice(left, right), (offsets >= 0) & (offsets < window)))
+        return spans
+
+    def __call__(self, attn: "KandinskyImageSRAttention", hidden_states: Tensor, rotary_emb: Tensor) -> Tensor:
+        if self._attention_backend not in (None, "native"):
+            raise ValueError("ImageSR Flash requires native neighborhood attention or the NATTEN processor.")
+        height, width = rotary_emb.shape[1:3]
+        query, key, value = (
+            attn.qkv(hidden_states).unflatten(1, (height, width)).unflatten(-1, (3, attn.num_heads, -1)).unbind(-3)
+        )
+        query = apply_rotary(attn.query_norm(query.float()).type_as(query), rotary_emb)
+        key = apply_rotary(attn.key_norm(key.float()).type_as(key), rotary_emb)
+        window = min(FLASH_WINDOW_SIZE, height, width)
+        window -= 1 - window % 2
+
+        if self.na2d is not None:
+            output = self.na2d(
+                query.contiguous(), key.contiguous(), value.contiguous(), kernel_size=(window, window), dilation=1
+            )
+        else:
+            # Materialize only the local mask and key/value region for each group of queries.
+            rows = self._spans(height, window, query.device)
+            cols = self._spans(width, window, query.device)
+            output = torch.empty_like(query)
+            for q_rows, k_rows, row_mask in rows:
+                for q_cols, k_cols, col_mask in cols:
+                    mask = row_mask[:, None, :, None] & col_mask[None, :, None, :]
+                    result = dispatch_attention_fn(
+                        query[:, q_rows, q_cols].flatten(1, 2),
+                        key[:, k_rows, k_cols].flatten(1, 2),
+                        value[:, k_rows, k_cols].flatten(1, 2),
+                        attn_mask=mask.reshape(1, 1, row_mask.shape[0] * col_mask.shape[0], -1),
+                        backend="native",
+                    )
+                    output[:, q_rows, q_cols] = result.unflatten(1, (row_mask.shape[0], col_mask.shape[0]))
+        return attn.out_layer(output.flatten(1, 2).flatten(-2))
+
+
 # Adapted from diffusers.models.transformers.transformer_kandinsky.Kandinsky5Attention without the unused
 # `encoder_hidden_states` and `sparse_params` inputs.
 class KandinskyImageSRAttention(nn.Module, AttentionModuleMixin):
@@ -148,18 +220,24 @@ class KandinskyImageSRAttention(nn.Module, AttentionModuleMixin):
     # The projections keep the Kandinsky 5 checkpoint names (`to_query`, ...), which QKV fusion does not handle.
     _supports_qkv_fusion = False
 
-    def __init__(self, num_channels: int, head_dim: int):
+    def __init__(self, num_channels: int, head_dim: int, flash_heads: int | None = None):
         super().__init__()
-        if num_channels % head_dim:
-            raise ValueError(f"`num_channels` ({num_channels}) must be divisible by `head_dim` ({head_dim}).")
-        self.num_heads = num_channels // head_dim
-        self.to_query = nn.Linear(num_channels, num_channels, bias=True)
-        self.to_key = nn.Linear(num_channels, num_channels, bias=True)
-        self.to_value = nn.Linear(num_channels, num_channels, bias=True)
+        if flash_heads is None:
+            if num_channels % head_dim:
+                raise ValueError(f"`num_channels` ({num_channels}) must be divisible by `head_dim` ({head_dim}).")
+            self.num_heads = num_channels // head_dim
+            self.to_query = nn.Linear(num_channels, num_channels, bias=True)
+            self.to_key = nn.Linear(num_channels, num_channels, bias=True)
+            self.to_value = nn.Linear(num_channels, num_channels, bias=True)
+        else:
+            self.num_heads = flash_heads
+            self.qkv = nn.Linear(num_channels, 3 * flash_heads * head_dim)
+            self._default_processor_cls = KandinskyImageSRNeighborhoodAttnProcessor
+            self._available_processors = [KandinskyImageSRNeighborhoodAttnProcessor]
+        self.set_processor(self._default_processor_cls())
         self.query_norm = nn.RMSNorm(head_dim)
         self.key_norm = nn.RMSNorm(head_dim)
-        self.out_layer = nn.Linear(num_channels, num_channels, bias=True)
-        self.set_processor(self._default_processor_cls())
+        self.out_layer = nn.Linear(self.num_heads * head_dim, num_channels, bias=True)
 
     def forward(self, hidden_states: Tensor, rotary_emb: Tensor) -> Tensor:
         return self.processor(self, hidden_states, rotary_emb)
@@ -187,12 +265,12 @@ class KandinskyImageSROutLayer(nn.Module):
         self.norm = nn.LayerNorm(model_dim, elementwise_affine=False)
         self.out_layer = nn.Linear(model_dim, math.prod(patch_size) * visual_dim, bias=True)
 
-    def forward(self, visual_embed: Tensor, time_embed: Tensor) -> Tensor:
+    def forward(self, visual_embed: Tensor, time_embed: Tensor, dtype: torch.dtype) -> Tensor:
         shift, scale = torch.chunk(self.modulation(time_embed).unsqueeze(dim=1), 2, dim=-1)
 
         visual_embed = (
             self.norm(visual_embed.float()) * (scale.float()[:, None, None] + 1.0) + shift.float()[:, None, None]
-        ).type_as(visual_embed)
+        ).to(dtype)
 
         hidden_states = self.out_layer(visual_embed)
 
@@ -221,23 +299,21 @@ class KandinskyImageSRTransformerBlock(nn.Module):
     text conditioning at every supported timestep.
     """
 
-    def __init__(self, model_dim: int, ff_dim: int, head_dim: int, num_timesteps: int):
+    def __init__(self, model_dim: int, ff_dim: int, head_dim: int, num_timesteps: int, flash_heads: int | None = None):
         super().__init__()
         self.self_attention_norm = nn.LayerNorm(model_dim, elementwise_affine=False)
-        self.self_attention = KandinskyImageSRAttention(model_dim, head_dim)
+        self.self_attention = KandinskyImageSRAttention(model_dim, head_dim, flash_heads)
         self.feed_forward_norm = nn.LayerNorm(model_dim, elementwise_affine=False)
         self.feed_forward = KandinskyImageSRFeedForward(model_dim, ff_dim)
         self.register_buffer("visual_modulation_table", torch.zeros(num_timesteps, 6 * model_dim))
         self.register_buffer("xattn_bias_table", torch.zeros(num_timesteps, model_dim))
 
-    def forward(self, visual_embed: Tensor, rope: Tensor, timestep_indices: Tensor) -> Tensor:
+    def forward(self, visual_embed: Tensor, rope: Tensor, timestep_indices: Tensor, dtype: torch.dtype) -> Tensor:
         modulation = self.visual_modulation_table.index_select(0, timestep_indices).unsqueeze(1)
         self_attn_params, ff_params = modulation.chunk(2, dim=-1)
 
         shift, scale, gate = torch.chunk(self_attn_params, 3, dim=-1)
-        visual_out = (self.self_attention_norm(visual_embed.float()) * (scale.float() + 1.0) + shift.float()).type_as(
-            visual_embed
-        )
+        visual_out = (self.self_attention_norm(visual_embed.float()) * (scale.float() + 1.0) + shift.float()).to(dtype)
         visual_out = self.self_attention(visual_out, rotary_emb=rope)
         visual_embed = (visual_embed.float() + gate.float() * visual_out.float()).type_as(visual_embed)
 
@@ -245,11 +321,13 @@ class KandinskyImageSRTransformerBlock(nn.Module):
         visual_embed = (visual_embed.float() + xattn_bias.float()).type_as(visual_embed)
 
         shift, scale, gate = torch.chunk(ff_params, 3, dim=-1)
-        visual_out = (self.feed_forward_norm(visual_embed.float()) * (scale.float() + 1.0) + shift.float()).type_as(
-            visual_embed
-        )
-        visual_out = self.feed_forward(visual_out)
-        return (visual_embed.float() + gate.float() * visual_out.float()).type_as(visual_embed)
+        # Bound the feed-forward activations on large Flash grids.
+        outputs = []
+        for chunk in visual_embed.split(32768, dim=1):
+            visual_out = (self.feed_forward_norm(chunk.float()) * (scale.float() + 1.0) + shift.float()).to(dtype)
+            visual_out = self.feed_forward(visual_out)
+            outputs.append((chunk.float() + gate.float() * visual_out.float()).type_as(chunk))
+        return torch.cat(outputs, dim=1) if len(outputs) > 1 else outputs[0]
 
 
 class KandinskyImageSRTransformer3DModel(ModelMixin, ConfigMixin, FromOriginalModelMixin, AttentionMixin):
@@ -282,6 +360,9 @@ class KandinskyImageSRTransformer3DModel(ModelMixin, ConfigMixin, FromOriginalMo
             Flow timesteps in `(0, 1)` with a precomputed table row.
         baked_latent_size (`int`, defaults to `128`):
             Latent tile size the tables were computed for. The pipeline uses it to choose its tile size.
+        flash_layout (`list[list[int]]`, *optional*):
+            Pairs of attention head count and feed-forward width for the 47 blocks of ImageSR Flash. When omitted, all
+            blocks use full attention and the same feed-forward width.
     """
 
     _supports_gradient_checkpointing = True
@@ -329,19 +410,26 @@ class KandinskyImageSRTransformer3DModel(ModelMixin, ConfigMixin, FromOriginalMo
             0.38,
         ),
         baked_latent_size: int = 128,
+        flash_layout: list[list[int]] | None = None,
     ) -> None:
         super().__init__()
         head_dim = sum(axes_dims)
         num_timesteps = len(baked_timesteps)
 
         self.visual_embeddings = KandinskyImageSRVisualEmbeddings(in_visual_dim, model_dim, patch_size)
-        self.visual_rope_embeddings = KandinskyImageSRRoPE3D(axes_dims)
-        self.visual_transformer_blocks = nn.ModuleList(
-            [
-                KandinskyImageSRTransformerBlock(model_dim, ff_dim, head_dim, num_timesteps)
-                for _ in range(num_visual_blocks)
-            ]
-        )
+        self.visual_rope_embeddings = KandinskyImageSRRoPE3D(axes_dims, dynamic=flash_layout is not None)
+        if flash_layout is not None:
+            if len(flash_layout) != num_visual_blocks or num_visual_blocks != 47:
+                raise ValueError("ImageSR Flash requires 47 layout entries and 47 visual blocks.")
+            self.bridge = nn.Linear(model_dim, model_dim, bias=False)
+            self.register_buffer("bridge_bias", torch.zeros(model_dim))
+
+        self.visual_transformer_blocks = nn.ModuleList()
+        for index in range(num_visual_blocks):
+            heads, width = flash_layout[index] if flash_layout is not None else (None, ff_dim)
+            self.visual_transformer_blocks.append(
+                KandinskyImageSRTransformerBlock(model_dim, width, head_dim, num_timesteps, heads)
+            )
         self.out_layer = KandinskyImageSROutLayer(model_dim, time_dim, out_visual_dim, patch_size)
         self.register_buffer("time_embed_table", torch.zeros(num_timesteps, time_dim))
 
@@ -356,7 +444,7 @@ class KandinskyImageSRTransformer3DModel(ModelMixin, ConfigMixin, FromOriginalMo
         r"""
         Args:
             hidden_states (`torch.Tensor` of shape `(batch_size, num_frames, height, width, in_visual_dim)`):
-                The low-quality image latent.
+                The low-quality image latent. ImageSR Flash requires exactly one frame per image (`num_frames=1`).
             timestep (`torch.Tensor` of shape `(batch_size,)`):
                 Flow timestep scaled to `[0, 1000]`. Each value selects the closest entry of `baked_timesteps`; the
                 caller is responsible for passing one of those values.
@@ -367,6 +455,9 @@ class KandinskyImageSRTransformer3DModel(ModelMixin, ConfigMixin, FromOriginalMo
             [`~models.modeling_outputs.Transformer2DModelOutput`] or `tuple`:
                 The predicted flow velocity; a one-element tuple when `return_dict=False`.
         """
+        if self.config.flash_layout is not None and hidden_states.shape[1] != 1:
+            raise ValueError(f"ImageSR Flash requires exactly one frame per image, got {hidden_states.shape[1]}.")
+
         baked_timesteps = torch.tensor(self.config.baked_timesteps, device=timestep.device, dtype=torch.float32)
         timestep_indices = (timestep.float()[:, None] / 1000.0 - baked_timesteps[None]).abs().argmin(dim=1)
         time_embed = self.time_embed_table.index_select(0, timestep_indices)
@@ -376,16 +467,26 @@ class KandinskyImageSRTransformer3DModel(ModelMixin, ConfigMixin, FromOriginalMo
         rope_positions = [torch.arange(size, device=hidden_states.device) for size in visual_shape[1:]]
         visual_rope = self.visual_rope_embeddings(visual_shape, rope_positions)
         visual_embed = visual_embed.flatten(1, 3)
-        visual_rope = visual_rope.flatten(1, 3)
+        dtype = visual_embed.dtype
+        if self.config.flash_layout is not None:
+            # Keep the spatial axes for neighborhood attention and accumulate residuals in full precision.
+            visual_rope = visual_rope.squeeze(1)
+            visual_embed = visual_embed.float()
+        else:
+            visual_rope = visual_rope.flatten(1, 3)
 
-        for block in self.visual_transformer_blocks:
+        for index, block in enumerate(self.visual_transformer_blocks):
+            if self.config.flash_layout is not None and index == 35:
+                visual_embed = visual_embed + self.bridge(visual_embed.to(dtype)).float() + self.bridge_bias
             if torch.is_grad_enabled() and self.gradient_checkpointing:
-                visual_embed = self._gradient_checkpointing_func(block, visual_embed, visual_rope, timestep_indices)
+                visual_embed = self._gradient_checkpointing_func(
+                    block, visual_embed, visual_rope, timestep_indices, dtype
+                )
             else:
-                visual_embed = block(visual_embed, visual_rope, timestep_indices)
+                visual_embed = block(visual_embed, visual_rope, timestep_indices, dtype)
 
         visual_embed = visual_embed.reshape(*visual_shape, -1)
-        output = self.out_layer(visual_embed, time_embed)
+        output = self.out_layer(visual_embed, time_embed, dtype)
 
         if not return_dict:
             return (output,)

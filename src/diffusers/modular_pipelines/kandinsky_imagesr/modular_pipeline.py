@@ -12,11 +12,42 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from ...configuration_utils import FrozenDict
+from ...image_processor import VaeImageProcessor
+from ...models import AutoencoderKL
 from ...utils import logging
-from ..modular_pipeline import ModularPipeline
+from ..modular_pipeline import ModularPipeline, ModularPipelineBlocks
+from ..modular_pipeline_utils import ComponentSpec, ConfigSpec
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
+
+
+class KandinskyImageSRVaeStep(ModularPipelineBlocks):
+    default_wavelet_correction = False
+
+    @property
+    def expected_components(self) -> list[ComponentSpec]:
+        return [
+            ComponentSpec("vae", AutoencoderKL),
+            ComponentSpec(
+                "image_processor",
+                VaeImageProcessor,
+                # Images keep their exact size and stay in [0, 1]; the pipeline pads and normalizes the tiles itself.
+                config=FrozenDict({"do_resize": False, "do_normalize": False, "do_convert_rgb": True}),
+                default_creation_method="from_config",
+            ),
+        ]
+
+    @property
+    def expected_configs(self) -> list[ConfigSpec]:
+        return [
+            ConfigSpec(
+                "wavelet_correction",
+                default=self.default_wavelet_correction,
+                description="Match low-frequency colors to the input image after decoding.",
+            )
+        ]
 
 
 class KandinskyImageSRModularPipeline(ModularPipeline):
@@ -36,8 +67,15 @@ class KandinskyImageSRModularPipeline(ModularPipeline):
 
     @property
     def tile_size(self):
-        # Output tile side in pixels: the latent size the transformer tables were computed for.
-        tile_size = 1024
         if getattr(self, "transformer", None) is not None:
-            tile_size = self.transformer.config.baked_latent_size * self.vae_scale_factor
-        return tile_size
+            return self.transformer.config.baked_latent_size * self.vae_scale_factor
+        # A standalone encoder only loads the VAE, whose sample size is the output tile size in pixels.
+        if getattr(self, "vae", None) is not None:
+            return self.vae.config.sample_size
+        return 1024
+
+
+class KandinskyImageSRFlashModularPipeline(KandinskyImageSRModularPipeline):
+    """Modular pipeline for Kandinsky ImageSR 2.0 Flash with a shared latent grid per image."""
+
+    default_blocks_name = "KandinskyImageSRFlashBlocks"

@@ -12,17 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import math
-
 import torch
+import torch.nn.functional as F
 
-from ...configuration_utils import FrozenDict
-from ...image_processor import VaeImageProcessor
 from ...models import AutoencoderKL
 from ...utils import logging
-from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
-from .modular_pipeline import KandinskyImageSRModularPipeline
+from ..modular_pipeline import PipelineState
+from ..modular_pipeline_utils import InputParam, OutputParam
+from .modular_pipeline import (
+    KandinskyImageSRFlashModularPipeline,
+    KandinskyImageSRModularPipeline,
+    KandinskyImageSRVaeStep,
+)
+from .tiling import apply_vae_tiles, boundary_aware_window
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -34,24 +36,22 @@ def decode_latents(vae: AutoencoderKL, latents: torch.Tensor) -> torch.Tensor:
     return (image.float().clamp(-1.0, 1.0) + 1.0) * 0.5
 
 
-def boundary_aware_window(
-    height: int, width: int, top: bool, bottom: bool, left: bool, right: bool, device: torch.device
-) -> torch.Tensor:
-    """2D Hann window whose halves facing an image border are flat, so border pixels keep their full weight."""
-    window_y = 0.5 - 0.5 * torch.cos(2 * math.pi * torch.arange(height, device=device) / height)
-    window_x = 0.5 - 0.5 * torch.cos(2 * math.pi * torch.arange(width, device=device) / width)
-    if top:
-        window_y[: height // 2] = 1.0
-    if bottom:
-        window_y[height // 2 :] = 1.0
-    if left:
-        window_x[: width // 2] = 1.0
-    if right:
-        window_x[width // 2 :] = 1.0
-    return window_y[:, None] * window_x[None, :]
+def apply_wavelet_correction(image: torch.Tensor, reference: torch.Tensor) -> torch.Tensor:
+    """Restore low-frequency colors from the input while preserving fine details from the decoder."""
+    reference = reference.to(image)
+    if reference.shape[-2:] != image.shape[-2:]:
+        reference = F.interpolate(reference, size=image.shape[-2:], mode="bicubic", align_corners=False).clamp_(0, 1)
+
+    # Five levels of the undecimated binomial filter isolate the low-frequency difference in each RGB channel.
+    kernel = image.new_tensor([0.25, 0.5, 0.25])
+    kernel = torch.outer(kernel, kernel)[None, None].repeat(3, 1, 1, 1)
+    delta = reference - image
+    for dilation in (1, 2, 4, 8, 16):
+        delta = F.conv2d(F.pad(delta, (dilation,) * 4, mode="replicate"), kernel, dilation=dilation, groups=3)
+    return (image + delta).clamp_(0, 1)
 
 
-class KandinskyImageSRDecodeStep(ModularPipelineBlocks):
+class KandinskyImageSRDecodeStep(KandinskyImageSRVaeStep):
     model_name = "kandinsky-imagesr"
 
     @property
@@ -60,18 +60,6 @@ class KandinskyImageSRDecodeStep(ModularPipelineBlocks):
             "Decode step that decodes every tile, blends the tiles back with boundary-aware Hann windows and crops "
             "each image to its upscaled size."
         )
-
-    @property
-    def expected_components(self) -> list[ComponentSpec]:
-        return [
-            ComponentSpec("vae", AutoencoderKL),
-            ComponentSpec(
-                "image_processor",
-                VaeImageProcessor,
-                config=FrozenDict({"do_resize": False, "do_normalize": False, "do_convert_rgb": True}),
-                default_creation_method="from_config",
-            ),
-        ]
 
     @property
     def inputs(self) -> list[InputParam]:
@@ -100,6 +88,11 @@ class KandinskyImageSRDecodeStep(ModularPipelineBlocks):
                 default=4,
                 description="Output scale: `1` enhances the image at its original resolution, `2` and `4` upscale it.",
             ),
+            InputParam(
+                "reference_images",
+                type_hint=list[torch.Tensor],
+                description="RGB images from the VAE encoder, required when wavelet correction is enabled.",
+            ),
             InputParam.template("output_type"),
         ]
 
@@ -108,16 +101,27 @@ class KandinskyImageSRDecodeStep(ModularPipelineBlocks):
         return [OutputParam.template("images", description="The super-resolved images.")]
 
     @staticmethod
-    def check_inputs(block_state):
-        if block_state.output_type not in ("pil", "np", "pt"):
-            raise ValueError(f"`output_type` must be 'pil', 'np' or 'pt' but is {block_state.output_type!r}.")
-        if block_state.output_type != "pil" and len(set(block_state.image_sizes)) > 1:
+    def check_inputs(output_type, image_sizes):
+        if output_type not in ("pil", "np", "pt"):
+            raise ValueError(f"`output_type` must be 'pil', 'np' or 'pt' but is {output_type!r}.")
+        if output_type != "pil" and len(set(image_sizes)) > 1:
             raise ValueError("Images of different sizes can only be returned with `output_type='pil'`.")
+
+    @staticmethod
+    def postprocess(image_processor, outputs, output_type, reference_images, wavelet_correction):
+        if wavelet_correction:
+            if reference_images is None or len(reference_images) != len(outputs):
+                raise ValueError("Wavelet correction requires one entry in `reference_images` per output image.")
+            outputs = [apply_wavelet_correction(image, ref) for image, ref in zip(outputs, reference_images)]
+
+        if output_type == "pil":
+            return [image_processor.postprocess(output, output_type="pil")[0] for output in outputs]
+        return image_processor.postprocess(torch.cat(outputs), output_type=output_type)
 
     @torch.no_grad()
     def __call__(self, components: KandinskyImageSRModularPipeline, state: PipelineState) -> PipelineState:
         block_state = self.get_block_state(state)
-        self.check_inputs(block_state)
+        self.check_inputs(block_state.output_type, block_state.image_sizes)
 
         upscale_factor = block_state.upscale_factor
         device = components._execution_device
@@ -148,14 +152,78 @@ class KandinskyImageSRDecodeStep(ModularPipelineBlocks):
             image = image_acc / weight_acc.clamp_min(1e-6)
             outputs.append(image[:, :, : height * upscale_factor, : width * upscale_factor])
 
-        if block_state.output_type == "pil":
-            block_state.images = [
-                components.image_processor.postprocess(output, output_type="pil")[0] for output in outputs
-            ]
-        else:
-            block_state.images = components.image_processor.postprocess(
-                torch.cat(outputs), output_type=block_state.output_type
-            )
+        block_state.images = self.postprocess(
+            components.image_processor,
+            outputs,
+            block_state.output_type,
+            reference_images=block_state.reference_images,
+            wavelet_correction=components.config.wavelet_correction,
+        )
+        self.set_block_state(state, block_state)
+        return components, state
 
+
+class KandinskyImageSRFlashDecodeStep(KandinskyImageSRDecodeStep):
+    model_name = "kandinsky-imagesr-flash"
+    default_wavelet_correction = True
+
+    @property
+    def description(self):
+        return "Decode the shared latent grid in overlapping tiles and crop each image to its output size."
+
+    @property
+    def inputs(self):
+        return [
+            InputParam(
+                "latents",
+                required=True,
+                type_hint=list[torch.Tensor],
+                description="One corrected latent grid per image.",
+            ),
+            InputParam(
+                "tile_positions",
+                required=True,
+                type_hint=list[list[tuple[int, int, int, int]]],
+                description="VAE tile bounds from the encoder.",
+            ),
+            InputParam(
+                "output_sizes",
+                required=True,
+                type_hint=list[tuple[int, int]],
+                description="Output height and width of each image before padding.",
+            ),
+            InputParam(
+                "reference_images",
+                type_hint=list[torch.Tensor],
+                description="RGB images from the VAE encoder, required when wavelet correction is enabled.",
+            ),
+            InputParam.template("output_type"),
+        ]
+
+    @torch.no_grad()
+    def __call__(self, components: KandinskyImageSRFlashModularPipeline, state: PipelineState) -> PipelineState:
+        block_state = self.get_block_state(state)
+        self.check_inputs(block_state.output_type, block_state.output_sizes)
+
+        outputs = []
+        for latent, positions, (height, width) in zip(
+            block_state.latents, block_state.tile_positions, block_state.output_sizes
+        ):
+            dtype = components.vae.dtype
+            with torch.autocast(
+                components._execution_device.type, dtype=dtype, enabled=dtype in (torch.float16, torch.bfloat16)
+            ):
+                decoded = apply_vae_tiles(
+                    components.vae, decode_latents, latent, positions, components.vae_scale_factor, 1
+                )
+            outputs.append(decoded[..., :height, :width])
+
+        block_state.images = self.postprocess(
+            components.image_processor,
+            outputs,
+            block_state.output_type,
+            reference_images=block_state.reference_images,
+            wavelet_correction=components.config.wavelet_correction,
+        )
         self.set_block_state(state, block_state)
         return components, state

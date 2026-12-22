@@ -19,7 +19,7 @@ from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
-from .modular_pipeline import KandinskyImageSRModularPipeline
+from .modular_pipeline import KandinskyImageSRFlashModularPipeline, KandinskyImageSRModularPipeline
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -37,7 +37,7 @@ class KandinskyImageSRDenoiseStep(ModularPipelineBlocks):
 
     @property
     def description(self) -> str:
-        return "Denoise step that corrects every tile latent with a single flow step from timestep `t` to 0."
+        return "Denoise step that corrects each latent with a single flow step from timestep `t` to 0."
 
     @property
     def expected_components(self) -> list[ComponentSpec]:
@@ -53,7 +53,7 @@ class KandinskyImageSRDenoiseStep(ModularPipelineBlocks):
                 "image_latents",
                 required=True,
                 type_hint=list[torch.Tensor],
-                description="Scaled VAE latents of the tiles of every image, from the VAE encoder step.",
+                description="Scaled VAE latents from the encoder, one tensor per image.",
             ),
             InputParam(
                 "upscale_factor",
@@ -82,7 +82,7 @@ class KandinskyImageSRDenoiseStep(ModularPipelineBlocks):
             OutputParam.template(
                 "latents",
                 type_hint=list[torch.Tensor],
-                description="Corrected latents of the tiles of every image, in the layout of `image_latents`.",
+                description="Corrected latents in the layout of `image_latents`.",
             )
         ]
 
@@ -129,3 +129,15 @@ class KandinskyImageSRDenoiseStep(ModularPipelineBlocks):
 
         self.set_block_state(state, block_state)
         return components, state
+
+
+class KandinskyImageSRFlashDenoiseStep(KandinskyImageSRDenoiseStep):
+    model_name = "kandinsky-imagesr-flash"
+
+    @torch.no_grad()
+    def __call__(self, components: KandinskyImageSRFlashModularPipeline, state: PipelineState) -> PipelineState:
+        dtype = components.transformer.dtype
+        with torch.autocast(
+            components._execution_device.type, dtype=dtype, enabled=dtype in (torch.float16, torch.bfloat16)
+        ):
+            return super().__call__(components, state)

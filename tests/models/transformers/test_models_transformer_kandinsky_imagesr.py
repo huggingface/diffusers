@@ -84,6 +84,29 @@ class KandinskyImageSRTransformerTesterConfig(BaseModelTesterConfig):
 
 
 class TestKandinskyImageSRTransformerModel(KandinskyImageSRTransformerTesterConfig, ModelTesterMixin):
+    @torch.no_grad()
+    def test_flash_shifted_neighborhood(self):
+        config = self.get_init_dict()
+        config.update(num_visual_blocks=47, flash_layout=[[1, 16]] * 47)
+        model = self.model_class(**config).to(torch_device).eval()
+        attention = model.visual_transformer_blocks[0].self_attention
+        # Zero queries and keys give the mean of the values in each shifted 31 x 31 window.
+        attention.qkv.weight.zero_()
+        attention.qkv.bias.zero_()
+        attention.qkv.weight[-1, 0] = 1
+        attention.out_layer.weight.zero_()
+        attention.out_layer.weight[0, -1] = 1
+        attention.out_layer.bias.zero_()
+        inputs = torch.zeros(1, 33, 35, 16, device=torch_device)
+        inputs[0, :, :, 0] = torch.arange(33 * 35, device=torch_device).view(33, 35)
+        positions = [torch.arange(size, device=torch_device) for size in (1, 33, 35)]
+        rope = model.visual_rope_embeddings((1, 1, 33, 35), positions).squeeze(1)
+        output = attention(inputs.flatten(1, 2), rope).view_as(inputs)
+        for row, col in [(0, 0), (16, 17), (32, 34)]:
+            top, left = min(max(row - 15, 0), 2), min(max(col - 15, 0), 4)
+            expected = inputs[0, top : top + 31, left : left + 31, 0].mean()
+            torch.testing.assert_close(output[0, row, col, 0], expected, rtol=1e-5, atol=1e-5)
+
     def test_timestep_selects_baked_row(self):
         model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
         num_timesteps, time_dim = model.time_embed_table.shape

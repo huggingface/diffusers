@@ -16,6 +16,12 @@ The text-free Kandinsky 5 transformer used by [`KandinskyImageSRModularPipeline`
 single flow step. The time embedding, the block modulation and the zero-text cross-attention are stored as tables
 for the supported timesteps.
 
+[`KandinskyImageSRFlashModularPipeline`] uses the same class. The Flash checkpoint sets `flash_layout` to the
+attention head count and feed-forward width of each of its 47 blocks. It uses a single QKV projection per block,
+a residual bridge before block 36 and sliding 31 × 31 attention windows. Flash accepts one frame per image
+(`num_frames=1`). At image edges, windows shift inward to keep the same number of keys.
+See [Flash](../pipelines/kandinsky_imagesr#flash) for the optional NATTEN processor.
+
 ```python
 import torch
 from diffusers import KandinskyImageSRTransformer3DModel
