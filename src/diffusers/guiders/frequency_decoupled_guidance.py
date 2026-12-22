@@ -50,13 +50,17 @@ def project(v0: torch.Tensor, v1: torch.Tensor, upcast_to_double: bool = True) -
     all_dims_but_first = list(range(1, len(v0.shape)))
     if upcast_to_double:
         dtype = v0.dtype
-        v0, v1 = v0.double(), v1.double()
+        device = v0.device
+        if v0.device.type in {"mps", "npu"}:
+            v0, v1 = v0.cpu().double(), v1.cpu().double()
+        else:
+            v0, v1 = v0.double(), v1.double()
     v1 = torch.nn.functional.normalize(v1, dim=all_dims_but_first)
     v0_parallel = (v0 * v1).sum(dim=all_dims_but_first, keepdim=True) * v1
     v0_orthogonal = v0 - v0_parallel
     if upcast_to_double:
-        v0_parallel = v0_parallel.to(dtype)
-        v0_orthogonal = v0_orthogonal.to(dtype)
+        v0_parallel = v0_parallel.to(device=device, dtype=dtype)
+        v0_orthogonal = v0_orthogonal.to(device=device, dtype=dtype)
     return v0_parallel, v0_orthogonal
 
 
