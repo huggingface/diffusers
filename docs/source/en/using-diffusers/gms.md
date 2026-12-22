@@ -60,10 +60,14 @@ locally before uploading:
 diffusers serve black-forest-labs/FLUX.2-klein-4B --manifest gms.json
 ```
 
-`serve` checks the manifest against the pipeline at startup and logs a warning for each thing the pipeline can't
-serve. A parameter or optional input it doesn't take is disabled, and a task is not hosted when the pipeline lacks one
-of its required inputs or can't produce its outputs. The server refuses to start only when no task is left. Once it
-loads without warnings, upload it to the root of the model repository:
+At startup, `serve` compares the manifest with the pipeline and logs a warning for every entry the pipeline cannot
+serve:
+
+- A parameter or optional input the pipeline does not take is disabled. Requests that set it are rejected.
+- A task is not hosted if the pipeline lacks one of its required inputs or cannot produce its outputs.
+
+If no task can be hosted, the server exits. Fix the manifest until the server starts without warnings, then upload
+it to the root of the model repository:
 
 ```bash
 hf upload black-forest-labs/FLUX.2-klein-4B gms.json gms.json
