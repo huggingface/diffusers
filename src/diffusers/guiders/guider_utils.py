@@ -103,6 +103,13 @@ class BaseGuidance(ConfigMixin, PushToHubMixin):
         self._timestep = timestep
         self._count_prepared = 0
 
+    def reset_state(self) -> None:
+        """Reset per-inference step state so the guider can be reused across calls."""
+        self._step = None
+        self._num_inference_steps = None
+        self._timestep = None
+        self._count_prepared = 0
+
     def get_state(self) -> dict[str, Any]:
         """
         Returns the current state of the guidance technique as a dictionary. The state variables will be included in

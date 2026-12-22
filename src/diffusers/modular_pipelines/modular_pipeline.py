@@ -30,6 +30,7 @@ from tqdm.auto import tqdm
 from typing_extensions import Self
 
 from ..configuration_utils import ConfigMixin, FrozenDict
+from ..guiders.guider_utils import BaseGuidance
 from ..models.auto_model import AutoModel
 from ..models.modeling_utils import ModelMixin
 from ..pipelines.pipeline_loading_utils import (
@@ -3025,6 +3026,11 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         # Warn about unexpected inputs
         if len(passed_kwargs) > 0:
             warnings.warn(f"Unexpected input '{passed_kwargs.keys()}' provided. This input will be ignored.")
+        # Reset per-run guider state so a previously used guider starts fresh before encoding.
+        for component in self.components.values():
+            if isinstance(component, BaseGuidance):
+                component.reset_state()
+
         # Run the pipeline
         with torch.no_grad():
             try:
@@ -3034,11 +3040,13 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
                 logger.error(error_msg)
                 raise
             finally:
-                # Cache hooks (FirstBlockCache, MagCache, ...) keep state across a run. Clear it so the next call
-                # starts fresh, as `maybe_free_model_hooks` does for standard pipelines.
+                # Cache hooks (FirstBlockCache, MagCache, ...) and guiders keep state across a run. Clear it so the
+                # next call starts fresh, as `maybe_free_model_hooks` does for standard pipelines.
                 for component in self.components.values():
                     if hasattr(component, "_reset_stateful_cache"):
                         component._reset_stateful_cache()
+                    if isinstance(component, BaseGuidance):
+                        component.reset_state()
 
         if output is None:
             return state

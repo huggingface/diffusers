@@ -51,6 +51,7 @@ from typing_extensions import Self
 from .. import __version__
 from ..configuration_utils import ConfigMixin
 from ..dependency_versions_table import deps
+from ..guiders.guider_utils import BaseGuidance
 from ..models import AutoencoderKL
 from ..models.attention_processor import XFORMERS_DEPRECATION_MESSAGE, FusedAttnProcessor2_0
 from ..models.modeling_utils import _LOW_CPU_MEM_USAGE_DEFAULT, ModelMixin
@@ -1263,6 +1264,8 @@ class DiffusionPipeline(ConfigMixin, PushToHubMixin):
         for component in self.components.values():
             if hasattr(component, "_reset_stateful_cache"):
                 component._reset_stateful_cache()
+            if isinstance(component, BaseGuidance):
+                component.reset_state()
 
         if not hasattr(self, "_all_hooks") or len(self._all_hooks) == 0:
             # `enable_model_cpu_offload` has not be called, so silently do nothing

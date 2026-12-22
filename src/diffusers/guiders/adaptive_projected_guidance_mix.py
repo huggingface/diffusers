@@ -88,6 +88,10 @@ class AdaptiveProjectedMixGuidance(BaseGuidance):
         self.use_original_formulation = use_original_formulation
         self.momentum_buffer = None
 
+    def reset_state(self) -> None:
+        super().reset_state()
+        self.momentum_buffer = None
+
     def prepare_inputs(self, data: dict[str, tuple[torch.Tensor, torch.Tensor]]) -> list["BlockState"]:
         if self._step == 0:
             if self.adaptive_projected_guidance_momentum is not None:
