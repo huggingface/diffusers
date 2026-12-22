@@ -22,7 +22,7 @@ from ...schedulers import FlowMatchEulerDiscreteScheduler
 from ...utils import deprecate, logging
 from ...utils.torch_utils import randn_tensor
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam, repeat_tensor_to_batch_size
 from .modular_pipeline import Flux2ModularPipeline
 
 
@@ -538,7 +538,6 @@ class Flux2PrepareImageLatentsStep(ModularPipelineBlocks):
             return components, state
 
         device = components._execution_device
-        batch_size = block_state.batch_size * block_state.num_images_per_prompt
 
         # `image_latents` has one list of latents per item: 1 item (shared by all prompts) or
         # `batch_size` items (one per prompt). A flat list of tensors is the deprecated form: it is read as one item.
@@ -569,22 +568,19 @@ class Flux2PrepareImageLatentsStep(ModularPipelineBlocks):
         image_latents = torch.stack(item_latents, dim=0)
         image_latent_ids = torch.cat(item_latent_ids, dim=0)
 
-        # same rule as any precomputed input: batch 1 is shared, batch `batch_size` is one per prompt
-        if image_latents.shape[0] == 1:
-            repeat_by = batch_size
-        elif image_latents.shape[0] == block_state.batch_size:
-            repeat_by = block_state.num_images_per_prompt
-        else:
-            # e.g. two sets of reference images for one prompt
-            expected = "1 item (shared by all prompts)"
-            if block_state.batch_size > 1:
-                expected += f" or {block_state.batch_size} items (one per prompt)"
-            raise ValueError(
-                f"The reference images have {image_latents.shape[0]} items, but the call has "
-                f"{block_state.batch_size} prompt(s). Pass {expected}."
-            )
-        image_latents = image_latents.repeat_interleave(repeat_by, dim=0)
-        image_latent_ids = image_latent_ids.repeat_interleave(repeat_by, dim=0)
+        # 1 item is shared by all prompts, otherwise there is one item per prompt
+        image_latents = repeat_tensor_to_batch_size(
+            input_name="image_latents",
+            input_tensor=image_latents,
+            num_images_per_prompt=block_state.num_images_per_prompt,
+            batch_size=block_state.batch_size,
+        )
+        image_latent_ids = repeat_tensor_to_batch_size(
+            input_name="image_latent_ids",
+            input_tensor=image_latent_ids,
+            num_images_per_prompt=block_state.num_images_per_prompt,
+            batch_size=block_state.batch_size,
+        )
         image_latent_ids = image_latent_ids.to(device)
 
         block_state.image_latents = image_latents
