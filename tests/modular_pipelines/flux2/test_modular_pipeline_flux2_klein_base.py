@@ -18,7 +18,9 @@ import random
 import numpy as np
 import PIL
 import pytest
+import torch
 
+from diffusers import ClassifierFreeGuidance
 from diffusers.modular_pipelines import (
     Flux2KleinBaseAutoBlocks,
     Flux2KleinBaseModularPipeline,
@@ -74,7 +76,17 @@ class Flux2KleinBaseModularPipelineTesterConfig(BaseModularPipelineTesterConfig)
 
 
 class TestFlux2KleinBaseModularPipelineFast(Flux2KleinBaseModularPipelineTesterConfig, ModularPipelineTesterMixin):
-    pass
+    def test_reuse_after_guidance_cutoff(self):
+        pipe = self.get_pipeline().to(torch_device)
+        pipe.update_components(guider=ClassifierFreeGuidance(guidance_scale=5.0, stop=0.5))
+
+        def generate():
+            inputs = self.get_dummy_inputs()
+            inputs["num_inference_steps"] = 4
+            return pipe(**inputs, output=self.output_name)
+
+        first = generate()
+        torch.testing.assert_close(generate(), first)
 
 
 class TestFlux2KleinBaseModularPipelineLoading(Flux2KleinBaseModularPipelineTesterConfig, ModularLoadingTesterMixin):

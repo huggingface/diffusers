@@ -17,11 +17,14 @@ import random
 from typing import Any, Dict
 
 import numpy as np
+import pytest
 import torch
 from PIL import Image
 
 from diffusers import ClassifierFreeGuidance, StableDiffusionXLAutoBlocks, StableDiffusionXLModularPipeline
+from diffusers.guiders import AdaptiveProjectedGuidance
 from diffusers.loaders import ModularIPAdapterMixin
+from diffusers.modular_pipelines import PipelineState
 
 from ...models.unets.test_models_unet_2d_condition import create_ip_adapter_state_dict
 from ...testing_utils import enable_full_determinism, floats_tensor, is_ip_adapter, torch_device
@@ -385,7 +388,22 @@ class TestSDXLModularPipelineControlNet(SDXLModularPipelineTesterConfig, SDXLMod
 
 
 class TestSDXLModularPipelineGuider(SDXLModularPipelineTesterConfig, ModularGuiderTesterMixin):
-    pass
+    @pytest.mark.parametrize("guider_cls", [ClassifierFreeGuidance, AdaptiveProjectedGuidance])
+    def test_reuse_after_guidance_cutoff(self, guider_cls):
+        pipe = self.get_pipeline().to(torch_device)
+        pipe.update_components(guider=guider_cls(guidance_scale=5.0, stop=0.5))
+
+        def generate(use_state=False):
+            inputs = self.get_dummy_inputs()
+            inputs["num_inference_steps"] = 4
+            inputs["negative_prompt"] = "blur"
+            if use_state:
+                inputs["state"] = PipelineState(values={"prompt": inputs.pop("prompt")})
+            return pipe(**inputs, output=self.output_name)
+
+        first = generate()
+        torch.testing.assert_close(generate(), first)
+        torch.testing.assert_close(generate(use_state=True), first)
 
 
 class TestSDXLModularPipelineLoading(SDXLModularPipelineTesterConfig, ModularLoadingTesterMixin):
