@@ -251,6 +251,48 @@ class TestCustomModelSavePretrained:
         assert loaded_pipe.vae is not None
 
 
+CUSTOM_BLOCKS_CODE = """
+from diffusers.modular_pipelines import InputParam, ModularPipelineBlocks, OutputParam, SequentialPipelineBlocks
+
+
+class DummyTextEncoderStep(ModularPipelineBlocks):
+    @property
+    def inputs(self):
+        return [InputParam("prompt", type_hint=str, required=True)]
+
+    @property
+    def intermediate_outputs(self):
+        return [OutputParam("prompt_embeds", type_hint=str)]
+
+    def __call__(self, components, state):
+        block_state = self.get_block_state(state)
+        block_state.prompt_embeds = block_state.prompt
+        self.set_block_state(state, block_state)
+        return components, state
+
+
+class DummyDecodeStep(ModularPipelineBlocks):
+    @property
+    def inputs(self):
+        return [InputParam("prompt_embeds", type_hint=str, required=True)]
+
+    @property
+    def intermediate_outputs(self):
+        return [OutputParam("images", type_hint=str)]
+
+    def __call__(self, components, state):
+        block_state = self.get_block_state(state)
+        block_state.images = block_state.prompt_embeds
+        self.set_block_state(state, block_state)
+        return components, state
+
+
+class DummyCustomBlocks(SequentialPipelineBlocks):
+    block_classes = [DummyTextEncoderStep, DummyDecodeStep]
+    block_names = ["text_encoder", "decode"]
+"""
+
+
 class TestModularPipelineStageAndWorkflow:
     """Test that a pipeline created with `stage` or `workflow` can be saved and loaded again."""
 
@@ -311,6 +353,36 @@ class TestModularPipelineStageAndWorkflow:
 
         loaded_pipe = ModularPipeline.from_pretrained(save_dir, workflow="text2image")
         assert loaded_pipe.config["_workflow"] == "text2image"
+
+    def test_save_load_stage_custom_blocks(self, tmp_path):
+        # custom blocks are loaded from the code in the repo, not rebuilt from `_blocks_class_name`
+        repo = str(tmp_path / "repo")
+        os.makedirs(repo)
+        with open(os.path.join(repo, "block.py"), "w") as f:
+            f.write(CUSTOM_BLOCKS_CODE)
+        with open(os.path.join(repo, "modular_config.json"), "w") as f:
+            json.dump({"auto_map": {"ModularPipelineBlocks": "block.DummyCustomBlocks"}}, f)
+        with open(os.path.join(repo, "modular_model_index.json"), "w") as f:
+            json.dump({"_class_name": "ModularPipeline", "_blocks_class_name": "DummyCustomBlocks"}, f)
+
+        stage_pipe = ModularPipeline.from_pretrained(repo, trust_remote_code=True, stage="decode")
+        assert stage_pipe.blocks.__class__.__name__ == "DummyDecodeStep"
+        assert stage_pipe.config["_blocks_class_name"] == "DummyCustomBlocks"
+
+        # `save_pretrained` does not save the code of the blocks, so we copy it
+        save_dir = str(tmp_path / "decode")
+        stage_pipe.save_pretrained(save_dir)
+        for filename in ["block.py", "modular_config.json"]:
+            shutil.copy(os.path.join(repo, filename), save_dir)
+
+        loaded_pipe = ModularPipeline.from_pretrained(save_dir, trust_remote_code=True)
+        assert loaded_pipe.blocks.__class__.__name__ == "DummyDecodeStep"
+        assert loaded_pipe.config["_stage"] == "decode"
+
+        with pytest.raises(
+            ValueError, match="saved for stage 'decode'. It cannot be loaded with stage='text_encoder'"
+        ):
+            ModularPipeline.from_pretrained(save_dir, trust_remote_code=True, stage="text_encoder")
 
     def test_stage_not_found_raises(self):
         with pytest.raises(ValueError, match="Stage 'not_a_stage' not found"):

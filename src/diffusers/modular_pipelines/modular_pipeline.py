@@ -1731,7 +1731,9 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
 
         Args:
             blocks: `ModularPipelineBlocks` instance. If None, will attempt to load
-                   default blocks based on the pipeline class name.
+                   default blocks based on the pipeline class name. If passed, these are the blocks the pipeline runs:
+                   `_blocks_class_name`, `_stage` and `_workflow` in `modular_model_index.json` are ignored, and the
+                   index is only used for the component specs and config values.
             pretrained_model_name_or_path: Path to a pretrained pipeline configuration. Can be None if the pipeline
                     does not require any additional loading config. If provided, will first try to load component specs
                     (only for from_pretrained components) and config values from `modular_model_index.json`, then
@@ -1762,15 +1764,14 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
             ```
 
         Notes:
-            - If blocks is None, the method will try to find default blocks based on the pipeline class name
             - Components with default_creation_method="from_config" are created immediately, its specs are not included
               in config dict and will not be saved in `modular_model_index.json`
             - Components with default_creation_method="from_pretrained" are set to None and can be loaded later with
               `load_components()` (with or without specific component names)
             - The pipeline's config dict is populated with component specs (only for from_pretrained components) and
               config values, which will be saved as `modular_model_index.json` during `save_pretrained`
-            - The pipeline's config dict is also used to store the pipeline blocks's class name, which will be saved as
-              `_blocks_class_name` in the config dict
+            - The pipeline's config dict also stores `_blocks_class_name` (always the full blocks, before `stage` or
+              `workflow` is applied), and `_stage` or `_workflow` when one is used
         """
 
         if modular_config_dict is None and config_dict is None and pretrained_model_name_or_path is not None:
@@ -2074,6 +2075,26 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
             # there is no config for modular pipeline, assuming that the pipeline block does not need any from_pretrained components
             pipeline_class = cls
             pretrained_model_name_or_path = None
+
+        # for custom blocks loaded above, use the `_stage` / `_workflow` saved in `modular_model_index.json`
+        # (`__init__` only reads them when it builds the blocks itself)
+        if blocks is not None and modular_config_dict is not None:
+            saved_stage = modular_config_dict.get("_stage")
+            if stage is not None and saved_stage is not None and stage != saved_stage:
+                raise ValueError(
+                    f"This pipeline was saved for stage {saved_stage!r}. It cannot be loaded with stage={stage!r}."
+                )
+            if stage is None:
+                stage = saved_stage
+
+            saved_workflow = modular_config_dict.get("_workflow")
+            if workflow is not None and saved_workflow is not None and workflow != saved_workflow:
+                raise ValueError(
+                    f"This pipeline was saved for workflow {saved_workflow!r}. It cannot be loaded with "
+                    f"workflow={workflow!r}."
+                )
+            if workflow is None:
+                workflow = saved_workflow
 
         pipeline = pipeline_class(
             blocks=blocks,
