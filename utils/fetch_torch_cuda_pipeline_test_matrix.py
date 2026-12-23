@@ -21,6 +21,16 @@ ALWAYS_TEST_PIPELINE_MODULES = [
     "ip_adapters",
     "flux",
 ]
+ALWAYS_TEST_MODULAR_PIPELINE_MODULES = [
+    "flux",
+    "flux2",
+    "flux3",
+    "krea2",
+    "ltx2",
+    "minimax_h3",
+    "qwenimage21",
+    "stable_diffusion_xl",
+]
 PIPELINE_USAGE_CUTOFF = int(os.getenv("PIPELINE_USAGE_CUTOFF", 50000))
 
 logger = logging.getLogger(__name__)
@@ -86,7 +96,11 @@ def fetch_modular_pipeline_test_matrix():
     common_test_files = sorted(f"tests/modular_pipelines/{path.name}" for path in modular_tests_path.glob("test_*.py"))
     test_matrix = [{"module": "modular_pipelines", "path": " ".join(common_test_files)}]
 
-    test_modules = sorted({path.parent.name for path in modular_tests_path.glob("*/test_*.py")})
+    if PIPELINE_USAGE_CUTOFF > 0:
+        test_modules = ALWAYS_TEST_MODULAR_PIPELINE_MODULES
+    else:
+        test_modules = sorted({path.parent.name for path in modular_tests_path.glob("*/test_*.py")})
+
     for module in test_modules:
         test_matrix.append({"module": f"modular_{module}", "path": f"tests/modular_pipelines/{module}"})
 
