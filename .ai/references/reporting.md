@@ -46,14 +46,19 @@ Attach the measurement script and keep it as simple as possible. See `benchmarks
 
 ```python
 import torch.utils.benchmark as benchmark
+from diffusers.utils.torch_utils import TorchDeviceBackend
 
 def benchmark_fn(f, *args, **kwargs):
     t0 = benchmark.Timer(stmt="f(*args, **kwargs)", globals={"args": args, "kwargs": kwargs, "f": f}, num_threads=1)
     return f"{t0.blocked_autorange().mean:.3f}s"
 
+backend = TorchDeviceBackend(pipe._execution_device)
 pipe(**call_kwargs)  # warmup
+backend.reset_peak_memory_stats()
 print(benchmark_fn(pipe, **call_kwargs))
-print(f"peak memory: {torch.cuda.max_memory_allocated() / 1024**3:.2f}GB")
+peak_memory = backend.max_memory_allocated()
+if peak_memory:
+    print(f"peak allocated: {peak_memory / 2**30:.2f} GiB")
 ```
 
-State the setup (GPU, dtype, torch/diffusers versions, attention backend) and the exact call (model id, resolution/duration, steps, batch size). One-shot timings are noisy.
+State the setup (accelerator, dtype, torch/diffusers versions, attention backend) and the exact call (model id, resolution/duration, steps, batch size). The memory helper returns zero when the backend exposes no peak-memory statistics. One-shot timings are noisy.

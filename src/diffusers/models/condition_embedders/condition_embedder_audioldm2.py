@@ -123,12 +123,13 @@ class AudioLDM2ProjectionModel(ModelMixin, ConfigMixin):
             [`AudioLDM2ProjectionModelOutput`]: The projected text embeddings of both text encoders, concatenated along
             the sequence dimension, and their combined attention mask.
         """
-        hidden_states = self.projection(hidden_states)
+        hidden_states = self.projection(hidden_states.to(dtype=self.projection.weight.dtype))
         hidden_states, attention_mask = add_special_tokens(
             hidden_states, attention_mask, sos_token=self.sos_embed, eos_token=self.eos_embed
         )
 
         # Add positional embedding for Vits hidden state
+        hidden_states_1 = hidden_states_1.to(dtype=self.projection_1.weight.dtype)
         if self.use_learned_position_embedding is not None:
             hidden_states_1 = (hidden_states_1.permute(0, 2, 1) + self.learnable_positional_embedding).permute(0, 2, 1)
 

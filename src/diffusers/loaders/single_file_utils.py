@@ -167,6 +167,7 @@ CHECKPOINT_KEY_NAMES = {
     ],
     "qwen-image-2.1": ["model.diffusion_model.txt_in.text_norm.weight", "txt_in.text_norm.weight"],
     "krea2": ["model.diffusion_model.txtfusion.projector.weight", "txtfusion.projector.weight"],
+    "ideogram-4.6": ["model.diffusion_model.ref_latent_proj.weight", "ref_latent_proj.weight"],
 }
 
 DIFFUSERS_DEFAULT_PIPELINE_PATHS = {
@@ -255,6 +256,7 @@ DIFFUSERS_DEFAULT_PIPELINE_PATHS = {
     "ltx2-dev": {"pretrained_model_name_or_path": "Lightricks/LTX-2"},
     "qwen-image-2.1": {"pretrained_model_name_or_path": "Qwen/Qwen-Image-2.1"},
     "krea2": {"pretrained_model_name_or_path": "krea/Krea-2-Raw"},
+    "ideogram-4.6": {"pretrained_model_name_or_path": "ideogram-ai/Ideogram-4.6-dev"},
     "minimax-h3": {"pretrained_model_name_or_path": "MiniMaxAI/MiniMax-H3"},
 }
 
@@ -813,6 +815,9 @@ def infer_diffusers_model_type(checkpoint):
 
     elif any(key in checkpoint for key in CHECKPOINT_KEY_NAMES["krea2"]):
         model_type = "krea2"
+
+    elif any(key in checkpoint for key in CHECKPOINT_KEY_NAMES["ideogram-4.6"]):
+        model_type = "ideogram-4.6"
 
     elif CHECKPOINT_KEY_NAMES["wan_vae"] in checkpoint:
         # All Wan models use the same VAE so we can use the same default model repo to fetch the config
@@ -4489,5 +4494,27 @@ def convert_krea2_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
         if new_key.startswith("transformer_blocks.") and new_key.endswith(".scale_shift_table"):
             value = value.reshape(6, -1)
         converted_state_dict[new_key] = value
+
+    return converted_state_dict
+
+
+def convert_ideogram4_6_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
+    converted_state_dict = {}
+
+    for key in list(checkpoint.keys()):
+        new_key = key.replace("model.diffusion_model.", "")
+        value = checkpoint.pop(key)
+
+        # Comfy attention backend setting, not a weight
+        if new_key.endswith(".attention.comfy_attention.config"):
+            continue
+
+        if new_key.endswith(".attention.qkv.weight"):
+            to_q, to_k, to_v = value.chunk(3, dim=0)
+            converted_state_dict[new_key.replace(".qkv.", ".to_q.")] = to_q
+            converted_state_dict[new_key.replace(".qkv.", ".to_k.")] = to_k
+            converted_state_dict[new_key.replace(".qkv.", ".to_v.")] = to_v
+        else:
+            converted_state_dict[new_key.replace(".attention.o.", ".attention.to_out.0.")] = value
 
     return converted_state_dict

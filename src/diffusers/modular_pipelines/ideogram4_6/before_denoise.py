@@ -508,7 +508,7 @@ class Ideogram46SetTimestepsStep(ModularPipelineBlocks):
 class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
     """
     Step that prepares the additional denoiser inputs from the packed `[pad][text][image]` layout: the
-    encoder_hidden_states (text features packed with image padding) and the position_ids/segment_ids/indicator. Place
+    encoder_hidden_states (text features of the conditioning region) and the position_ids/segment_ids/indicator. Place
     after prepare_latents.
 
       Inputs:
@@ -525,11 +525,13 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
 
       Outputs:
           prompt_embeds (`Tensor`):
-              Packed encoder_hidden_states (B, total_seq, dim).
+              Text features for the conditioning region of the packed sequence (B, cond_len, dim).
           position_ids (`Tensor`):
               3-axis MRoPE position ids.
           segment_ids (`Tensor`):
               Block-diagonal segment ids.
+          has_padding (`bool`):
+              Whether the batch has padding.
           indicator (`Tensor`):
               Per-token text/image/pad role.
     """
@@ -540,7 +542,7 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
     def description(self) -> str:
         return (
             "Step that prepares the additional denoiser inputs from the packed `[pad][text][image]` layout: the "
-            "encoder_hidden_states (text features packed with image padding) and the "
+            "encoder_hidden_states (text features of the conditioning region) and the "
             "position_ids/segment_ids/indicator. Place after prepare_latents."
         )
 
@@ -567,10 +569,11 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
             OutputParam(
                 name="prompt_embeds",
                 type_hint=torch.Tensor,
-                description="Packed encoder_hidden_states (B, total_seq, dim).",
+                description="Text features for the conditioning region of the packed sequence (B, cond_len, dim).",
             ),
             OutputParam(name="position_ids", type_hint=torch.Tensor, description="3-axis MRoPE position ids."),
             OutputParam(name="segment_ids", type_hint=torch.Tensor, description="Block-diagonal segment ids."),
+            OutputParam(name="has_padding", type_hint=bool, description="Whether the batch has padding."),
             OutputParam(name="indicator", type_hint=torch.Tensor, description="Per-token text/image/pad role."),
         ]
 
@@ -649,9 +652,11 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
         position_ids, segment_ids, indicator = self._prepare_ids(
             text_lengths, reference_grids, grid_h, grid_w, cond_len, device
         )
+        has_padding = min(text_lengths) < cond_len
 
+        # The text features cover the conditioning region only; the image positions after it carry none.
         prompt_embeds = torch.zeros(
-            batch_size, cond_len + grid_h * grid_w, text_features.shape[-1], dtype=text_features.dtype, device=device
+            batch_size, cond_len, text_features.shape[-1], dtype=text_features.dtype, device=device
         )
         for b, num_text in enumerate(text_lengths):
             prompt_embeds[b, cond_len - num_text : cond_len] = text_features[b, cond_len - num_text :]
@@ -659,6 +664,7 @@ class Ideogram46PrepareAdditionalInputsStep(ModularPipelineBlocks):
         block_state.prompt_embeds = prompt_embeds
         block_state.position_ids = position_ids
         block_state.segment_ids = segment_ids
+        block_state.has_padding = has_padding
         block_state.indicator = indicator
 
         self.set_block_state(state, block_state)
@@ -692,15 +698,17 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
 
       Outputs:
           prompt_embeds (`Tensor`):
-              Packed encoder_hidden_states (B, total_seq, dim).
+              Text features for the text positions (B, text_len, dim).
           position_ids (`Tensor`):
               3-axis MRoPE position ids.
           segment_ids (`Tensor`):
               Block-diagonal segment ids.
+          has_padding (`bool`):
+              Whether the batch has padding.
           indicator (`Tensor`):
               Per-token text/image/pad role.
           reference_hidden_states (`Tensor`):
-              Packed reference latents (B, total_seq, ref_dim).
+              Reference latents for the text and reference positions (B, cond_len, ref_dim).
     """
 
     model_name = "ideogram4_6"
@@ -748,16 +756,17 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
             OutputParam(
                 name="prompt_embeds",
                 type_hint=torch.Tensor,
-                description="Packed encoder_hidden_states (B, total_seq, dim).",
+                description="Text features for the text positions (B, text_len, dim).",
             ),
             OutputParam(name="position_ids", type_hint=torch.Tensor, description="3-axis MRoPE position ids."),
             OutputParam(name="segment_ids", type_hint=torch.Tensor, description="Block-diagonal segment ids."),
+            OutputParam(name="has_padding", type_hint=bool, description="Whether the batch has padding."),
             OutputParam(name="indicator", type_hint=torch.Tensor, description="Per-token text/image/pad role."),
             OutputParam(
                 name="reference_hidden_states",
                 type_hint=torch.Tensor,
                 kwargs_type="denoiser_input_fields",
-                description="Packed reference latents (B, total_seq, ref_dim).",
+                description="Reference latents for the text and reference positions (B, cond_len, ref_dim).",
             ),
         ]
 
@@ -870,13 +879,19 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
         position_ids, segment_ids, indicator = self._prepare_ids(
             block_state.text_lengths, reference_grids, grid_h, grid_w, cond_len, device
         )
+        has_padding = any(
+            n_text + n_ref < cond_len for n_text, n_ref in zip(block_state.text_lengths, reference_lengths)
+        )
 
-        total_seq_len = cond_len + grid_h * grid_w
+        # Place the text features and reference latents at their positions in the packed sequence, which is ordered
+        # [text][reference latents][image]. `prompt_embeds` covers the [text] positions and `reference_hidden_states`
+        # covers the [text][reference latents] positions; neither includes the [image] positions.
+        text_seq_len = cond_len - min(reference_lengths)
         prompt_embeds = torch.zeros(
-            batch_size, total_seq_len, text_features.shape[-1], dtype=text_features.dtype, device=device
+            batch_size, text_seq_len, text_features.shape[-1], dtype=text_features.dtype, device=device
         )
         reference_hidden_states = torch.zeros(
-            batch_size, total_seq_len, reference_tokens[0].shape[-1], dtype=torch.float32, device=device
+            batch_size, cond_len, reference_tokens[0].shape[-1], dtype=torch.float32, device=device
         )
         for b, (num_text, num_ref) in enumerate(zip(block_state.text_lengths, reference_lengths)):
             text_start = cond_len - num_text - num_ref
@@ -887,6 +902,7 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
         block_state.reference_hidden_states = reference_hidden_states
         block_state.position_ids = position_ids
         block_state.segment_ids = segment_ids
+        block_state.has_padding = has_padding
         block_state.indicator = indicator
 
         self.set_block_state(state, block_state)
