@@ -14,6 +14,7 @@
 # limitations under the License.
 
 import gc
+import importlib
 import os
 import shutil
 import unittest
@@ -55,6 +56,37 @@ class AutoPipelineFastTest(unittest.TestCase):
     def test_condition2video_mapping(self):
         assert AUTO_CONDITION2VIDEO_PIPELINES_MAPPING["cosmos3-omni"].__name__ == "Cosmos3OmniPipeline"
         assert _get_model("Cosmos3OmniPipeline") == "cosmos3-omni"
+
+    def test_import_auto_pipeline_with_older_transformers(self):
+        # Importing the auto mappings must not require Transformers 5.18; only building Ideogram 4.6 does.
+        import diffusers.modular_pipelines.ideogram4_6.encoders as ideogram_encoders
+        import diffusers.pipelines.auto_pipeline as auto_pipeline_module
+        import diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6 as ideogram_module
+        from diffusers.utils import import_utils
+
+        original_version = import_utils._transformers_version
+        import_utils._transformers_version = "5.0.0"
+        import_utils.is_transformers_version.cache_clear()
+        try:
+            importlib.reload(ideogram_module)
+            importlib.reload(ideogram_encoders)
+            importlib.reload(auto_pipeline_module)
+
+            self.assertTrue(hasattr(auto_pipeline_module, "Ideogram46Pipeline"))
+            with self.assertRaises(ImportError):
+                auto_pipeline_module.Ideogram46Pipeline(
+                    scheduler=None, vae=None, text_encoder=None, tokenizer=None, transformer=None
+                )
+            with self.assertRaises(ImportError):
+                ideogram_encoders.Ideogram46TextEncoderStep()
+            with self.assertRaises(ImportError):
+                ideogram_encoders.Ideogram46ImageConditionedTextEncoderStep()
+        finally:
+            import_utils._transformers_version = original_version
+            import_utils.is_transformers_version.cache_clear()
+            importlib.reload(ideogram_module)
+            importlib.reload(ideogram_encoders)
+            importlib.reload(auto_pipeline_module)
 
     @property
     def dummy_image_encoder(self):

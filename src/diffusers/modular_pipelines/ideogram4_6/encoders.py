@@ -26,9 +26,6 @@ from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, Outp
 from .modular_pipeline import Ideogram46ModularPipeline
 
 
-if is_transformers_version("<", "5.18.0"):
-    raise ImportError("Ideogram 4.6 needs `transformers>=5.18.0` for the `tie_last_hidden_states` config flag.")
-
 if is_peft_available():
     from peft.tuners.tuners_utils import BaseTunerLayer
 
@@ -139,6 +136,14 @@ class Ideogram46TextEncoderStep(ModularPipelineBlocks):
 
     model_name = "ideogram4_6"
 
+    def __init__(self):
+        # Deferred from module scope so that importing this module does not require Transformers 5.18.
+        if is_transformers_version("<", "5.18.0"):
+            raise ImportError(
+                "Ideogram 4.6 needs `transformers>=5.18.0` for the `tie_last_hidden_states` config flag."
+            )
+        super().__init__()
+
     @property
     def description(self) -> str:
         return (
@@ -231,6 +236,14 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
     """
 
     model_name = "ideogram4_6"
+
+    def __init__(self):
+        # Deferred from module scope so that importing this module does not require Transformers 5.18.
+        if is_transformers_version("<", "5.18.0"):
+            raise ImportError(
+                "Ideogram 4.6 needs `transformers>=5.18.0` for the `tie_last_hidden_states` config flag."
+            )
+        super().__init__()
 
     @property
     def description(self) -> str:
