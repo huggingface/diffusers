@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`diffusers-cli serve --remote` — run the server in a Hugging Face Job, reachable on the port the Job exposes."""
+"""`diffusers serve --remote` — run the server in a Hugging Face Job, reachable on the port the Job exposes."""
 
 from __future__ import annotations
 

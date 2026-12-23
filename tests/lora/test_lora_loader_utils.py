@@ -135,6 +135,28 @@ def test_local_directory_with_multiple_files_warns_and_uses_first(tmp_path, monk
     assert "contains more than one weights file" in cap_logger.out
 
 
+@pytest.mark.parametrize(
+    "mixin, method, args",
+    [
+        (LoraBaseMixin, "fuse_lora", (["unet"],)),
+        (LoraBaseMixin, "unfuse_lora", (["unet"],)),
+        (LoraBaseMixin, "set_adapters", ("default",)),
+        (PeftAdapterMixin, "load_lora_adapter", ({},)),
+        (PeftAdapterMixin, "save_lora_adapter", ("adapter",)),
+        (PeftAdapterMixin, "add_adapter", (None,)),
+        (PeftAdapterMixin, "set_adapter", ("default",)),
+        (PeftAdapterMixin, "disable_adapters", ()),
+        (PeftAdapterMixin, "enable_adapters", ()),
+        (PeftAdapterMixin, "active_adapters", ()),
+    ],
+)
+def test_lora_methods_require_peft_backend(monkeypatch, mixin, method, args):
+    monkeypatch.setattr("diffusers.utils.USE_PEFT_BACKEND", False)
+
+    with pytest.raises(ValueError, match=rf"PEFT backend is required for `{method}\(\)`"):
+        getattr(mixin(), method)(*args)
+
+
 @require_peft_backend
 def test_unfuse_lora_partial_components_keeps_merged_adapters_in_sync():
     """Regression test for gh-14214.

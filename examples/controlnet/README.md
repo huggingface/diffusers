@@ -171,7 +171,6 @@ accelerate launch train_controlnet.py \
 Optimizations:
 - Gradient checkpointing
 - bitsandbyte's 8-bit optimizer
-- xformers
 - set grads to none
 
 ```bash
@@ -190,11 +189,8 @@ accelerate launch train_controlnet.py \
  --gradient_accumulation_steps=4 \
  --gradient_checkpointing \
  --use_8bit_adam \
- --enable_xformers_memory_efficient_attention \
  --set_grads_to_none
 ```
-
-When using `enable_xformers_memory_efficient_attention`, please make sure to install `xformers` by `pip install xformers`.
 
 ## Training on an 8 GB GPU
 
@@ -204,7 +200,6 @@ have to make changes to the config to have a successful training run.
 
 Optimizations:
 - Gradient checkpointing
-- xformers
 - set grads to none
 - DeepSpeed stage 2 with parameter and optimizer offloading
 - fp16 mixed precision
@@ -248,7 +243,6 @@ accelerate launch train_controlnet.py \
  --train_batch_size=1 \
  --gradient_accumulation_steps=4 \
  --gradient_checkpointing \
- --enable_xformers_memory_efficient_attention \
  --set_grads_to_none \
  --mixed_precision fp16
 ```
@@ -359,7 +353,7 @@ wget https://huggingface.co/datasets/huggingface/documentation-images/resolve/ma
 wget https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/controlnet_training/conditioning_image_2.png
 ```
 
-We encourage you to store or share your model with the community. To use huggingface hub, please login to your Hugging Face account, or ([create one](https://huggingface.co/docs/diffusers/main/en/training/hf.co/join) if you don’t have one already):
+We encourage you to store or share your model with the community. To use huggingface hub, please login to your Hugging Face account, or ([create one](https://hf.co/join) if you don’t have one already):
 
 ```sh
 hf auth login
@@ -423,7 +417,7 @@ python3 train_controlnet_flax.py \
 
 Note, however, that the performance of the TPUs might get bottlenecked as streaming with `datasets` is not optimized for images. For ensuring maximum throughput, we encourage you to explore the following options:
 
-* [Webdataset](https://webdataset.github.io/webdataset/)
+* [Webdataset](https://github.com/webdataset/webdataset)
 * [TorchData](https://github.com/pytorch/data)
 * [TensorFlow Datasets](https://www.tensorflow.org/datasets/tfless_tfds)
 

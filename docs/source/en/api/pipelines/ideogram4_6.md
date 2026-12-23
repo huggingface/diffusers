@@ -193,6 +193,50 @@ image = pipe(caption, height=1024, width=1024, generator=torch.Generator("cuda")
 image.save("ideogram4_6_upsampled.png")
 ```
 
+## Loading single-file checkpoints
+
+```python
+import torch
+from diffusers import Ideogram46Pipeline, Ideogram46Transformer2DModel
+
+transformer = Ideogram46Transformer2DModel.from_single_file(
+    "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/blob/main/diffusion_models/ideogram_4.6_bf16.safetensors",
+    dtype=torch.bfloat16,
+)
+pipe = Ideogram46Pipeline.from_pretrained(
+    "ideogram-ai/Ideogram-4.6-dev", transformer=transformer, dtype=torch.bfloat16
+).to("cuda")
+```
+
+The INT8 ConvRot checkpoint loads with [`ComfyQuantizationConfig`] (requires `comfy-kitchen`, see
+[Comfy Quantization](../../quantization/comfy)).
+
+```python
+import torch
+from diffusers import ComfyQuantizationConfig, Ideogram46Pipeline, Ideogram46Transformer2DModel
+
+transformer = Ideogram46Transformer2DModel.from_single_file(
+    "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/blob/main/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+    quantization_config=ComfyQuantizationConfig(compute_dtype=torch.bfloat16),
+)
+pipe = Ideogram46Pipeline.from_pretrained(
+    "ideogram-ai/Ideogram-4.6-dev", transformer=transformer, dtype=torch.bfloat16
+).to("cuda")
+```
+
+The INT8 checkpoint is meant to run attention in INT8 on every layer except 22, 23, 24 and 30 to 33. Diffusers uses the
+default attention backend on all layers, so set the [`comfy_kitchen_int8`](../../optimization/attention_backends)
+backend on those layers to use the checkpoint as it was made and get faster inference.
+
+```python
+for i, layer in enumerate(transformer.layers):
+    if i not in (22, 23, 24, 30, 31, 32, 33):
+        layer.attention.set_attention_backend("comfy_kitchen_int8")
+```
+
+> [!NOTE]
+> INT8 attention changes the output compared to the default attention backend.
+
 ## Ideogram46Pipeline
 
 [[autodoc]] Ideogram46Pipeline

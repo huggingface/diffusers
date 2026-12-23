@@ -30,7 +30,7 @@ jobs:
     runs-on:
       group: aws-g6e-4xlarge
     container:
-      image: diffusers/diffusers-pytorch-cuda
+      image: cr.hf.co/diffusers/diffusers-pytorch-cuda
       options: --shm-size "16gb" --ipc host --gpus all
     steps:
       - name: Checkout diffusers
@@ -48,7 +48,7 @@ jobs:
           uv pip install -r benchmarks/requirements.txt
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
       - name: Diffusers Benchmarking
         env:
           HF_OIDC_RESOURCE: Diffusers-CI-Bot

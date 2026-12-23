@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`diffusers-cli serve` — serve a pipeline over HTTP with the Generative Media Spec (GMS) API.
+"""`diffusers serve` — serve a pipeline over HTTP with the Generative Media Spec (GMS) API.
 
 Generations run on background workers, one per pipeline copy: a request returns immediately with a queued generation
 that clients poll or follow over server-sent events.
@@ -38,6 +38,7 @@ import torch
 from huggingface_hub.cli._output import out
 
 from ...utils import BaseOutput, logging
+from ...utils.torch_utils import get_device
 from .. import BaseDiffusersCLICommand
 from ..run import _add_loading_arguments, _add_optimization_arguments, _duration_to_seconds, _require_model
 from .remote import add_remote_arguments, serve_remote
@@ -133,21 +134,21 @@ class ServeCommand(BaseDiffusersCLICommand):
     def register_subcommand(subparsers: _SubParsersAction) -> None:
         epilog = (
             "Examples\n"
-            "  $ diffusers-cli serve black-forest-labs/FLUX.1-dev\n"
-            "  $ diffusers-cli serve black-forest-labs/FLUX.1-dev --compile --port 9000\n"
+            "  $ diffusers serve black-forest-labs/FLUX.1-dev\n"
+            "  $ diffusers serve black-forest-labs/FLUX.1-dev --compile --port 9000\n"
             "\n"
             "  $ curl localhost:8000/v1/generations -H 'Prefer: wait=120' \\\n"
             '      -d \'{"model": "black-forest-labs/FLUX.1-dev", "inputs": {"prompt": "a cat on the moon"}}\'\n'
             "\n"
             "Learn more\n"
-            "  Use `diffusers-cli <command> --help` for more information about a command.\n"
+            "  Use `diffusers <command> --help` for more information about a command.\n"
             "  Read the documentation at https://huggingface.co/docs/diffusers\n"
         )
 
         parser: ArgumentParser = subparsers.add_parser(
             "serve",
             help="Serve a diffusers pipeline over HTTP with the Generative Media Spec API.",
-            usage="\n  diffusers-cli serve <model> [options]",
+            usage="\n  diffusers serve <model> [options]",
             epilog=epilog,
             formatter_class=RawDescriptionHelpFormatter,
         )
@@ -300,7 +301,7 @@ class ServeCommand(BaseDiffusersCLICommand):
         # TODO(DN6): support --context-parallel once the encoders and the VAE decode are not repeated on every rank.
         if args.context_parallel:
             raise SystemExit(
-                "--context-parallel is not supported by `diffusers-cli serve` yet. Use --data-parallel N to serve "
+                "--context-parallel is not supported by `diffusers serve` yet. Use --data-parallel N to serve "
                 "on multiple GPUs."
             )
         if args.data_parallel < 1:
@@ -314,10 +315,10 @@ class ServeCommand(BaseDiffusersCLICommand):
             raise SystemExit(
                 "--device-map does not apply with --data-parallel: each copy of the pipeline is loaded on its own GPU."
             )
-        if args.data_parallel > 1 and not args.remote and torch.cuda.device_count() < args.data_parallel:
+        if args.data_parallel > 1 and not args.remote and torch.accelerator.device_count() < args.data_parallel:
             raise SystemExit(
                 f"--data-parallel {args.data_parallel} needs {args.data_parallel} GPUs, but "
-                f"{torch.cuda.device_count()} are visible."
+                f"{torch.accelerator.device_count()} are visible."
             )
 
         if args.remote:
@@ -329,7 +330,7 @@ class ServeCommand(BaseDiffusersCLICommand):
             import uvicorn
         except ImportError as e:
             raise SystemExit(
-                '`diffusers-cli serve` requires FastAPI and uvicorn. Install them with: pip install "diffusers[serve]"'
+                '`diffusers serve` requires FastAPI and uvicorn. Install them with: pip install "diffusers[serve]"'
             ) from e
 
         from .app import create_app
@@ -362,7 +363,7 @@ class ServeCommand(BaseDiffusersCLICommand):
             backends = []
             for index in range(args.data_parallel):
                 replica_args = copy.copy(args)
-                replica_args.device_map = f"cuda:{index}"
+                replica_args.device_map = f"{get_device()}:{index}"
                 backends.append(DiffusersBackend(replica_args, manifest))
         else:
             backends = [DiffusersBackend(args, manifest)]
