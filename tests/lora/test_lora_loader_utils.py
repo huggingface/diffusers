@@ -74,6 +74,21 @@ def test_local_directory_with_local_files_only(lora_weight_path, model_info_mock
     model_info_mock.assert_not_called()
 
 
+def test_safetensors_preference_and_bin_fallback(lora_weight_path):
+    directory = lora_weight_path.parent
+    torch.save({LORA_KEY: torch.zeros(1)}, directory / lora_base.LORA_WEIGHT_NAME)
+
+    state_dict, _ = StableDiffusionLoraLoaderMixin.lora_state_dict(directory)
+    assert torch.equal(state_dict[LORA_KEY], torch.ones(1))
+
+    lora_weight_path.unlink()
+    state_dict, _ = StableDiffusionLoraLoaderMixin.lora_state_dict(directory)
+    assert torch.equal(state_dict[LORA_KEY], torch.zeros(1))
+
+    with pytest.raises(OSError, match="pytorch_lora_weights.safetensors"):
+        StableDiffusionLoraLoaderMixin.lora_state_dict(directory, use_safetensors=True)
+
+
 def test_local_file_in_offline_mode(lora_weight_path, monkeypatch, model_info_mock):
     monkeypatch.setattr(lora_base, "HF_HUB_OFFLINE", True)
 
@@ -118,6 +133,28 @@ def test_local_directory_with_multiple_files_warns_and_uses_first(tmp_path, monk
 
     assert weight_name == first_path.name
     assert "contains more than one weights file" in cap_logger.out
+
+
+@pytest.mark.parametrize(
+    "mixin, method, args",
+    [
+        (LoraBaseMixin, "fuse_lora", (["unet"],)),
+        (LoraBaseMixin, "unfuse_lora", (["unet"],)),
+        (LoraBaseMixin, "set_adapters", ("default",)),
+        (PeftAdapterMixin, "load_lora_adapter", ({},)),
+        (PeftAdapterMixin, "save_lora_adapter", ("adapter",)),
+        (PeftAdapterMixin, "add_adapter", (None,)),
+        (PeftAdapterMixin, "set_adapter", ("default",)),
+        (PeftAdapterMixin, "disable_adapters", ()),
+        (PeftAdapterMixin, "enable_adapters", ()),
+        (PeftAdapterMixin, "active_adapters", ()),
+    ],
+)
+def test_lora_methods_require_peft_backend(monkeypatch, mixin, method, args):
+    monkeypatch.setattr("diffusers.utils.USE_PEFT_BACKEND", False)
+
+    with pytest.raises(ValueError, match=rf"PEFT backend is required for `{method}\(\)`"):
+        getattr(mixin(), method)(*args)
 
 
 @require_peft_backend

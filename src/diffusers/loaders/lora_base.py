@@ -28,7 +28,6 @@ from huggingface_hub.constants import HF_HUB_OFFLINE
 
 from ..models.modeling_utils import ModelMixin, load_state_dict
 from ..utils import (
-    USE_PEFT_BACKEND,
     _get_model_file,
     convert_state_dict_to_diffusers,
     convert_state_dict_to_peft,
@@ -41,12 +40,13 @@ from ..utils import (
     is_transformers_version,
     logging,
     recurse_remove_peft_layers,
+    require_peft_backend,
     scale_lora_layers,
     set_adapter_layers,
     set_weights_and_activate_adapters,
 )
 from ..utils.peft_utils import _create_lora_config
-from ..utils.state_dict_utils import _load_sft_file_metadata, _load_sft_state_dict_metadata
+from ..utils.state_dict_utils import _TorchStateDict
 
 
 if is_transformers_available():
@@ -194,29 +194,21 @@ def _remove_text_encoder_monkey_patch(text_encoder):
         text_encoder._hf_peft_config_loaded = None
 
 
-def _fetch_state_dict(
-    pretrained_model_name_or_path_or_dict,
-    weight_name,
-    use_safetensors,
-    local_files_only,
-    cache_dir,
-    force_download,
-    proxies,
-    token,
-    revision,
-    subfolder,
-    user_agent,
-    allow_pickle,
-    metadata=None,
-    return_file_metadata=False,
-):
-    """
-    `metadata` is diffusers' own LoRA adapter metadata, parsed out of the file's `__metadata__`. With
-    `return_file_metadata`, that `__metadata__` is returned in full as a third element. It is `None` whenever the
-    weights did not come from a safetensors file — a state dict passed in memory, or a pickled checkpoint — since there
-    is nowhere else for a header to live.
-    """
-    file_metadata = None
+def _fetch_state_dict(pretrained_model_name_or_path_or_dict, load_kwargs):
+    weight_name = load_kwargs.get("weight_name")
+    use_safetensors = load_kwargs.get("use_safetensors")
+    allow_pickle = use_safetensors is None
+    if use_safetensors is None:
+        use_safetensors = True
+
+    local_files_only = load_kwargs.get("local_files_only")
+    cache_dir = load_kwargs.get("cache_dir")
+    force_download = load_kwargs.get("force_download", False)
+    proxies = load_kwargs.get("proxies")
+    token = load_kwargs.get("token")
+    revision = load_kwargs.get("revision")
+    subfolder = load_kwargs.get("subfolder")
+    user_agent = {"file_type": "attn_procs_weights", "framework": "pytorch"}
     model_file = None
     if not isinstance(pretrained_model_name_or_path_or_dict, dict):
         # Let's first try to load .safetensors weights
@@ -245,18 +237,13 @@ def _fetch_state_dict(
                     subfolder=subfolder,
                     user_agent=user_agent,
                 )
-                state_dict = safetensors.torch.load_file(model_file, device="cpu")
-                metadata = _load_sft_state_dict_metadata(model_file)
-                if return_file_metadata:
-                    file_metadata = _load_sft_file_metadata(model_file)
+                state_dict = load_state_dict(model_file)
 
-            except (IOError, safetensors.SafetensorError) as e:
+            except IOError as e:
                 if not allow_pickle:
                     raise e
                 # try loading non-safetensors weights
                 model_file = None
-                metadata = None
-                file_metadata = None
                 pass
 
         if model_file is None:
@@ -277,13 +264,24 @@ def _fetch_state_dict(
                 user_agent=user_agent,
             )
             state_dict = load_state_dict(model_file)
-            metadata = None
     else:
         state_dict = pretrained_model_name_or_path_or_dict
 
-    if return_file_metadata:
-        return state_dict, metadata, file_metadata
-    return state_dict, metadata
+    if not isinstance(state_dict, _TorchStateDict):
+        state_dict = _TorchStateDict(state_dict)
+
+    return state_dict
+
+
+def _get_lora_adapter_metadata(state_dict):
+    """Diffusers' own LoRA adapter metadata from the file header, or `None` if the file did not record any."""
+    raw = state_dict.metadata.get(LORA_ADAPTER_METADATA_KEY)
+    return json.loads(raw) if raw else None
+
+
+def _fetch_state_dict_and_metadata(pretrained_model_name_or_path_or_dict, load_kwargs):
+    state_dict = _fetch_state_dict(pretrained_model_name_or_path_or_dict, load_kwargs)
+    return state_dict, _get_lora_adapter_metadata(state_dict)
 
 
 def _best_guess_weight_name(
@@ -329,6 +327,7 @@ def _pack_dict_with_prefix(state_dict, prefix):
     return sd_with_prefix
 
 
+@require_peft_backend
 def _load_lora_into_text_encoder(
     state_dict,
     network_alphas,
@@ -343,9 +342,6 @@ def _load_lora_into_text_encoder(
     metadata=None,
 ):
     from ..hooks.group_offloading import _maybe_remove_and_reapply_group_offloading
-
-    if not USE_PEFT_BACKEND:
-        raise ValueError("PEFT backend is required for this method.")
 
     if network_alphas and metadata:
         raise ValueError("`network_alphas` and `metadata` cannot be specified both at the same time.")
@@ -523,6 +519,7 @@ class LoraBaseMixin:
     def lora_state_dict(cls, **kwargs):
         raise NotImplementedError("`lora_state_dict()` is not implemented.")
 
+    @require_peft_backend
     def unload_lora_weights(self):
         """
         Unloads the LoRA parameters.
@@ -535,9 +532,6 @@ class LoraBaseMixin:
         >>> ...
         ```
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for this method.")
-
         for component in self._lora_loadable_modules:
             model = getattr(self, component, None)
             if model is not None:
@@ -546,6 +540,7 @@ class LoraBaseMixin:
                 elif issubclass(model.__class__, PreTrainedModel):
                     _remove_text_encoder_monkey_patch(model)
 
+    @require_peft_backend
     def fuse_lora(
         self,
         components: list[str] | None = None,
@@ -633,10 +628,11 @@ class LoraBaseMixin:
 
         self._merged_adapters = self._merged_adapters | merged_adapter_names
 
+    @require_peft_backend
     def unfuse_lora(self, components: list[str] | None = None, **kwargs):
         r"""
         Reverses the effect of
-        [`pipe.fuse_lora()`](https://huggingface.co/docs/diffusers/main/en/api/loaders#diffusers.loaders.LoraBaseMixin.fuse_lora).
+        [`pipe.fuse_lora()`](https://huggingface.co/docs/diffusers/main/en/api/loaders/lora#diffusers.loaders.lora_base.LoraBaseMixin.fuse_lora).
 
         Args:
             components (`list[str]`): list of LoRA-injectable components to unfuse LoRA from.
@@ -695,6 +691,7 @@ class LoraBaseMixin:
                         remaining_merged.update(module.merged_adapters)
         self._merged_adapters = self._merged_adapters & remaining_merged
 
+    @require_peft_backend
     def set_adapters(
         self,
         adapter_names: list[str] | str,
@@ -810,6 +807,7 @@ class LoraBaseMixin:
             elif issubclass(model.__class__, PreTrainedModel):
                 set_adapters_for_text_encoder(adapter_names, model, _component_adapter_weights[component])
 
+    @require_peft_backend
     def disable_lora(self):
         """
         Disables the active LoRA layers of the pipeline.
@@ -829,9 +827,6 @@ class LoraBaseMixin:
         pipeline.disable_lora()
         ```
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for this method.")
-
         for component in self._lora_loadable_modules:
             model = getattr(self, component, None)
             if model is not None:
@@ -840,6 +835,7 @@ class LoraBaseMixin:
                 elif issubclass(model.__class__, PreTrainedModel):
                     disable_lora_for_text_encoder(model)
 
+    @require_peft_backend
     def enable_lora(self):
         """
         Enables the active LoRA layers of the pipeline.
@@ -859,9 +855,6 @@ class LoraBaseMixin:
         pipeline.enable_lora()
         ```
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for this method.")
-
         for component in self._lora_loadable_modules:
             model = getattr(self, component, None)
             if model is not None:
@@ -870,6 +863,7 @@ class LoraBaseMixin:
                 elif issubclass(model.__class__, PreTrainedModel):
                     enable_lora_for_text_encoder(model)
 
+    @require_peft_backend
     def delete_adapters(self, adapter_names: list[str] | str):
         """
         Delete an adapter's LoRA layers from the pipeline.
@@ -893,9 +887,6 @@ class LoraBaseMixin:
         pipeline.delete_adapters("cinematic")
         ```
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for this method.")
-
         if isinstance(adapter_names, str):
             adapter_names = [adapter_names]
 
@@ -908,6 +899,7 @@ class LoraBaseMixin:
                     for adapter_name in adapter_names:
                         delete_adapter_layers(model, adapter_name)
 
+    @require_peft_backend
     def get_active_adapters(self) -> list[str]:
         """
         Gets the list of the current active adapters.
@@ -924,11 +916,6 @@ class LoraBaseMixin:
         pipeline.get_active_adapters()
         ```
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError(
-                "PEFT backend is required for this method. Please install the latest version of PEFT `pip install -U peft`"
-            )
-
         active_adapters = []
 
         for component in self._lora_loadable_modules:
@@ -941,15 +928,11 @@ class LoraBaseMixin:
 
         return active_adapters
 
+    @require_peft_backend
     def get_list_adapters(self) -> dict[str, list[str]]:
         """
         Gets the current list of all available adapters in the pipeline.
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError(
-                "PEFT backend is required for this method. Please install the latest version of PEFT `pip install -U peft`"
-            )
-
         set_adapters = {}
 
         for component in self._lora_loadable_modules:
@@ -963,6 +946,7 @@ class LoraBaseMixin:
 
         return set_adapters
 
+    @require_peft_backend
     def set_lora_device(self, adapter_names: list[str], device: torch.device | str | int) -> None:
         """
         Moves the LoRAs listed in `adapter_names` to a target device. Useful for offloading the LoRA to the CPU in case
@@ -995,9 +979,6 @@ class LoraBaseMixin:
             device (`torch.device | str | int`):
                 Device to send the adapters to. Can be either a torch device, a str or an integer.
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for this method.")
-
         for component in self._lora_loadable_modules:
             model = getattr(self, component, None)
             if model is not None:

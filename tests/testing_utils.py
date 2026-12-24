@@ -35,6 +35,7 @@ from diffusers.utils.import_utils import (
     is_accelerate_available,
     is_auto_round_available,
     is_bitsandbytes_available,
+    is_comfy_kitchen_available,
     is_compel_available,
     is_flashpack_available,
     is_gguf_available,
@@ -438,6 +439,14 @@ def is_torchao(test_case):
     return pytest.mark.torchao(test_case)
 
 
+def is_entropack(test_case):
+    """
+    Decorator marking a test as an EntroPack quantization test. These tests can be filtered using:
+        pytest -m "not entropack" to skip pytest -m entropack to run only these tests
+    """
+    return pytest.mark.entropack(test_case)
+
+
 def is_gguf(test_case):
     """
     Decorator marking a test as a GGUF quantization test. These tests can be filtered using:
@@ -469,6 +478,10 @@ def is_sdnq(test_case):
         pytest -m "not sdnq" to skip pytest -m sdnq to run only these tests
     """
     return pytest.mark.sdnq(test_case)
+
+
+def is_comfy(test_case):
+    return pytest.mark.comfy(test_case)
 
 
 def is_bfl(test_case):
@@ -769,6 +782,10 @@ def require_sdnq(test_case):
     Decorator marking a test that requires sdnq. These tests are skipped when sdnq isn't installed.
     """
     return pytest.mark.skipif(not is_sdnq_available(), reason="test requires sdnq")(test_case)
+
+
+def require_comfy_kitchen(test_case):
+    return pytest.mark.skipif(not is_comfy_kitchen_available(), reason="test requires comfy-kitchen")(test_case)
 
 
 def require_accelerate(test_case):
@@ -1692,7 +1709,7 @@ if is_torch_available():
             modules_with_group_offloading = set()
             unmatched_modules = []
             for name, submodule in module.named_children():
-                if name in block_modules_set:
+                if name in block_modules_set and not isinstance(submodule, torch.nn.ModuleList):
                     new_prefix = f"{module_prefix}{name}." if module_prefix else f"{name}."
                     submodule_files = _get_expected_safetensors_files(
                         submodule, offload_to_disk_path, offload_type, num_blocks_per_group, block_modules, new_prefix
