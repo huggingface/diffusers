@@ -15,12 +15,13 @@
 
 import torch
 
-from diffusers import HiDreamImageTransformer2DModel
+from diffusers import BitsAndBytesConfig, HiDreamImageTransformer2DModel
 from diffusers.utils.torch_utils import randn_tensor
 
 from ...testing_utils import enable_full_determinism, torch_device
 from ..testing_utils import (
     BaseModelTesterConfig,
+    BitsAndBytesConfigMixin,
     ModelTesterMixin,
     SingleFileTesterMixin,
     TrainingTesterMixin,
@@ -121,3 +122,29 @@ class TestHiDreamImageTransformer2DSingleFile(HiDreamTransformerTesterConfig, Si
     @property
     def pretrained_model_kwargs(self):
         return {"subfolder": "transformer"}
+
+
+class TestHiDreamTransformerBitsAndBytesSingleFile(HiDreamTransformerTesterConfig, BitsAndBytesConfigMixin):
+    def test_single_file_saves_quantization_config(self, tmp_path):
+        config_kwargs = self.BNB_CONFIGS["4bit_nf4"]
+        base_path, quantized_path, single_file_path = (str(tmp_path / name) for name in ("base", "quantized", "sf"))
+        self.model_class(**self.get_init_dict()).save_pretrained(base_path)
+
+        # The HiDream single-file converter keeps diffusers keys as they are, so the 4-bit weights
+        # saved here can be loaded back as a single-file checkpoint.
+        quantized_model = self.model_class.from_pretrained(
+            base_path, quantization_config=BitsAndBytesConfig(**config_kwargs)
+        )
+        quantized_model.save_pretrained(quantized_path)
+
+        single_file_model = self.model_class.from_single_file(
+            f"{quantized_path}/diffusion_pytorch_model.safetensors",
+            config=base_path,
+            quantization_config=BitsAndBytesConfig(**config_kwargs),
+            device=torch_device,
+        )
+        single_file_model.save_pretrained(single_file_path)
+
+        expected_config = self.model_class.load_config(quantized_path)
+        saved_config = self.model_class.load_config(single_file_path)
+        assert saved_config["quantization_config"] == expected_config["quantization_config"]
