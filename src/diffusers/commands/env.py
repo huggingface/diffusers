@@ -57,7 +57,7 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
         download_parser = parser.add_parser(
             "env",
             help="Print versions of diffusers and its dependencies (for bug reports).",
-            usage="\n  diffusers-cli env",
+            usage="\n  diffusers env",
         )
         download_parser._optionals.title = "Options"
         download_parser.set_defaults(func=info_command_factory)
