@@ -176,5 +176,17 @@ def test_ideogram4_mrope_is_autocast_invariant():
     assert torch.equal(sin_ac, sin_ref)
 
 
+def test_ideogram4_mrope_is_dtype_cast_invariant():
+    rope = Ideogram4MRoPE(head_dim=256, base=5_000_000, mrope_section=(24, 20, 20)).to(torch_device)
+    position_ids = torch.tensor([[[0, 0, 0], [0, 0, 1], [0, 63, 63]]], device=torch_device) + IMAGE_POSITION_OFFSET
+
+    cos_ref, sin_ref = rope(position_ids)
+    rope.to(dtype=torch.bfloat16)
+    cos_bf16, sin_bf16 = rope(position_ids)
+
+    assert torch.equal(cos_bf16, cos_ref)
+    assert torch.equal(sin_bf16, sin_ref)
+
+
 class TestIdeogram4TransformerLoRA(Ideogram4TransformerTesterConfig, LoraTesterMixin):
     pass
