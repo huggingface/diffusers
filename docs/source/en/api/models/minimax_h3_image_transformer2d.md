@@ -17,6 +17,9 @@ It is the [`MiniMaxH3Transformer3DModel`] without its audio stream: a single sta
 
 The checkpoint is distilled to six sampling steps with Parallel Decoding Distillation (PDD), which keeps one output head per step. `forward` therefore takes `pdd_step_index`, the step it is running, and projects with that step's head.
 
+To mask padding rows in the packed sequence, pass `attention_kwargs={"attention_mask": mask}` as described for
+[`MiniMaxH3Transformer3DModel`].
+
 ```python
 import torch
 from diffusers import MiniMaxH3ImageTransformer2DModel
