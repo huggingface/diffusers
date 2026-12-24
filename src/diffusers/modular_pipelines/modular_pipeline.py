@@ -864,6 +864,7 @@ class ConditionalPipelineBlocks(ModularPipelineBlocks):
             logger.info(f"Running block: {block.__class__.__name__}")
             return block(pipeline, state)
         except Exception as e:
+            _add_component_load_error_notes(pipeline, block, e)
             error_msg = (
                 f"\nError in block: {block.__class__.__name__}\n"
                 f"Error details: {str(e)}\n"
@@ -1224,6 +1225,7 @@ class SequentialPipelineBlocks(ModularPipelineBlocks):
             try:
                 pipeline, state = block(pipeline, state)
             except Exception as e:
+                _add_component_load_error_notes(pipeline, block, e)
                 error_msg = (
                     f"\nError in block: ({block_name}, {block.__class__.__name__})\n"
                     f"Error details: {str(e)}\n"
@@ -1594,6 +1596,7 @@ class LoopSequentialPipelineBlocks(ModularPipelineBlocks):
             try:
                 components, state = block(components, state, **kwargs)
             except Exception as e:
+                _add_component_load_error_notes(components, block, e)
                 error_msg = (
                     f"\nError in block: ({block_name}, {block.__class__.__name__})\n"
                     f"Error details: {str(e)}\n"
@@ -1698,6 +1701,21 @@ class LoopSequentialPipelineBlocks(ModularPipelineBlocks):
 # 1. look into the serialization of modular_model_index.json, make sure the items are properly ordered like model_index.json (currently a mess)
 # 2. do we need ConfigSpec? the are basically just key/val kwargs
 # 3. imnprove docstring and potentially add validator for methods where we accept kwargs to be passed to from_pretrained/save_pretrained/load_components()
+def _add_component_load_error_notes(pipeline, block, error):
+    if not isinstance(pipeline, ModularPipeline) or not pipeline._component_load_errors or block.sub_blocks:
+        return
+
+    failed_none_access = isinstance(error, AttributeError) and error.obj is None and error.name is not None
+    failed_none_operation = isinstance(error, TypeError) and str(error).startswith("'NoneType' object is not ")
+    if not (failed_none_access or failed_none_operation):
+        return
+
+    for spec in block.expected_components:
+        load_error = pipeline._component_load_errors.get(spec.name)
+        if load_error and getattr(pipeline, spec.name, None) is None:
+            error.add_note(f"Possibly related component load failure for '{spec.name}': {load_error}")
+
+
 class ModularPipeline(ConfigMixin, PushToHubMixin):
     """
     Base class for all Modular pipelines.
@@ -1825,6 +1843,7 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         self._components_manager = components_manager
         self._collection = collection
         self._component_specs = {spec.name: deepcopy(spec) for spec in self._blocks.expected_components}
+        self._component_load_errors: dict[str, str] = {}
         self._config_specs = {spec.name: deepcopy(spec) for spec in self._blocks.expected_configs}
 
         # update component_specs and config_specs based on modular_model_index.json
@@ -2227,6 +2246,7 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
             if module is not None:
                 # actual library and class name of the module
                 library, class_name = _fetch_class_library_tuple(module)  # e.g. ("diffusers", "UNet2DConditionModel")
+                self._component_load_errors.pop(name, None)
             else:
                 # if module is None, e.g. self.register_components(unet=None) during __init__
                 # we do not update the spec,
@@ -2564,8 +2584,10 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
 
             try:
                 components_to_register[name] = spec.load(**component_load_kwargs)
-            except Exception:
+            except Exception as error:
                 tb = traceback.format_exc()
+                if getattr(self, name, None) is None:
+                    self._component_load_errors[name] = f"{type(error).__name__}: {error}"
                 if trust_remote_code_stripped and "trust_remote_code" in tb:
                     warning_msg = (
                         f"Failed to load component `{name}` from external repository "
@@ -2584,7 +2606,7 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
                         f"Failed to create component {name}:\n"
                         f"- Component spec: {spec}\n"
                         f"- load() called with kwargs: {component_load_kwargs}\n"
-                        "If this component is not required for your workflow you can safely ignore this message.\n\n"
+                        "You can ignore this warning if your workflow does not use this component.\n\n"
                         "Traceback:\n"
                         f"{tb}"
                     )
@@ -3029,7 +3051,8 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         with torch.no_grad():
             try:
                 _, state = self._blocks(self, state)
-            except Exception:
+            except Exception as e:
+                _add_component_load_error_notes(self, self._blocks, e)
                 error_msg = f"Error in block: ({self._blocks.__class__.__name__}):\n"
                 logger.error(error_msg)
                 raise
