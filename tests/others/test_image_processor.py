@@ -342,3 +342,31 @@ class TestImageProcessor:
             assert postprocessing_kwargs["crops_coords"] is None
             assert postprocessing_kwargs["original_image"] is None
             assert postprocessing_kwargs["original_mask"] is None
+
+    @pytest.mark.parametrize("mask_size", [(512, 512), (256, 512), (512, 256)])
+    @pytest.mark.parametrize("pad", [0, 32])
+    @pytest.mark.parametrize("mode", ["L", "RGB"])
+    def test_get_crop_region_empty_mask(self, mask_size, pad, mode):
+        mask_width, mask_height = mask_size
+        empty_mask = PIL.Image.new(mode, (mask_width, mask_height), 0)
+
+        x1, y1, x2, y2 = VaeImageProcessor.get_crop_region(empty_mask, width=512, height=512, pad=pad)
+
+        assert (x1, y1, x2, y2) == (0, 0, mask_width, mask_height)
+
+    def test_inpaint_processor_empty_mask_with_padding_mask_crop(self):
+        processor = InpaintProcessor()
+        image = PIL.Image.fromarray(np.full((64, 64, 3), 128, dtype=np.uint8))
+        empty_mask = PIL.Image.new("L", (64, 64), 0)
+
+        out_img, out_mask, postprocessing_kwargs = processor.preprocess(
+            image, mask=empty_mask, height=64, width=64, padding_mask_crop=8
+        )
+
+        assert postprocessing_kwargs["crops_coords"] == (0, 0, 64, 64)
+        assert isinstance(out_img, torch.Tensor)
+        assert isinstance(out_mask, torch.Tensor)
+
+        restored = processor.postprocess(out_img, output_type="pil", **postprocessing_kwargs)
+        assert len(restored) == 1
+        assert restored[0].size == (64, 64)
