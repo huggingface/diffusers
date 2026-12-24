@@ -19,13 +19,22 @@ from dataclasses import dataclass, field, replace
 from types import UnionType
 from typing import Any, Literal, Type, Union, get_args, get_origin
 
+import numpy as np
 import PIL.Image
 import torch
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from ..configuration_utils import ConfigMixin, FrozenDict
+from ..image_processor import is_valid_image
 from ..loaders.single_file_utils import _is_single_file_path_or_url
-from ..utils import DIFFUSERS_LOAD_ID_FIELDS, _resolve_dtype, is_sdnq_available, is_torch_available, logging
+from ..utils import (
+    DIFFUSERS_LOAD_ID_FIELDS,
+    _resolve_dtype,
+    deprecate,
+    is_sdnq_available,
+    is_torch_available,
+    logging,
+)
 from ..utils.constants import DIFFUSERS_SDNQ_TRANSFORMERS
 from ..utils.import_utils import _is_distribution_installed
 
@@ -565,6 +574,15 @@ class InputParam:
     required: bool = False
     description: str = ""
     kwargs_type: str = None
+    # Set when this input is a condition, to one of "text", "image", "mask", "video" or "audio".
+    # None means the input is not a condition.
+    condition_type: str = None
+    # True when ONE request (one prompt, i.e. one entry of the batch) takes several values of this condition, e.g.
+    # an edit pipeline that accepts several reference images for one prompt.
+    # This is not the same as "accepts a list": an input that takes one image per prompt also accepts a list of
+    # images for a list of prompts, and is not `condition_multiple`.
+    # Only valid together with `condition_type`: setting it on an input that is not a condition is an error.
+    condition_multiple: bool = False
     metadata: dict[str, Any] = None
     # set by `combine_inputs` when sub-blocks of a ConditionalPipelineBlocks declare different defaults for this
     # input: maps block name -> that block's declared default; `default` is None in that case and each block
@@ -572,6 +590,16 @@ class InputParam:
     defaults_by_block: dict[str, Any] = None
 
     def __post_init__(self):
+        condition_types = ("text", "image", "mask", "video", "audio")
+        if self.condition_type is not None and self.condition_type not in condition_types:
+            raise ValueError(
+                f"InputParam '{self.name}' declares an unknown `condition_type` {self.condition_type!r}. "
+                f"Use one of {condition_types}."
+            )
+        if self.condition_multiple and self.condition_type is None:
+            raise ValueError(
+                f"InputParam '{self.name}' sets `condition_multiple` but is not a condition: set `condition_type`."
+            )
         if self.required and self.default is not None:
             logger.warning(
                 f"InputParam '{self.name}' is required and declares a default ({self.default!r}), which cannot both "
@@ -1088,6 +1116,182 @@ def _normalize_requirements(reqs):
     _accumulate(reqs)
 
     return normalized
+
+
+def normalize_condition(inputs: list[InputParam], name: str, value: Any) -> list | None:
+    """Check the value of a condition against its declaration and return it as a list of items.
+
+    `inputs` are the declared inputs of the block (`self.inputs`), and `name` must be one of them that declares a
+    `condition_type`. One item is what one prompt gets from the condition: a single value, or a list of values when
+    the input declares `condition_multiple`.
+
+        without `condition_multiple`:   a -> [a]        [a, b] -> [a, b]
+        with `condition_multiple`:      a -> [[a]]      [a, b] -> [[a, b]]      [[a, b], [c]] -> [[a, b], [c]]
+
+    A tensor or array maps to exactly one form by its number of dimensions. For an image or mask, 2D or 3D is
+    one image and 4D is a list of images. For a video, 4D is one video and 5D is a list of videos. Any other
+    number of dimensions is an error.
+
+    The result has 1 item (shared by all prompts) or one item per prompt.
+    Returns None when `value` is None.
+    """
+    # get the declation for the input
+    input_param = next((param for param in inputs if param.name == name), None)
+    if input_param is None or input_param.condition_type is None:
+        raise ValueError(f"`{name}` is not a declared condition: declare it in `inputs` with a `condition_type`.")
+    if value is None:
+        return None
+    type = input_param.condition_type
+
+    # True when `v` is one value of this condition
+    def is_one(v):
+        if type == "text":
+            return isinstance(v, str)
+        if type in ("image", "mask"):
+            # a PIL image, or a 2D or 3D tensor or array
+            return is_valid_image(v)
+        if type == "video":
+            # a 4D tensor or array, or a non-empty list of frames
+            is_frames = isinstance(v, list) and len(v) > 0 and all(is_valid_image(f) for f in v)
+            return (isinstance(v, (np.ndarray, torch.Tensor)) and v.ndim == 4) or is_frames
+        if type == "audio":
+            return isinstance(v, (np.ndarray, torch.Tensor))
+
+    # what the user passed, for the error messages, e.g. "[Image, [Image, Image]]" or "5D Tensor"
+    def format_value(v):
+        if isinstance(v, list):
+            return "[" + ", ".join(format_value(e) for e in v) + "]"
+        if isinstance(v, (np.ndarray, torch.Tensor)):
+            return f"{v.ndim}D {v.__class__.__name__}"
+        return v.__class__.__name__
+
+    value_str = format_value(value)
+
+    # For a tensor or array, the batch dimension is read as a list. A list of images can be written as a list of
+    # tensors, e.g. [(3, 1024, 1024), (3, 1024, 1024)], or as one batched tensor, e.g. (2, 3, 1024, 1024). The
+    # batched form is converted into the list form here. It is 4D for images and masks, 5D for videos.
+    batch_ndim = {"image": 4, "mask": 4, "video": 5}.get(type)
+    if isinstance(value, (np.ndarray, torch.Tensor)) and value.ndim == batch_ndim:
+        value = list(value)
+    # A list of batched tensors, e.g. [(1, 3, 1024, 1024), (1, 3, 1024, 1024)], is deprecated: each entry would be a
+    # list of images, so the same input could be read as a list or as a list of lists. It is still accepted and
+    # flattened into one list of images, as the image and video processors do.
+    elif (
+        isinstance(value, list)
+        and len(value) > 0
+        and all(isinstance(v, (np.ndarray, torch.Tensor)) and v.ndim == batch_ndim for v in value)
+    ):
+        deprecate(
+            f"list of {batch_ndim}d tensors",
+            "1.0.0",
+            f"Passing `{name}` as a list of {batch_ndim}d tensors or arrays is deprecated and will be removed in "
+            f"version 1.0.0. Concatenate the list along the batch dimension and pass it as a single {batch_ndim}d "
+            "tensor or array instead.",
+            standard_warn=False,
+        )
+        value = [entry for v in value for entry in v]
+
+    if not input_param.condition_multiple:
+        # one item is a single value: normalize to a list of values
+        if is_one(value):
+            # image -> [image]
+            return [value]
+        if isinstance(value, list) and len(value) > 0 and all(is_one(v) for v in value):
+            # [image_1, image_2] is kept: one image per prompt
+            return value
+        raise ValueError(
+            f"`{name}` takes one {type} per prompt: pass a single {type}, or a list with one {type} per prompt. "
+            f"Got {value_str}."
+        )
+
+    # one item is a list of values: normalize to a list of lists
+    if is_one(value):
+        # image -> [[image]]
+        return [[value]]
+    if isinstance(value, list) and len(value) > 0 and all(is_one(v) for v in value):
+        # [image_1, image_2] -> [[image_1, image_2]]
+        # a flat list is always one item, shared by all prompts, also when it happens to have one value per
+        # prompt. One item per prompt is written as a list of lists.
+        return [value]
+    if (
+        isinstance(value, list)
+        and len(value) > 0
+        and all(isinstance(v, list) and len(v) > 0 and all(is_one(e) for e in v) for v in value)
+    ):
+        # [[image_1, image_2], [image_3]] is kept: two images for the first prompt, one for the second
+        return value
+    # anything else, e.g. [image_1, [image_2, image_3]]
+    raise ValueError(
+        f"`{name}` takes a list of {type}s per prompt: pass a list of {type}s (shared by all prompts), or a list of "
+        f"lists with one list per prompt. A list cannot mix {type}s and lists. Got {value_str}."
+    )
+
+
+def repeat_tensor_to_batch_size(
+    input_name: str,
+    input_tensor: torch.Tensor | list,
+    batch_size: int,
+    num_images_per_prompt: int = 1,
+) -> torch.Tensor | list:
+    """Repeat tensor elements to match the final batch size.
+
+    This function expands a tensor's batch dimension to match the final batch size (batch_size * num_images_per_prompt)
+    by repeating each element along dimension 0. A list is handled the same way, with its entries as the elements.
+
+    The input tensor must have batch size 1 or batch_size. The function will:
+    - If batch size is 1: repeat each element (batch_size * num_images_per_prompt) times
+    - If batch size equals batch_size: repeat each element num_images_per_prompt times
+
+    Args:
+        input_name (str): Name of the input tensor (used for error messages)
+        input_tensor (torch.Tensor or list): The tensor or list to repeat. Must have batch size 1 or batch_size.
+        batch_size (int): The base batch size (number of prompts)
+        num_images_per_prompt (int, optional): Number of images to generate per prompt. Defaults to 1.
+
+    Returns:
+        torch.Tensor or list: The repeated tensor or list with final batch size (batch_size * num_images_per_prompt)
+
+    Raises:
+        ValueError: If input_tensor is not a torch.Tensor or a list, or has invalid batch size
+
+    Examples:
+        tensor = torch.tensor([[1, 2, 3]]) # shape: [1, 3] repeated = repeat_tensor_to_batch_size("image", tensor,
+        batch_size=2, num_images_per_prompt=2) repeated # tensor([[1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3]]) - shape:
+        [4, 3]
+
+        tensor = torch.tensor([[1, 2, 3], [4, 5, 6]]) # shape: [2, 3] repeated = repeat_tensor_to_batch_size("image",
+        tensor, batch_size=2, num_images_per_prompt=2) repeated # tensor([[1, 2, 3], [1, 2, 3], [4, 5, 6], [4, 5, 6]])
+        - shape: [4, 3]
+
+        repeat_tensor_to_batch_size("lengths", [7, 9], batch_size=2, num_images_per_prompt=2) # [7, 7, 9, 9]
+    """
+    # make sure input is a tensor or a list
+    if not isinstance(input_tensor, (torch.Tensor, list)):
+        raise ValueError(f"`{input_name}` must be a tensor or a list")
+
+    # make sure input e.g. image_latents has batch size 1 or batch_size same as prompts
+    input_batch_size = len(input_tensor)
+    if input_batch_size == 1:
+        repeat_by = batch_size * num_images_per_prompt
+    elif input_batch_size == batch_size:
+        repeat_by = num_images_per_prompt
+    else:
+        expected = "1 (shared by all prompts)"
+        if batch_size > 1:
+            expected += f" or {batch_size} (one per prompt)"
+        raise ValueError(
+            f"`{input_name}` has batch size {input_batch_size}, but the call has {batch_size} prompt(s). "
+            f"Pass batch size {expected}."
+        )
+
+    # a list: repeat each entry, keeping the order, e.g. [a, b] -> [a, a, b, b]
+    if isinstance(input_tensor, list):
+        return [entry for entry in input_tensor for _ in range(repeat_by)]
+
+    # expand the tensor to match the batch_size * num_images_per_prompt
+    input_tensor = input_tensor.repeat_interleave(repeat_by, dim=0)
+
+    return input_tensor
 
 
 def combine_inputs(*named_input_lists: list[tuple[str, list[InputParam]]]) -> list[InputParam]:

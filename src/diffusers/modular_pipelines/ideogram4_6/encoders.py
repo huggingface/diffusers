@@ -22,7 +22,7 @@ from ...image_processor import VaeImageProcessor
 from ...models import AutoencoderKLFlux2
 from ...utils import is_peft_available, is_transformers_version, logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam, normalize_condition
 from .modular_pipeline import Ideogram46ModularPipeline
 
 
@@ -323,8 +323,8 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
 
       Outputs:
           reference_latents (`list`):
-              The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list when the
-              prompts share the references, one list per prompt otherwise.
+              The normalized latents of the reference images: one list per list of `reference_images`, with one (1, C,
+              H, W) tensor per image.
           height (`int`):
               The height the image is generated at (derived from the first reference image if not given).
           width (`int`):
@@ -376,6 +376,9 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
                     "The reference images of the edit: a list of PIL images shared by every prompt, or one list of "
                     "PIL images per prompt."
                 ),
+                # One item is the list of reference images of one prompt
+                condition_type="image",
+                condition_multiple=True,
             ),
             InputParam.template("height"),
             InputParam.template("width"),
@@ -388,8 +391,8 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
                 name="reference_latents",
                 type_hint=list,
                 description=(
-                    "The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list "
-                    "when the prompts share the references, one list per prompt otherwise."
+                    "The normalized latents of the reference images: one list per list of `reference_images`, with "
+                    "one (1, C, H, W) tensor per image."
                 ),
             ),
             OutputParam(
@@ -479,17 +482,11 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
     ) -> tuple[Ideogram46ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
 
-        # One list of images shared by every prompt, or one list of images per prompt.
-        reference_images = block_state.reference_images
-        if not isinstance(reference_images, list) or not reference_images:
-            raise TypeError("`reference_images` must be a non-empty list of PIL images, or one such list per prompt.")
-        per_prompt = all(isinstance(images, list) for images in reference_images)
-        image_lists = reference_images if per_prompt else [reference_images]
+        # A list of lists of images
+        image_lists = normalize_condition(self.inputs, "reference_images", block_state.reference_images)
         for images in image_lists:
-            if not images or not all(isinstance(image, PIL.Image.Image) for image in images):
-                raise TypeError(
-                    "`reference_images` must be a non-empty list of PIL images, or one such list per prompt."
-                )
+            if not all(isinstance(image, PIL.Image.Image) for image in images):
+                raise TypeError("`reference_images` must be PIL images.")
         if (block_state.height is None) != (block_state.width is None):
             raise ValueError("Pass both `height` and `width`, or neither.")
 
@@ -538,7 +535,7 @@ class Ideogram46ReferenceImageEncoderStep(ModularPipelineBlocks):
                 )
                 latents.append(z)
             reference_latents.append(latents)
-        block_state.reference_latents = reference_latents if per_prompt else reference_latents[0]
+        block_state.reference_latents = reference_latents
 
         self.set_block_state(state, block_state)
         return components, state

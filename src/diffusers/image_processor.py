@@ -645,20 +645,31 @@ class VaeImageProcessor(ConfigMixin):
 
         # Expand the missing dimension for 3-dimensional pytorch tensor or numpy array that represents grayscale image
         if self.config.do_convert_grayscale and isinstance(image, (torch.Tensor, np.ndarray)) and image.ndim == 3:
+            deprecation_message = (
+                "Passing a batch of grayscale images as a 3d tensor or array (batch x height x width) is deprecated "
+                "and will raise an error in version 1.0.0, because it cannot be told apart from a single image. Pass "
+                "a 4d tensor (batch x 1 x height x width), e.g. `mask.unsqueeze(1)`, a 4d array (batch x height x "
+                "width x 1), e.g. `mask[..., None]`, or a list of 2d images instead."
+            )
             if isinstance(image, torch.Tensor):
                 # if image is a pytorch tensor could have 2 possible shapes:
-                #    1. batch x height x width: we should insert the channel dimension at position 1
+                #    1. batch x height x width: we should insert the channel dimension at position 1 (deprecate)
                 #    2. channel x height x width: we should insert batch dimension at position 0,
                 #       however, since both channel and batch dimension has same size 1, it is same to insert at position 1
                 #    for simplicity, we insert a dimension of size 1 at position 1 for both cases
+                if image.shape[0] > 1:
+                    # only a batch has a first dimension larger than 1
+                    deprecate("3d batch of grayscale images", "1.0.0", deprecation_message, standard_warn=False)
                 image = image.unsqueeze(1)
             else:
                 # if it is a numpy array, it could have 2 possible shapes:
-                #   1. batch x height x width: insert channel dimension on last position
+                #   1. batch x height x width: insert channel dimension on last position (deprecate)
                 #   2. height x width x channel: insert batch dimension on first position
                 if image.shape[-1] == 1:
                     image = np.expand_dims(image, axis=0)
                 else:
+                    if image.shape[0] > 1:
+                        deprecate("3d batch of grayscale images", "1.0.0", deprecation_message, standard_warn=False)
                     image = np.expand_dims(image, axis=-1)
 
         if isinstance(image, list) and isinstance(image[0], np.ndarray) and image[0].ndim == 4:
@@ -711,7 +722,8 @@ class VaeImageProcessor(ConfigMixin):
         elif isinstance(image[0], torch.Tensor):
             image = torch.cat(image, axis=0) if image[0].ndim == 4 else torch.stack(image, axis=0)
 
-            if self.config.do_convert_grayscale and image.ndim == 3:
+            # a stack of 2D images has no channel dimension yet
+            if image.ndim == 3:
                 image = image.unsqueeze(1)
 
             channel = image.shape[1]

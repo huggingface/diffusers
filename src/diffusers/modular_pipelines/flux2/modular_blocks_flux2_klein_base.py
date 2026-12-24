@@ -62,9 +62,9 @@ class Flux2KleinBaseVaeEncoderSequentialStep(SequentialPipelineBlocks):
 
       Outputs:
           condition_images (`list`):
-              TODO: Add description.
+              The preprocessed reference images: one list per item (1 item, or one per prompt)
           image_latents (`list`):
-              List of latent representations for each reference image
+              Latents of the reference images: one list per item (1 item, or one per prompt)
     """
 
     model_name = "flux2"
@@ -101,9 +101,9 @@ class Flux2KleinBaseAutoVaeEncoderStep(AutoPipelineBlocks):
 
       Outputs:
           condition_images (`list`):
-              TODO: Add description.
+              The preprocessed reference images: one list per item (1 item, or one per prompt)
           image_latents (`list`):
-              List of latent representations for each reference image
+              Latents of the reference images: one list per item (1 item, or one per prompt)
     """
 
     block_classes = [Flux2KleinBaseVaeEncoderSequentialStep]

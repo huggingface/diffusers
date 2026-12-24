@@ -19,7 +19,7 @@ from transformers import AutoProcessor, Mistral3ForConditionalGeneration, Qwen2T
 from ...configuration_utils import FrozenDict
 from ...guiders import ClassifierFreeGuidance
 from ...models import AutoencoderKLFlux2
-from ...utils import logging
+from ...utils import deprecate, logging
 from ...utils.torch_utils import get_module_execution_device
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam
@@ -80,7 +80,7 @@ class Flux2TextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
+            InputParam("prompt", condition_type="text"),
             InputParam("max_sequence_length", type_hint=int, default=512, required=False),
             InputParam("text_encoder_out_layers", type_hint=tuple[int], default=(10, 20, 30), required=False),
         ]
@@ -195,7 +195,7 @@ class Flux2RemoteTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
+            InputParam("prompt", condition_type="text"),
         ]
 
     @property
@@ -274,7 +274,7 @@ class Flux2KleinTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
+            InputParam("prompt", condition_type="text"),
             InputParam("max_sequence_length", type_hint=int, default=512, required=False),
             InputParam("text_encoder_out_layers", type_hint=tuple[int], default=(9, 18, 27), required=False),
         ]
@@ -412,7 +412,7 @@ class Flux2KleinBaseTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
+            InputParam("prompt", condition_type="text"),
             InputParam("max_sequence_length", type_hint=int, default=512, required=False),
             InputParam("text_encoder_out_layers", type_hint=tuple[int], default=(9, 18, 27), required=False),
         ]
@@ -554,7 +554,7 @@ class Flux2VaeEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("condition_images", type_hint=list[torch.Tensor]),
+            InputParam("condition_images", type_hint=list[list[torch.Tensor]]),
             InputParam("generator"),
         ]
 
@@ -563,8 +563,8 @@ class Flux2VaeEncoderStep(ModularPipelineBlocks):
         return [
             OutputParam(
                 "image_latents",
-                type_hint=list[torch.Tensor],
-                description="List of latent representations for each reference image",
+                type_hint=list[list[torch.Tensor]],
+                description="Latents of the reference images: one list per item (1 item, or one per prompt)",
             ),
         ]
 
@@ -605,17 +605,35 @@ class Flux2VaeEncoderStep(ModularPipelineBlocks):
         device = components._execution_device
         dtype = components.vae.dtype
 
-        image_latents = []
-        for image in condition_images:
-            image = image.to(device=device, dtype=dtype)
-            latent = self._encode_vae_image(
-                vae=components.vae,
-                image=image,
-                generator=block_state.generator,
+        # A flat list of tensors, e.g. [(1, 3, 1024, 1024), (1, 3, 1024, 1024)], is the deprecated form: it is read as
+        # one item, and the latents are returned as a flat list too.
+        is_flat_list = all(isinstance(image, torch.Tensor) for image in condition_images)
+        if is_flat_list:
+            deprecate(
+                "flat list of condition_images",
+                "1.0.0",
+                "Passing `condition_images` as a flat list of tensors is deprecated and will be removed in version "
+                "1.0.0. Pass a list of lists instead, with one list of images per prompt, e.g. `[condition_images]` "
+                "for a list shared by all prompts.",
+                standard_warn=False,
             )
-            image_latents.append(latent)
+            condition_images = [condition_images]
 
-        block_state.image_latents = image_latents
+        # One list of latents per item
+        image_latents = []
+        for item in condition_images:
+            item_latents = []
+            for image in item:
+                image = image.to(device=device, dtype=dtype)
+                latent = self._encode_vae_image(
+                    vae=components.vae,
+                    image=image,
+                    generator=block_state.generator,
+                )
+                item_latents.append(latent)
+            image_latents.append(item_latents)
+
+        block_state.image_latents = image_latents[0] if is_flat_list else image_latents
 
         self.set_block_state(state, block_state)
         return components, state

@@ -23,7 +23,7 @@ from ...image_processor import VaeImageProcessor
 from ...models import AutoencoderKL
 from ...utils import is_ftfy_available, logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam, normalize_condition
 from .modular_pipeline import ZImageModularPipeline
 
 
@@ -293,7 +293,8 @@ class ZImageVaeImageEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("image", type_hint=PIL.Image.Image, required=True),
+            # One item is one image
+            InputParam("image", type_hint=PIL.Image.Image, required=True, condition_type="image"),
             InputParam("height"),
             InputParam("width"),
             InputParam("generator"),
@@ -324,7 +325,8 @@ class ZImageVaeImageEncoderStep(ModularPipelineBlocks):
         block_state = self.get_block_state(state)
         self.check_inputs(components, block_state)
 
-        image = block_state.image
+        # a list of images: 1 image is shared by all prompts, otherwise there is one image per prompt
+        image = normalize_condition(self.inputs, "image", block_state.image)
 
         device = components._execution_device
         dtype = torch.float32
