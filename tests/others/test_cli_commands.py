@@ -19,6 +19,7 @@ One test per contract that would ship broken if regressed. Grouped by command.
 import json
 import os
 import subprocess
+import sys
 import wave
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
@@ -30,6 +31,7 @@ from huggingface_hub.cli._output import OutputFormat, out
 from PIL import Image
 
 from diffusers.commands.custom_blocks import CustomBlocksCommand
+from diffusers.commands.diffusers_cli import deprecated_main
 from diffusers.commands.run import (
     RunCommand,
     _build_task_kwargs,
@@ -56,7 +58,7 @@ from diffusers.utils.testing_utils import (
 from ..testing_utils import is_lora
 
 
-AVAILABLE_COMMANDS = ("env", "fp16_safetensors", "custom_blocks", "run", "schema", "skills")
+AVAILABLE_COMMANDS = ("env", "fp16_safetensors", "custom_blocks", "run", "schema", "serve", "skills")
 
 
 class TestRunCommand:
@@ -247,6 +249,10 @@ class TestRunCommand:
     @require_torch
     # `--attention-backend` only exposes Hub-hosted kernels, all of which need `kernels>=0.12`.
     @require_kernels_version_greater_or_equal("0.12")
+    @pytest.mark.skipif(
+        torch.cuda.is_available() and torch.cuda.get_device_capability() < (8, 0),
+        reason="An SM80 or newer GPU is required for the flash_hub backend.",
+    )
     def test_attention_backend_arg(self):
         from diffusers.models.attention_dispatch import AttentionBackendName
 
@@ -497,3 +503,13 @@ class TestCli:
         assert result.returncode == 0
         for cmd in AVAILABLE_COMMANDS:
             assert cmd in result.stdout
+
+    def test_diffusers_cli_entry_point_deprecation(self, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["diffusers-cli", "--help"])
+        with (
+            pytest.warns(
+                FutureWarning, match=r"`diffusers-cli` is deprecated and will be removed in version 1\.0\.0\."
+            ),
+            pytest.raises(SystemExit),
+        ):
+            deprecated_main()
