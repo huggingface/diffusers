@@ -97,6 +97,12 @@ class BaseGuidance(ConfigMixin, PushToHubMixin):
     def enable(self):
         self._enabled = True
 
+    def _reset_step_state(self) -> None:
+        self._step = None
+        self._num_inference_steps = None
+        self._timestep = None
+        self._count_prepared = 0
+
     def set_state(self, step: int, num_inference_steps: int, timestep: torch.LongTensor) -> None:
         self._step = step
         self._num_inference_steps = num_inference_steps
