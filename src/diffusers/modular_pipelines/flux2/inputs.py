@@ -39,7 +39,7 @@ class Flux2TextInputStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("num_images_per_prompt", default=1),
+            InputParam.template("num_images_per_prompt"),
             InputParam(
                 "prompt_embeds",
                 required=True,
@@ -103,7 +103,7 @@ class Flux2KleinBaseTextInputStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("num_images_per_prompt", default=1),
+            InputParam.template("num_images_per_prompt"),
             InputParam(
                 "prompt_embeds",
                 required=True,
@@ -196,9 +196,9 @@ class Flux2ProcessImagesInputStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("image"),
-            InputParam("height"),
-            InputParam("width"),
+            InputParam.template("image", required=False, condition_multiple=True),
+            InputParam.template("height"),
+            InputParam.template("width"),
         ]
 
     @property

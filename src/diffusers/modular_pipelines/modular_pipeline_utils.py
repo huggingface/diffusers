@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import copy
 import inspect
 import re
 from collections import OrderedDict
@@ -374,10 +375,12 @@ INPUT_PARAM_TEMPLATES = {
         "type_hint": str,
         "required": True,
         "description": "The prompt or prompts to guide image generation.",
+        "condition_type": "text",
     },
     "negative_prompt": {
         "type_hint": str,
         "description": "The prompt or prompts not to guide the image generation.",
+        "condition_type": "text",
     },
     "max_sequence_length": {
         "type_hint": int,
@@ -387,24 +390,29 @@ INPUT_PARAM_TEMPLATES = {
     "height": {
         "type_hint": int,
         "description": "The height in pixels of the generated image.",
+        "metadata": {"gms": {"type": "integer", "min": 256, "max": 2048}},
     },
     "width": {
         "type_hint": int,
         "description": "The width in pixels of the generated image.",
+        "metadata": {"gms": {"type": "integer", "min": 256, "max": 2048}},
     },
     "num_inference_steps": {
         "type_hint": int,
         "default": 50,
         "description": "The number of denoising steps.",
+        "metadata": {"gms": {"name": "steps", "type": "integer", "min": 1, "max": 100}},
     },
     "num_images_per_prompt": {
         "type_hint": int,
         "default": 1,
         "description": "The number of images to generate per prompt.",
+        "metadata": {"gms": {"name": "num_outputs", "type": "integer", "min": 1, "max": 4}},
     },
     "generator": {
         "type_hint": torch.Generator,
         "description": "Torch generator for deterministic generation.",
+        "metadata": {"gms": {"name": "seed", "type": "integer"}},
     },
     "sigmas": {
         "type_hint": list[float],
@@ -414,11 +422,13 @@ INPUT_PARAM_TEMPLATES = {
         "type_hint": float,
         "default": 0.9,
         "description": "Strength for img2img/inpainting.",
+        "metadata": {"gms": {"type": "number", "min": 0.0, "max": 1.0}},
     },
     "image": {
         "type_hint": PIL.Image.Image | list[PIL.Image.Image],
         "required": True,
         "description": "Reference image(s) for denoising. Can be a single image or list of images.",
+        "condition_type": "image",
     },
     "latents": {
         "type_hint": torch.Tensor,
@@ -447,6 +457,8 @@ INPUT_PARAM_TEMPLATES = {
         "type_hint": PIL.Image.Image,
         "required": True,
         "description": "Mask image for inpainting.",
+        "condition_type": "mask",
+        "metadata": {"gms": {"name": "mask"}},
     },
     "padding_mask_crop": {
         "type_hint": int,
@@ -457,6 +469,7 @@ INPUT_PARAM_TEMPLATES = {
         "type_hint": PIL.Image.Image,
         "required": True,
         "description": "Control image for ControlNet conditioning.",
+        "condition_type": "image",
     },
     "control_guidance_start": {
         "type_hint": float,
@@ -518,10 +531,12 @@ OUTPUT_PARAM_TEMPLATES = {
     "images": {
         "type_hint": list[PIL.Image.Image],
         "description": "Generated images.",
+        "metadata": {"gms": {"name": "image", "type": "image"}},
     },
     "videos": {
         "type_hint": list[PIL.Image.Image],
         "description": "The generated videos.",
+        "metadata": {"gms": {"name": "video", "type": "video"}},
     },
     "latents": {
         "type_hint": torch.Tensor,
@@ -565,6 +580,15 @@ class InputParam:
     required: bool = False
     description: str = ""
     kwargs_type: str = None
+    # Set when this input is a condition, to one of "text", "image", "mask", "video" or "audio".
+    # None means the input is not a condition.
+    condition_type: str = None
+    # True when ONE request (one prompt, i.e. one entry of the batch) takes several values of this condition, e.g.
+    # an edit pipeline that accepts several reference images for one prompt.
+    # This is not the same as "accepts a list": an input that takes one image per prompt also accepts a list of
+    # images for a list of prompts, and is not `condition_multiple`.
+    # Only valid together with `condition_type`: setting it on an input that is not a condition is an error.
+    condition_multiple: bool = False
     metadata: dict[str, Any] = None
     # set by `combine_inputs` when sub-blocks of a ConditionalPipelineBlocks declare different defaults for this
     # input: maps block name -> that block's declared default; `default` is None in that case and each block
@@ -572,6 +596,16 @@ class InputParam:
     defaults_by_block: dict[str, Any] = None
 
     def __post_init__(self):
+        condition_types = ("text", "image", "mask", "video", "audio")
+        if self.condition_type is not None and self.condition_type not in condition_types:
+            raise ValueError(
+                f"InputParam '{self.name}' declares an unknown `condition_type` {self.condition_type!r}. "
+                f"Use one of {condition_types}."
+            )
+        if self.condition_multiple and self.condition_type is None:
+            raise ValueError(
+                f"InputParam '{self.name}' sets `condition_multiple` but is not a condition: set `condition_type`."
+            )
         if self.required and self.default is not None:
             logger.warning(
                 f"InputParam '{self.name}' is required and declares a default ({self.default!r}), which cannot both "
@@ -599,6 +633,16 @@ class InputParam:
 
         if note and "description" in template_kwargs:
             template_kwargs["description"] = f"{template_kwargs['description']} ({note})"
+
+        # A `metadata` override is merged into the template's, one level deep, so that e.g. adding
+        # `metadata={"gms": {"max": 100}}` keeps the name the template declares under "gms".
+        metadata = copy.deepcopy(template_kwargs.pop("metadata", None))
+        if "metadata" in overrides and metadata is not None:
+            for key, value in (overrides.pop("metadata") or {}).items():
+                both_dicts = isinstance(value, dict) and isinstance(metadata.get(key), dict)
+                metadata[key] = {**metadata[key], **value} if both_dicts else value
+        if metadata is not None:
+            template_kwargs["metadata"] = metadata
 
         template_kwargs.update(overrides)
         return cls(name=name, **template_kwargs)
@@ -635,6 +679,16 @@ class OutputParam:
 
         if note and "description" in template_kwargs:
             template_kwargs["description"] = f"{template_kwargs['description']} ({note})"
+
+        # A `metadata` override is merged into the template's, one level deep, so that e.g. adding
+        # `metadata={"gms": {"max": 100}}` keeps the name the template declares under "gms".
+        metadata = copy.deepcopy(template_kwargs.pop("metadata", None))
+        if "metadata" in overrides and metadata is not None:
+            for key, value in (overrides.pop("metadata") or {}).items():
+                both_dicts = isinstance(value, dict) and isinstance(metadata.get(key), dict)
+                metadata[key] = {**metadata[key], **value} if both_dicts else value
+        if metadata is not None:
+            template_kwargs["metadata"] = metadata
 
         template_kwargs.update(overrides)
         return cls(name=name, **template_kwargs)
