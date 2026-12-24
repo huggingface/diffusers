@@ -1313,7 +1313,7 @@ class AutoencoderKLLTX2Video(ModelMixin, AutoencoderMixin, ConfigMixin, FromOrig
             if temb is not None:
                 decoded_slices = [
                     self._decode(z_slice, t_slice, causal=causal).sample
-                    for z_slice, t_slice in (z.split(1), temb.split(1))
+                    for z_slice, t_slice in zip(z.split(1), temb.split(1), strict=True)
                 ]
             else:
                 decoded_slices = [self._decode(z_slice, causal=causal).sample for z_slice in z.split(1)]

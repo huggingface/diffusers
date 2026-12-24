@@ -107,3 +107,57 @@ class TestAutoencoderKLLTX2VideoMemory(AutoencoderKLLTX2VideoTesterConfig, Memor
 
 class TestAutoencoderKLLTX2VideoSlicingTiling(AutoencoderKLLTX2VideoTesterConfig, AutoencoderTesterMixin):
     """Slicing and tiling tests for AutoencoderKLLTX2Video."""
+
+    @pytest.mark.parametrize("num_timesteps", [1, 3])
+    @pytest.mark.parametrize("causal", [True, False])
+    def test_decode_slicing_mismatched_timesteps(self, num_timesteps, causal):
+        init_dict = self.get_init_dict()
+        init_dict["timestep_conditioning"] = True
+        torch.manual_seed(0)
+        model = self.model_class(**init_dict).to(torch_device).eval()
+        latents = randn_tensor(
+            (2, init_dict["latent_channels"], 2, 2, 2), generator=self.generator, device=torch_device
+        )
+        model.enable_slicing()
+        with torch.no_grad(), pytest.raises(ValueError):
+            model.decode(latents, temb=torch.ones(num_timesteps, device=torch_device), causal=causal)
+
+    @pytest.mark.parametrize("batch_size", [1, 2, 3])
+    @pytest.mark.parametrize("return_dict", [True, False])
+    @pytest.mark.parametrize("causal", [None, True, False])
+    def test_decode_slicing_with_timestep(self, batch_size, return_dict, causal):
+        init_dict = self.get_init_dict()
+        init_dict["timestep_conditioning"] = True
+        torch.manual_seed(0)
+        model = self.model_class(**init_dict).to(torch_device).eval()
+        latents = randn_tensor(
+            (batch_size, init_dict["latent_channels"], 2, 2, 2), generator=self.generator, device=torch_device
+        )
+        timesteps = torch.linspace(0.05, 0.15, batch_size, device=torch_device)
+
+        with torch.no_grad():
+            expected = torch.cat(
+                [
+                    model.decode(latents[i : i + 1], temb=timesteps[i : i + 1], causal=causal).sample
+                    for i in range(batch_size)
+                ]
+            )
+            batched = model.decode(latents, temb=timesteps, causal=causal).sample
+            torch.testing.assert_close(batched, expected, atol=1e-5, rtol=1e-4)
+
+            model.enable_slicing()
+            output = model.decode(latents, temb=timesteps, causal=causal, return_dict=return_dict)
+            if return_dict:
+                sliced = output.sample
+            else:
+                assert isinstance(output, tuple)
+                assert len(output) == 1
+                sliced = output[0]
+
+            assert sliced.shape == (batch_size, *self.output_shape)
+            assert sliced.dtype == latents.dtype
+            torch.testing.assert_close(sliced, expected, atol=1e-5, rtol=1e-4)
+
+            model.disable_slicing()
+            restored = model.decode(latents, temb=timesteps, causal=causal).sample
+            torch.testing.assert_close(restored, batched, atol=0, rtol=0)

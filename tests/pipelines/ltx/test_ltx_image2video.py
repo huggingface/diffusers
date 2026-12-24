@@ -131,6 +131,28 @@ class LTXImageToVideoPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestLTXImageToVideoPipeline(LTXImageToVideoPipelineTesterConfig, PipelineTesterMixin):
+    def test_timestep_conditioning_multiple_videos_per_prompt(self):
+        pipe = self.get_pipeline()
+        pipe.vae = type(pipe.vae).from_config(pipe.vae.config, timestep_conditioning=True).eval()
+        pipe.vae.use_framewise_encoding = False
+        pipe.vae.use_framewise_decoding = False
+        pipe.vae.enable_slicing()
+        inputs = self.get_dummy_inputs()
+        inputs.update(num_videos_per_prompt=2, decode_timestep=0.05)
+        assert pipe(**inputs).frames.shape[0] == 2
+
+        inputs.update(
+            decode_timestep=[0.05, 0.15],
+            prompt=["a cat", "a dog"],
+            negative_prompt=["", ""],
+            generator=self.get_generator(0),
+        )
+        per_prompt = pipe(**inputs, decode_noise_scale=[0.1, 0.2]).frames
+        inputs.update(generator=self.get_generator(0), decode_timestep=[0.05, 0.05, 0.15, 0.15])
+        per_video = pipe(**inputs, decode_noise_scale=[0.1, 0.1, 0.2, 0.2]).frames
+        assert per_prompt.shape[0] == 4
+        torch.testing.assert_close(per_prompt, per_video)
+
     def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
