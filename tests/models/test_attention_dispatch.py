@@ -52,7 +52,7 @@ from .testing_utils.parallelism import DEVICE_CONFIG, _find_free_port
 GRAD_RTOL = 2e-2
 
 
-def _attention_backward_parity_worker(rank, world_size, master_port, cp_dict, attention_backend, return_dict):
+def _attention_backward_parity_worker(rank, world_size, master_port, cp_dict, attention_backend, mask_type=None):
     """Op-level worker: check `dispatch_attention_fn` gradients against a single-process reference.
 
     This guards the ring-attention backward pass, which historically produced silently wrong
@@ -80,11 +80,22 @@ def _attention_backward_parity_worker(rank, world_size, master_port, cp_dict, at
         k = torch.randn(B, S, H, D, device=device, dtype=torch.bfloat16)
         v = torch.randn(B, S, H, D, device=device, dtype=torch.bfloat16)
         grad_out = torch.randn(B, S, H, D, device=device, dtype=torch.bfloat16)
+        attn_mask = None
+        if mask_type is not None:
+            attn_mask = torch.ones(1, 1, 1, S, device=device, dtype=torch.bool)
+            if mask_type != "all_true":
+                attn_mask[..., S // world_size - 16 : S // world_size] = False
+                attn_mask[..., -24:] = False
+            if mask_type == "additive":
+                attn_mask = torch.zeros_like(attn_mask, dtype=q.dtype).masked_fill(~attn_mask, float("-inf"))
 
         # Reference: full-sequence fp32 SDPA gradients on a single process.
         q_ref, k_ref, v_ref = (t.float().requires_grad_(True) for t in (q, k, v))
         ref_out = F.scaled_dot_product_attention(
-            q_ref.transpose(1, 2), k_ref.transpose(1, 2), v_ref.transpose(1, 2)
+            q_ref.transpose(1, 2),
+            k_ref.transpose(1, 2),
+            v_ref.transpose(1, 2),
+            attn_mask=attn_mask.float() if mask_type == "additive" else attn_mask,
         ).transpose(1, 2)
         ref_dq, ref_dk, ref_dv = torch.autograd.grad(ref_out, (q_ref, k_ref, v_ref), grad_out.float())
 
@@ -100,26 +111,87 @@ def _attention_backward_parity_worker(rank, world_size, master_port, cp_dict, at
         # Each rank runs its sequence shard through the templated CP attention path.
         shard = slice(rank * S // world_size, (rank + 1) * S // world_size)
         qs, ks, vs = (t.detach()[:, shard].clone().requires_grad_(True) for t in (q, k, v))
+        local_mask = attn_mask[..., shard].contiguous() if attn_mask is not None else None
         with attention_backend_ctx(attention_backend):
-            out = dispatch_attention_fn(qs, ks, vs, parallel_config=parallel_config)
+            out = dispatch_attention_fn(qs, ks, vs, attn_mask=local_mask, parallel_config=parallel_config)
+        if mask_type is not None:
+            torch.testing.assert_close(out.float(), ref_out[:, shard], atol=1e-2, rtol=1e-2)
         out.backward(grad_out[:, shard])
 
-        rel_errs = {}
         for name, got, ref in (("dq", qs.grad, ref_dq), ("dk", ks.grad, ref_dk), ("dv", vs.grad, ref_dv)):
             ref_shard = ref[:, shard].to(got.dtype)
-            rel_errs[name] = ((got - ref_shard).norm() / ref_shard.norm()).item()
-
-        if rank == 0:
-            return_dict["status"] = "success"
-            return_dict["rel_errs"] = dict(rel_errs)
-
-    except Exception as e:
-        if rank == 0:
-            return_dict["status"] = "error"
-            return_dict["error"] = repr(e)
+            rel_err = ((got - ref_shard).norm() / ref_shard.norm()).item()
+            assert rel_err < GRAD_RTOL, (
+                f"{attention_backend} {cp_dict} {mask_type} rank {rank} gradient {name}: {rel_err:.3e} >= {GRAD_RTOL:.1e}"
+            )
     finally:
         if dist.is_initialized():
             dist.destroy_process_group()
+
+
+requires_cudnn = pytest.mark.skipif(torch_device != "cuda" or IS_ROCM_SYSTEM, reason="cuDNN attention requires CUDA.")
+
+
+@is_attention
+@requires_cudnn
+class TestCudnnAttentionMask:
+    @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+    @pytest.mark.parametrize("mask_type", ["none", "all_true", "padded", "additive"])
+    def test_forward_matches_sdpa(self, dtype, mask_type):
+        torch.manual_seed(0)
+        query, key, value = (torch.randn(1, 32, 4, 64, device=torch_device, dtype=dtype) for _ in range(3))
+        attn_mask = None
+        if mask_type != "none":
+            attn_mask = torch.ones(1, 1, 1, 32, device=torch_device, dtype=torch.bool)
+            if mask_type != "all_true":
+                attn_mask[..., 20:] = False
+            if mask_type == "additive":
+                attn_mask = torch.zeros_like(attn_mask, dtype=dtype).masked_fill(~attn_mask, float("-inf"))
+
+        expected = F.scaled_dot_product_attention(
+            query.transpose(1, 2).float(),
+            key.transpose(1, 2).float(),
+            value.transpose(1, 2).float(),
+            attn_mask=attn_mask.float() if mask_type == "additive" else attn_mask,
+        ).transpose(1, 2)
+        actual, lse = attention_dispatch._cudnn_attention_forward_op(
+            None, query, key, value, attn_mask=attn_mask, return_lse=True, _save_ctx=False
+        )
+
+        torch.testing.assert_close(actual.float(), expected, atol=1e-2, rtol=1e-2)
+        assert torch.isfinite(lse).all()
+
+
+@is_attention
+@is_context_parallel
+class TestContextParallelAttentionMask:
+    @pytest.mark.parametrize(
+        "attention_backend",
+        [
+            "native",
+            pytest.param("_native_cudnn", marks=requires_cudnn),
+        ],
+    )
+    @pytest.mark.parametrize("mask_shape", [(32, 32), (1, 1, 32, 32)])
+    def test_ring_rejects_query_dependent_mask(self, attention_backend, mask_shape):
+        query, key, value = (torch.randn(1, 32, 4, 64, device=torch_device, dtype=torch.bfloat16) for _ in range(3))
+        attn_mask = torch.ones(mask_shape, device=torch_device, dtype=torch.bool)
+        config = ParallelConfig(context_parallel_config=ContextParallelConfig(ring_degree=2))
+        with pytest.raises(ValueError, match="Ring attention only supports key-padding attention masks"):
+            dispatch_attention_fn(
+                query, key, value, attn_mask=attn_mask, backend=attention_backend, parallel_config=config
+            )
+
+    @pytest.mark.parametrize("cp_type", ["ulysses_degree", "ring_degree"])
+    def test_native_flash_rejects_padding_mask(self, cp_type):
+        query, key, value = (torch.randn(1, 32, 4, 64, device=torch_device, dtype=torch.bfloat16) for _ in range(3))
+        attn_mask = torch.ones(1, 1, 1, 32, device=torch_device, dtype=torch.bool)
+        attn_mask[..., -8:] = False
+        config = ParallelConfig(context_parallel_config=ContextParallelConfig(**{cp_type: 2}))
+        with pytest.raises(ValueError, match="is not supported for native flash attention"):
+            dispatch_attention_fn(
+                query, key, value, attn_mask=attn_mask, backend="_native_flash", parallel_config=config
+            )
 
 
 @is_attention
@@ -176,24 +248,32 @@ class TestContextParallelAttentionBackward:
         cp_dict = {cp_type: world_size}
         master_port = _find_free_port()
 
-        manager = mp.Manager()
-        return_dict = manager.dict()
         mp.spawn(
             _attention_backward_parity_worker,
-            args=(world_size, master_port, cp_dict, attention_backend, return_dict),
+            args=(world_size, master_port, cp_dict, attention_backend),
             nprocs=world_size,
             join=True,
         )
 
-        assert return_dict.get("status") == "success", (
-            f"Context parallel backward parity run failed: {return_dict.get('error', 'Unknown error')}"
+    @pytest.mark.parametrize(
+        "attention_backend, cp_type",
+        [
+            ("native", "ulysses_degree"),
+            pytest.param("_native_cudnn", "ulysses_degree", marks=requires_cudnn),
+            pytest.param("_native_cudnn", "ring_degree", marks=requires_cudnn),
+        ],
+    )
+    @pytest.mark.parametrize("mask_type", ["all_true", "padded", "additive"])
+    def test_mask_backward_parity(self, attention_backend, cp_type, mask_type):
+        world_size = 2
+        if not torch.distributed.is_available():
+            pytest.skip("torch.distributed is not available.")
+        mp.spawn(
+            _attention_backward_parity_worker,
+            args=(world_size, _find_free_port(), {cp_type: world_size}, attention_backend, mask_type),
+            nprocs=world_size,
+            join=True,
         )
-        rel_errs = return_dict["rel_errs"]
-        for name, rel in rel_errs.items():
-            assert rel < GRAD_RTOL, (
-                f"{attention_backend} {cp_type} gradient `{name}` rel_err={rel:.3e} "
-                f"exceeds tol={GRAD_RTOL:.1e}: {rel_errs}"
-            )
 
 
 @is_attention

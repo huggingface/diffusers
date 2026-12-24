@@ -987,6 +987,9 @@ def _cudnn_attention_forward_op(
     if enable_gqa:
         raise ValueError("`enable_gqa` is not yet supported for cuDNN attention.")
 
+    if attn_mask is not None and attn_mask.dtype == torch.bool:
+        attn_mask = torch.zeros_like(attn_mask, dtype=query.dtype).masked_fill_(~attn_mask, float("-inf"))
+
     # The backward pass always needs the log-sum-exp, so compute it whenever a gradient may be
     # required — not only when the caller asked for it via `return_lse`. Otherwise training with
     # this backend (e.g. under context parallelism) would save `lse=None` and produce wrong grads.
@@ -1051,6 +1054,7 @@ def _cudnn_attention_backward_op(
     value: torch.Tensor | None = None,
     out: torch.Tensor | None = None,
     lse: torch.Tensor | None = None,
+    attn_mask: torch.Tensor | None = None,
     **kwargs,
 ):
     # See `_flash_attention_backward_op` for why these tensors may be overridden by the ring loop.
@@ -1063,6 +1067,9 @@ def _cudnn_attention_backward_op(
     value = saved_value if value is None else value
     out = saved_out if out is None else out
     lse = saved_lse if lse is None else lse
+    attn_mask = ctx.attn_mask if attn_mask is None else attn_mask
+    if attn_mask is not None and attn_mask.dtype == torch.bool:
+        attn_mask = torch.zeros_like(attn_mask, dtype=query.dtype).masked_fill_(~attn_mask, float("-inf"))
 
     grad_out = grad_out.transpose(1, 2).contiguous()
     query = query.transpose(1, 2).contiguous()
@@ -1084,7 +1091,7 @@ def _cudnn_attention_backward_op(
         logsumexp=lse,
         philox_seed=philox_seed,
         philox_offset=philox_offset,
-        attn_bias=ctx.attn_mask,
+        attn_bias=attn_mask,
         cum_seq_q=cum_seq_q,
         cum_seq_k=cum_seq_k,
         max_q=ctx.max_q,
@@ -2430,6 +2437,8 @@ class TemplatedRingAttention(torch.autograd.Function):
         backward_op,
         _parallel_config: "ParallelConfig" | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+        if attn_mask is not None and attn_mask.ndim > 1 and attn_mask.shape[-2] != 1:
+            raise ValueError("Ring attention only supports key-padding attention masks.")
         ring_mesh = _parallel_config.context_parallel_config._ring_mesh
         rank = _parallel_config.context_parallel_config._ring_local_rank
         world_size = _parallel_config.context_parallel_config.ring_degree
@@ -2446,7 +2455,13 @@ class TemplatedRingAttention(torch.autograd.Function):
         kv_buffer = funcol.all_gather_tensor(kv_buffer, gather_dim=0, group=ring_mesh.get_group())
         kv_buffer = kv_buffer.chunk(world_size)
 
+        ctx.ring_attn_masks = None
+        if attn_mask is not None:
+            ctx.ring_attn_masks = [torch.empty_like(attn_mask) for _ in range(world_size)]
+            dist.all_gather(ctx.ring_attn_masks, attn_mask.contiguous(), group=ring_mesh.get_group())
+
         for i in range(world_size):
+            kv_rank = (rank + i) % world_size
             if i > 0:
                 kv = kv_buffer[next_rank]
                 key_numel = key.numel()
@@ -2459,7 +2474,7 @@ class TemplatedRingAttention(torch.autograd.Function):
                 query,
                 key,
                 value,
-                attn_mask,
+                ctx.ring_attn_masks[kv_rank] if ctx.ring_attn_masks is not None else None,
                 dropout_p,
                 is_causal,
                 scale,
@@ -2526,6 +2541,7 @@ class TemplatedRingAttention(torch.autograd.Function):
         kv_buffer = kv_buffer.chunk(world_size)
 
         for i in range(world_size):
+            kv_rank = (rank + i) % world_size
             if i > 0:
                 kv = kv_buffer[next_rank]
                 key_numel = key.numel()
@@ -2534,7 +2550,14 @@ class TemplatedRingAttention(torch.autograd.Function):
                 next_rank = (next_rank + 1) % world_size
 
             grad_query_op, grad_key_op, grad_value_op, *_ = ctx.backward_op(
-                ctx, grad_out, query=query, key=key, value=value, out=out, lse=lse
+                ctx,
+                grad_out,
+                query=query,
+                key=key,
+                value=value,
+                out=out,
+                lse=lse,
+                attn_mask=ctx.ring_attn_masks[kv_rank] if ctx.ring_attn_masks is not None else None,
             )
 
             if i > 0:
