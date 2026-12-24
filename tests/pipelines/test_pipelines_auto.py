@@ -19,6 +19,7 @@ import shutil
 import unittest
 from collections import OrderedDict
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 from transformers import CLIPVisionConfig, CLIPVisionModelWithProjection
@@ -52,6 +53,12 @@ PRETRAINED_MODEL_REPO_MAPPING = OrderedDict(
 
 
 class AutoPipelineFastTest(unittest.TestCase):
+    def test_ideogram46_checks_transformers_version_on_init(self):
+        pipeline_class = AUTO_TEXT2IMAGE_PIPELINES_MAPPING["ideogram4_6"]
+        with patch("diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6.is_transformers_version", return_value=True):
+            with self.assertRaisesRegex(ImportError, r"transformers>=5\.18\.0"):
+                pipeline_class(scheduler=None, vae=None, text_encoder=None, tokenizer=None, transformer=None)
+
     def test_condition2video_mapping(self):
         assert AUTO_CONDITION2VIDEO_PIPELINES_MAPPING["cosmos3-omni"].__name__ == "Cosmos3OmniPipeline"
         assert _get_model("Cosmos3OmniPipeline") == "cosmos3-omni"
