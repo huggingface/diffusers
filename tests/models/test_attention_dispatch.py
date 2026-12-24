@@ -388,3 +388,51 @@ class TestNativeAttentionRocmKVPacking:
         monkeypatch.setattr(attention_dispatch, "_rocm_sdpa_pack_kv_min_bytes", lambda device: None)
         ref = dispatch_attention_fn(query, key, value, backend=AttentionBackendName.NATIVE)
         assert torch.equal(out, ref)
+
+
+class TestAttention2DMaskDispatch:
+    @pytest.mark.parametrize("seq_q,seq_kv", [(8, 8), (6, 10)], ids=["self_attn", "cross_attn"])
+    @pytest.mark.parametrize("mask_dtype", ["bool", "additive"])
+    @pytest.mark.parametrize("backend", ["flex", "_native_math", "_native_efficient"])
+    def test_2d_key_padding_mask_matches_native(self, seq_q, seq_kv, mask_dtype, backend):
+        if backend == "_native_efficient" and torch_device != "cuda":
+            pytest.skip("_native_efficient requires CUDA")
+        torch.manual_seed(0)
+        batch, heads, dim = 2, 2, 16
+        dtype = torch.bfloat16 if torch_device == "cuda" else torch.float32
+        q = torch.randn(batch, seq_q, heads, dim, device=torch_device, dtype=dtype)
+        k = torch.randn(batch, seq_kv, heads, dim, device=torch_device, dtype=dtype)
+        v = torch.randn(batch, seq_kv, heads, dim, device=torch_device, dtype=dtype)
+        bool_mask = torch.ones(batch, seq_kv, dtype=torch.bool, device=torch_device)
+        bool_mask[0, seq_kv - 3 :] = False
+        bool_mask[1, seq_kv - 5 :] = False
+        if mask_dtype == "bool":
+            mask = bool_mask
+        else:
+            mask = torch.zeros(batch, seq_kv, dtype=dtype, device=torch_device)
+            mask = mask.masked_fill(~bool_mask, float("-inf"))
+
+        ref = dispatch_attention_fn(q, k, v, attn_mask=mask, backend="native")
+        out = dispatch_attention_fn(q, k, v, attn_mask=mask, backend=backend)
+        torch.testing.assert_close(out, ref, atol=2e-2, rtol=2e-2)
+
+    @pytest.mark.skipif(torch_device != "cuda", reason="CUDA is required for _native_cudnn backend.")
+    def test_2d_key_padding_mask_reshaped_for_native_cudnn(self, monkeypatch):
+        from diffusers.models import attention_dispatch as ad
+
+        seen_shapes = []
+        orig_sdpa = torch.nn.functional.scaled_dot_product_attention
+
+        def spy_sdpa(query, key, value, attn_mask=None, **kwargs):
+            seen_shapes.append(tuple(attn_mask.shape) if attn_mask is not None else None)
+            return torch.zeros_like(query)
+
+        monkeypatch.setattr(torch.nn.functional, "scaled_dot_product_attention", spy_sdpa)
+        q = torch.randn(2, 6, 2, 16, device=torch_device, dtype=torch.bfloat16)
+        k = torch.randn(2, 10, 2, 16, device=torch_device, dtype=torch.bfloat16)
+        v = torch.randn(2, 10, 2, 16, device=torch_device, dtype=torch.bfloat16)
+        mask = torch.ones(2, 10, dtype=torch.bool, device=torch_device)
+        mask[0, 7:] = False
+        ad._native_cudnn_attention(q, k, v, attn_mask=mask)
+        assert seen_shapes == [(2, 1, 1, 10)]
+        del orig_sdpa
