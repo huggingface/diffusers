@@ -11,6 +11,8 @@ on:
       - "src/diffusers/models/model_loading_utils.py"
       - "src/diffusers/pipelines/pipeline_utils.py"
       - "src/diffusers/pipelines/pipeline_loading_utils.py"
+      - "src/diffusers/modular_pipelines/modular_pipeline.py"
+      - "src/diffusers/modular_pipelines/modular_pipeline_utils.py"
       - "src/diffusers/loaders/*lora*.py"
       - "src/diffusers/models/lora.py"
       - "src/diffusers/**/*peft*.py"
@@ -18,6 +20,7 @@ on:
       - "src/diffusers/hooks/**"
       - "tests/hooks/**"
       - "tests/pipelines/testing_utils/**.py"
+      - "tests/modular_pipelines/testing_utils/**.py"
       - "tests/models/test_modeling_common.py"
       - "tests/models/testing_utils/**.py"
       - "examples/**/*.py"
@@ -132,13 +135,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    name: Torch Pipelines CUDA Tests
+    name: Torch Pipelines CUDA Tests (${{ matrix.module }})
     needs: setup_torch_cuda_pipeline_matrix
     strategy:
       fail-fast: false
       max-parallel: 8
       matrix:
-        module: ${{ fromJson(needs.setup_torch_cuda_pipeline_matrix.outputs.pipeline_test_matrix) }}
+        include: ${{ fromJson(needs.setup_torch_cuda_pipeline_matrix.outputs.pipeline_test_matrix) }}
     runs-on:
       group: aws-g4dn-2xlarge
     container:
@@ -173,7 +176,7 @@ jobs:
           pytest -n 1 --max-worker-restart=0 --dist=loadfile \
             -m "core or memory or cpu_offload or group_offload or lora" \
             --make-reports=tests_pipeline_${{ matrix.module }}_cuda \
-            tests/pipelines/${{ matrix.module }}
+            ${{ matrix.path }}
 
       - name: Failure short reports
         if: ${{ failure() }}

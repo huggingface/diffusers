@@ -59,13 +59,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    name: Nightly Torch Pipelines XPU Tests
+    name: Nightly Torch Pipelines XPU Tests (${{ matrix.module }})
     needs: setup_torch_xpu_pipeline_matrix
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        module: ${{ fromJson(needs.setup_torch_xpu_pipeline_matrix.outputs.pipeline_test_matrix) }}
+        include: ${{ fromJson(needs.setup_torch_xpu_pipeline_matrix.outputs.pipeline_test_matrix) }}
     runs-on:
       group: hfc-intel-b60-1gpu
     container:
@@ -92,7 +92,7 @@ jobs:
           pytest -n 1 --max-worker-restart=0 --dist=loadfile \
             --make-reports=tests_pipeline_${{ matrix.module }}_xpu \
             --report-log=tests_pipeline_${{ matrix.module }}_xpu.log \
-            tests/pipelines/${{ matrix.module }}
+            ${{ matrix.path }}
       - name: Failure short reports
         if: ${{ failure() }}
         run: |
