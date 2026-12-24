@@ -405,6 +405,22 @@ class TestStableDiffusionLightAdapterPipeline(LightAdapterPipelineTesterConfig, 
 
 
 class TestStableDiffusionMultiAdapterPipeline(MultiAdapterPipelineTesterConfig, AdapterPipelineTesterMixin):
+    @pytest.mark.parametrize("num_adapters", [2, 3, 4])
+    def test_multi_adapter_save_load(self, tmp_path, num_adapters):
+        adapter = MultiAdapter(
+            [
+                T2IAdapter(in_channels=3, channels=[4], num_res_blocks=1, downscale_factor=2)
+                for _ in range(num_adapters)
+            ]
+        )
+        directory = str(tmp_path / "adapter")
+        adapter.save_pretrained(directory)
+        restored = MultiAdapter.from_pretrained(directory)
+
+        assert len(restored.adapters) == num_adapters
+        assert all((tmp_path / f"adapter_{i}").is_dir() for i in range(1, num_adapters))
+        torch.testing.assert_close(restored.state_dict(), adapter.state_dict(), rtol=0, atol=0)
+
     def test_stable_diffusion_adapter_default_case(self):
         # Run on CPU: the expected slice below is CPU-specific.
         sd_pipe = self.get_pipeline()

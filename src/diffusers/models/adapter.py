@@ -147,7 +147,7 @@ class MultiAdapter(ModelMixin):
             )
 
             idx += 1
-            model_path_to_save = model_path_to_save + f"_{idx}"
+            model_path_to_save = save_directory + f"_{idx}"
 
     @classmethod
     def from_pretrained(cls, pretrained_model_path: str | os.PathLike | None, **kwargs):
