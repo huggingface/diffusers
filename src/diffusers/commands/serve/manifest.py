@@ -14,9 +14,9 @@
 
 """Generative Media Spec (GMS) manifests.
 
-A manifest describes what this server offers: its tasks with their inputs and parameters, and its capabilities. It is
-loaded from a published `gms.json` or derived from the pipeline signature, checked against the pipeline at startup,
-served for discovery, and used to validate each request and map it to the pipeline call.
+A manifest describes the model: its tasks with their inputs and parameters. It is loaded from a published `gms.json`
+or derived from the pipeline signature, checked against the pipeline at startup, served for discovery next to the
+server's capabilities, and used to validate each request and map it to the pipeline call.
 """
 
 from __future__ import annotations
@@ -251,7 +251,8 @@ def derive_manifest(
     output_fields: set[str] | None = None,
     workflow_map: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a server-authored manifest from the pipeline call `signature`, declaring the server's `capabilities`.
+    """Build a server-authored manifest from the pipeline call `signature`. It declares adapters when the server's
+    `capabilities` include them.
 
     `output_fields`, the fields of the pipeline's output when it annotates them, decides the output type. A modular
     pipeline's `workflow_map` gives its tasks.
@@ -361,14 +362,14 @@ def derive_manifest(
     if registered:
         # A class registered for several tasks takes each task's conditioning input optionally; an
         # input another task requires is what tells the tasks apart, so it is left out of the rest.
-        for name, required, _ in registered:
+        for name, required, triggers in registered:
             if not set(required) <= set(inputs):
                 continue
             others = set()
             for other_name, _, other_triggers in registered:
                 if other_name != name:
                     others.update(other_triggers)
-            tasks[name] = task(required, others - set(required))
+            tasks[name] = task(required, others - set(required) - triggers)
     elif primary is None:
         tasks[f"text_to_{output}"] = task((), set())
     elif inputs[primary].get("required"):
@@ -382,7 +383,6 @@ def derive_manifest(
         "id": model_id,
         "modalities": {"in": modalities_in or ["text"], "out": outputs},
         "tasks": tasks,
-        "capabilities": list(capabilities),
     }
     if "adapters" in capabilities:
         manifest["adapters"] = {"lora": {"targets": list(getattr(pipeline_cls, "_lora_loadable_modules", []))}}
@@ -447,9 +447,11 @@ def _parameter_schema(annotation: Any) -> dict[str, Any] | None:
 class Manifest:
     """A model's manifest, bound to the pipeline that serves it: discovery and request resolution.
 
-    The manifest describes this server, so everything it declares must be servable: each input and parameter maps to a
-    kwarg of the pipeline call, and each capability is one this server provides. Anything else is an error at startup
-    rather than a request that fails later.
+    The server serves as much of the manifest as the pipeline can run. A parameter or optional input the pipeline does
+    not take is disabled: requests that set it are rejected, as are presets that set a disabled parameter. A task is
+    not hosted when the pipeline lacks one of its required inputs or cannot produce its outputs, and startup fails when
+    no task is left. What the server offers (its capabilities, hosted tasks, supported presets and disabled inputs and
+    parameters) is served in the discovery document's `server` overlay, next to the manifest as published.
     """
 
     def __init__(
@@ -469,11 +471,12 @@ class Manifest:
         self.source = source
         self.id = data["id"]
         self.revision = revision
-        self.tasks: dict[str, dict[str, Any]] = data["tasks"]
+        self.tasks: dict[str, dict[str, Any]] = {}
         self.modalities = data.get("modalities", {})
-        self.capabilities: list[str] = data.get("capabilities", [])
-        self._declared_capabilities = list(self.capabilities)
         self.adapters = data.get("adapters", {})
+        self.capabilities = [
+            capability for capability in supported_capabilities if capability != "adapters" or self.adapters
+        ]
         self._kwarg_names = set(signature.parameters) - {"self"}
         self._pipeline_name = pipeline_cls.__name__
         self._max_adapters = max_adapters
@@ -490,59 +493,98 @@ class Manifest:
         default_fps = signature.parameters[fps_kwarg].default if fps_kwarg is not None else None
         self._default_fps = None if default_fps is inspect.Parameter.empty else default_fps
 
-        if "adapters" in self.capabilities and "adapters" not in supported_capabilities:
-            logger.warning(
-                f"The GMS manifest for {self.id!r} declares the `adapters` capability, but request adapters are off: "
-                f"{self._pipeline_name} cannot load LoRAs, or the server was started with --compile. Serving without "
-                "them."
-            )
-            self.capabilities = [capability for capability in self.capabilities if capability != "adapters"]
-        for capability in self.capabilities:
-            if capability not in supported_capabilities:
-                raise SystemExit(
-                    f"The GMS manifest for {self.id!r} declares the {capability!r} capability, which this server does "
-                    f"not provide. It provides: {list(supported_capabilities)}."
-                )
-        if "adapters" in self.capabilities and not self.adapters:
-            raise SystemExit(
-                f"The GMS manifest for {self.id!r} declares the `adapters` capability but no top-level `adapters` "
-                'section naming the adapter types, e.g. {"lora": {"targets": ["transformer"]}}.'
-            )
-
         # Per task: GMS input or parameter name -> the pipeline kwarg it sets.
         self._input_kwargs: dict[str, dict[str, str]] = {}
         self._parameter_kwargs: dict[str, dict[str, str]] = {}
+        self._disabled_inputs: dict[str, list[str]] = {}
+        self._disabled_parameters: dict[str, list[str]] = {}
+        self._presets: dict[str, list[str]] = {}
         # Per task: the pipeline kwarg that sets the frame rate, if the pipeline takes one.
         self._fps_kwargs: dict[str, str | None] = {}
-        for name, task in self.tasks.items():
+        for name, task in data["tasks"].items():
             declared = task.get(EXTENSION_KEY, {})
-            self._input_kwargs[name] = {
-                key: self._require_kwarg(name, "input", key, _INPUT_KWARGS, declared.get("inputs", {}))
-                for key in task["inputs"]
-            }
-            self._parameter_kwargs[name] = {
-                key: self._require_kwarg(name, "parameter", key, _PARAMETER_KWARGS, declared.get("parameters", {}))
-                for key in task.get("parameters", {})
-            }
-            self._fps_kwargs[name] = self._parameter_kwargs[name].get("fps", fps_kwarg)
+            parameters = task.get("parameters", {})
+            input_kwargs = {}
+            disabled_inputs = []
+            reason = None
+            for key, spec in task["inputs"].items():
+                kwarg = self._task_kwarg(name, "input", key, _INPUT_KWARGS, declared.get("inputs", {}))
+                if kwarg is not None:
+                    input_kwargs[key] = kwarg
+                    continue
+                if spec.get("required"):
+                    tried = [*_INPUT_KWARGS.get(key, ()), key]
+                    reason = (
+                        f"its required input {key!r} matches no argument of `{self._pipeline_name}.__call__` (tried "
+                        f"{tried}). To host the task, map the input to a pipeline kwarg under `{EXTENSION_KEY}`, e.g. "
+                        f'"{EXTENSION_KEY}": {{"inputs": {{"{key}": "<kwarg>"}}}}'
+                    )
+                    break
+                disabled_inputs.append(key)
             unsupported = [spec["type"] for spec in task["outputs"].values() if spec["type"] not in OUTPUT_FORMATS]
-            if unsupported:
-                raise SystemExit(
-                    f"The GMS manifest for {self.id!r} declares {unsupported} outputs on task {name!r}; this server "
-                    f"produces {list(OUTPUT_FORMATS)} outputs."
+            if reason is None and unsupported:
+                reason = (
+                    f"it declares outputs of type {unsupported}, and `diffusers serve` only encodes "
+                    f"{list(OUTPUT_FORMATS)} outputs"
                 )
             # `output_fields` is None when the pipeline doesn't annotate what it returns.
-            if output_fields is not None:
+            if reason is None and output_fields is not None:
                 for spec in task["outputs"].values():
                     if not set(OUTPUT_FIELDS[spec["type"]]) & output_fields:
-                        raise SystemExit(
-                            f"Task {name!r} outputs {spec['type']}, read from one of "
-                            f"{list(OUTPUT_FIELDS[spec['type']])}, but {self._pipeline_name} returns "
-                            f"{sorted(output_fields)}. `diffusers serve` only serves image, video and audio outputs."
+                        reason = (
+                            f"its {spec['type']} output is read from one of the pipeline output fields "
+                            f"{list(OUTPUT_FIELDS[spec['type']])}, and {self._pipeline_name} only returns "
+                            f"{sorted(output_fields)}"
                         )
-            parameters = task.get("parameters", {})
+                        break
+            if reason is not None:
+                logger.warning(f"Not hosting task {name!r}, so requests for it are rejected: {reason}.")
+                continue
+
+            parameter_kwargs = {}
+            disabled_parameters = []
+            for key in parameters:
+                kwarg = self._task_kwarg(name, "parameter", key, _PARAMETER_KWARGS, declared.get("parameters", {}))
+                if kwarg is None:
+                    disabled_parameters.append(key)
+                    continue
+                parameter_kwargs[key] = kwarg
+            presets = []
+            unsupported_presets = []
+            for preset, body in task.get("presets", {}).items():
+                for key in body.get("parameters", {}):
+                    if key not in parameters:
+                        raise SystemExit(
+                            f"The GMS manifest for {self.id!r} sets parameter {key!r} in preset {preset!r} of task "
+                            f"{name!r}, which the task does not declare."
+                        )
+                if any(key in disabled_parameters for key in body.get("parameters", {})):
+                    unsupported_presets.append(preset)
+                    continue
+                presets.append(preset)
+
+            self.tasks[name] = task
+            self._input_kwargs[name] = input_kwargs
+            self._parameter_kwargs[name] = parameter_kwargs
+            self._disabled_inputs[name] = disabled_inputs
+            self._disabled_parameters[name] = disabled_parameters
+            self._presets[name] = presets
+            self._fps_kwargs[name] = parameter_kwargs.get("fps", fps_kwarg)
+
+            disabled = [f"input {key!r}" for key in disabled_inputs]
+            disabled += [f"parameter {key!r}" for key in disabled_parameters]
+            if disabled:
+                logger.warning(
+                    f"{self._pipeline_name} does not take {', '.join(disabled)} of task {name!r}. They are disabled: "
+                    f"requests that set them are rejected. To serve one, map it to a pipeline kwarg under "
+                    f'`{EXTENSION_KEY}`, e.g. "{EXTENSION_KEY}": {{"parameters": {{"<name>": "<kwarg>"}}}}.'
+                )
+            if unsupported_presets:
+                logger.warning(
+                    f"Not serving presets {unsupported_presets} of task {name!r}: they set disabled parameters."
+                )
             for key, spec in parameters.items():
-                if "lattice" in spec:
+                if "lattice" in spec and key in parameter_kwargs:
                     logger.warning(
                         f"Ignoring the lattice on parameter {key!r} of task {name!r}: `diffusers serve` passes its "
                         "values to the pipeline as they are."
@@ -553,27 +595,42 @@ class Manifest:
                     f"{self._pipeline_name} has no default `fps` or `frame_rate` argument, so task {name!r} encodes "
                     f"videos at {DEFAULT_FPS} fps, which may not be the model's native rate."
                 )
-            for preset, body in task.get("presets", {}).items():
-                for key in body.get("parameters", {}):
-                    if key not in parameters:
-                        raise SystemExit(
-                            f"The GMS manifest for {self.id!r} sets parameter {key!r} in preset {preset!r} of task "
-                            f"{name!r}, which the task does not declare."
-                        )
+        if not self.tasks:
+            raise SystemExit(
+                f"{self._pipeline_name} cannot serve any task of the GMS manifest for {self.id!r}; the warnings above "
+                f"say why. Map the manifest's names to pipeline kwargs under `{EXTENSION_KEY}`, e.g. "
+                f'"{EXTENSION_KEY}": {{"inputs": {{"<input>": "<kwarg>"}}}}.'
+            )
+
+        self._overlay: dict[str, Any] = {"capabilities": self.capabilities}
+        every_preset = all(self._presets[name] == list(task.get("presets", {})) for name, task in self.tasks.items())
+        if len(self.tasks) != len(data["tasks"]) or not every_preset:
+            self._overlay["tasks"] = {
+                name: {"presets": self._presets[name]} if "presets" in task else {}
+                for name, task in self.tasks.items()
+            }
+        limits = {}
+        for name in self.tasks:
+            limit: dict[str, Any] = dict.fromkeys(self._disabled_parameters[name], False)
+            if self._disabled_inputs[name]:
+                limit["inputs"] = dict.fromkeys(self._disabled_inputs[name], False)
+            if limit:
+                limits[name] = limit
+        if limits:
+            self._overlay["limits"] = limits
 
     def _pipeline_kwarg(self, name: str, aliases: dict[str, tuple[str, ...]], declared: dict[str, str]) -> str | None:
         candidates = [declared[name]] if name in declared else [*aliases.get(name, ()), name]
         return next((kwarg for kwarg in candidates if kwarg in self._kwarg_names), None)
 
-    def _require_kwarg(
+    def _task_kwarg(
         self, task: str, kind: str, name: str, aliases: dict[str, tuple[str, ...]], declared: dict[str, str]
-    ) -> str:
+    ) -> str | None:
         kwarg = self._pipeline_kwarg(name, aliases, declared)
-        if kwarg is None:
+        if kwarg is None and name in declared:
             raise SystemExit(
-                f"The GMS manifest for {self.id!r} declares {kind} {name!r} on task {task!r}, which "
-                f"{self._pipeline_name} does not take. Remove it from the manifest, or map it to a pipeline kwarg "
-                f'under `{EXTENSION_KEY}`, e.g. "{EXTENSION_KEY}": {{"{kind}s": {{"{name}": "<kwarg>"}}}}.'
+                f"The GMS manifest for {self.id!r} maps {kind} {name!r} on task {task!r} to {declared[name]!r} under "
+                f"`{EXTENSION_KEY}`, which {self._pipeline_name} does not take."
             )
         return kwarg
 
@@ -583,9 +640,7 @@ class Manifest:
         if self.source is not None:
             document += ', "source": ' + json.dumps(self.source)
             document += f', "hash": "sha256:{hashlib.sha256(self.raw).hexdigest()}"'
-        # A server that provides less than the manifest declares says so in the spec's `server` overlay.
-        if self.capabilities != self._declared_capabilities:
-            document += ', "server": ' + json.dumps({"capabilities": self.capabilities})
+        document += ', "server": ' + json.dumps(self._overlay)
         document += ', "manifest": '
         return document.encode() + self.raw + b"}"
 
@@ -640,6 +695,10 @@ class Manifest:
         for key, value in explicit.items():
             if key not in declared_parameters:
                 raise GMSError("invalid_request", f"task {task!r} declares no parameter {key!r}", f"/parameters/{key}")
+            if key in self._disabled_parameters[task]:
+                raise GMSError(
+                    "invalid_request", f"parameter {key!r} is disabled on this server", f"/parameters/{key}"
+                )
             _check_value(key, value, declared_parameters[key], f"/parameters/{key}")
         values = {key: spec["default"] for key, spec in declared_parameters.items() if "default" in spec}
         preset = body.get("preset")
@@ -649,6 +708,12 @@ class Manifest:
                 raise GMSError(
                     "invalid_request",
                     f"preset {preset!r} is not declared for task {task!r}; declared presets: {list(presets)}",
+                    "/preset",
+                )
+            if preset not in self._presets[task]:
+                raise GMSError(
+                    "invalid_request",
+                    f"preset {preset!r} is not supported on this server; supported presets: {self._presets[task]}",
                     "/preset",
                 )
             values.update(presets[preset].get("parameters", {}))
@@ -662,6 +727,8 @@ class Manifest:
             spec = declared_inputs.get(key)
             if spec is None:
                 raise GMSError("invalid_request", f"task {task!r} declares no input {key!r}", pointer)
+            if key in self._disabled_inputs[task]:
+                raise GMSError("invalid_request", f"input {key!r} is disabled on this server", pointer)
             kwarg = self._input_kwargs[task][key]
             if "active_when" in spec and not _is_active(spec["active_when"], values):
                 raise GMSError(
@@ -692,6 +759,8 @@ class Manifest:
         # Parameters. The seed is pulled out, since it seeds a generator instead of being passed as is.
         seed = None
         for key, value in values.items():
+            if key in self._disabled_parameters[task]:
+                continue
             spec = declared_parameters[key]
             kwarg = self._parameter_kwargs[task][key]
             pointer = f"/parameters/{key}"
