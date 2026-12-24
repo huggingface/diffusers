@@ -11,6 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import functools
 import math
 
 import torch
@@ -57,6 +58,13 @@ def _unpatchify(x: torch.Tensor, patch_size: int) -> torch.Tensor:
     return x.reshape(batch_size, num_channels, num_frames, height * patch_size, width * patch_size)
 
 
+@functools.lru_cache(maxsize=1)
+def _compiled_create_block_mask():
+    from torch.nn.attention.flex_attention import create_block_mask
+
+    return torch.compile(create_block_mask)
+
+
 def _neighborhood_block_mask(
     num_frames: int, height: int, width: int, kernel_size: tuple[int, int, int], device: torch.device
 ):
@@ -66,8 +74,6 @@ def _neighborhood_block_mask(
     boundaries so it always holds exactly `kernel_size` positions. That inward shift (rather than truncating the
     window) is what NATTEN's `na3d` does, which is why the flex path can stand in for it.
     """
-    from torch.nn.attention.flex_attention import create_block_mask
-
     kernel_t, kernel_h, kernel_w = kernel_size
     kernel_t, kernel_h, kernel_w = min(kernel_t, num_frames), min(kernel_h, height), min(kernel_w, width)
     hw = height * width
@@ -87,7 +93,13 @@ def _neighborhood_block_mask(
         return window_t & window_h & window_w
 
     seq_len = num_frames * hw
-    return create_block_mask(mask_mod, B=None, H=None, Q_LEN=seq_len, KV_LEN=seq_len, device=device)
+    if device.type in ("cuda", "xpu") and not torch.compiler.is_compiling():
+        block_mask_fn = _compiled_create_block_mask()
+    else:
+        from torch.nn.attention.flex_attention import create_block_mask
+
+        block_mask_fn = create_block_mask
+    return block_mask_fn(mask_mod, B=None, H=None, Q_LEN=seq_len, KV_LEN=seq_len, device=device)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -807,9 +819,8 @@ class LTX2VideoVaeNeighborhoodAttention(nn.Module, AttentionModuleMixin):
         """The flex `BlockMask` for this grid, or `None` if the processor does not read one.
 
         The mask depends only on the token grid and the kernel, both of which are fixed within a decoder stage, so a
-        stage builds it once and hands it to every block. NATTEN gets `None`: it encodes the window in its kernel, and
-        at production grids the mask is not merely wasteful but larger than device memory (a 69x64x96 stage needs 167
-        GiB), so it must never be built for a path that would not read it.
+        stage builds it once and hands it to every block. NATTEN gets `None`: it encodes the window in its kernel, so
+        building a FlexAttention `BlockMask` for a path that would not read it is wasted work.
         """
         if not isinstance(self.processor, LTX2VideoVaeNeighborhoodAttnProcessor):
             return None
