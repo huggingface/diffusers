@@ -23,6 +23,9 @@ from huggingface_hub import snapshot_download
 
 from diffusers import AutoModel, ControlNetModel, ModularPipeline, UNet2DConditionModel
 from diffusers.modular_pipelines.modular_pipeline_utils import ComponentSpec
+from diffusers.utils import logging
+
+from ..testing_utils import CaptureLogger
 
 
 class TestAutoModelLoadIdTagging:
@@ -248,6 +251,148 @@ class TestCustomModelSavePretrained:
         assert loaded_pipe.vae is not None
 
 
+CUSTOM_BLOCKS_CODE = """
+from diffusers.modular_pipelines import InputParam, ModularPipelineBlocks, OutputParam, SequentialPipelineBlocks
+
+
+class DummyTextEncoderStep(ModularPipelineBlocks):
+    @property
+    def inputs(self):
+        return [InputParam("prompt", type_hint=str, required=True)]
+
+    @property
+    def intermediate_outputs(self):
+        return [OutputParam("prompt_embeds", type_hint=str)]
+
+    def __call__(self, components, state):
+        block_state = self.get_block_state(state)
+        block_state.prompt_embeds = block_state.prompt
+        self.set_block_state(state, block_state)
+        return components, state
+
+
+class DummyDecodeStep(ModularPipelineBlocks):
+    @property
+    def inputs(self):
+        return [InputParam("prompt_embeds", type_hint=str, required=True)]
+
+    @property
+    def intermediate_outputs(self):
+        return [OutputParam("images", type_hint=str)]
+
+    def __call__(self, components, state):
+        block_state = self.get_block_state(state)
+        block_state.images = block_state.prompt_embeds
+        self.set_block_state(state, block_state)
+        return components, state
+
+
+class DummyCustomBlocks(SequentialPipelineBlocks):
+    block_classes = [DummyTextEncoderStep, DummyDecodeStep]
+    block_names = ["text_encoder", "decode"]
+"""
+
+
+class TestModularPipelineStageAndWorkflow:
+    """Test that a pipeline created with `stage` or `workflow` can be saved and loaded again."""
+
+    repo = "hf-internal-testing/tiny-stable-diffusion-xl-pipe"
+
+    def test_save_load_stage(self, tmp_path):
+        pipe = ModularPipeline.from_pretrained(self.repo)
+
+        for stage, sub_block in pipe.blocks.sub_blocks.items():
+            stage_pipe = ModularPipeline.from_pretrained(self.repo, stage=stage)
+            assert stage_pipe.blocks.__class__ is sub_block.__class__
+            assert stage_pipe.config["_blocks_class_name"] == "StableDiffusionXLAutoBlocks"
+            assert stage_pipe.config["_stage"] == stage
+
+            save_dir = str(tmp_path / stage)
+            stage_pipe.save_pretrained(save_dir)
+            loaded_pipe = ModularPipeline.from_pretrained(save_dir)
+
+            assert loaded_pipe.__class__ is stage_pipe.__class__
+            assert loaded_pipe.blocks.__class__ is sub_block.__class__
+            assert loaded_pipe.component_names == stage_pipe.component_names
+
+    def test_save_load_workflow(self, tmp_path):
+        workflow_pipe = ModularPipeline.from_pretrained(self.repo, workflow="text2image")
+        assert workflow_pipe.config["_blocks_class_name"] == "StableDiffusionXLAutoBlocks"
+        assert workflow_pipe.config["_workflow"] == "text2image"
+
+        save_dir = str(tmp_path / "pipeline")
+        workflow_pipe.save_pretrained(save_dir)
+        loaded_pipe = ModularPipeline.from_pretrained(save_dir)
+
+        assert list(loaded_pipe.blocks.sub_blocks) == list(workflow_pipe.blocks.sub_blocks)
+        assert loaded_pipe.component_names == workflow_pipe.component_names
+
+    def test_load_saved_stage_as_another_stage_or_workflow_raises(self, tmp_path):
+        save_dir = str(tmp_path / "decode")
+        ModularPipeline.from_pretrained(self.repo, stage="decode").save_pretrained(save_dir)
+
+        with pytest.raises(
+            ValueError, match="saved for stage 'decode'. It cannot be loaded with stage='text_encoder'"
+        ):
+            ModularPipeline.from_pretrained(save_dir, stage="text_encoder")
+        with pytest.raises(ValueError, match="`stage` and `workflow` cannot be used together"):
+            ModularPipeline.from_pretrained(save_dir, workflow="text2image")
+
+        # passing the saved stage is allowed
+        loaded_pipe = ModularPipeline.from_pretrained(save_dir, stage="decode")
+        assert loaded_pipe.config["_stage"] == "decode"
+
+    def test_load_saved_workflow_as_another_workflow_or_stage_raises(self, tmp_path):
+        save_dir = str(tmp_path / "text2image")
+        ModularPipeline.from_pretrained(self.repo, workflow="text2image").save_pretrained(save_dir)
+
+        with pytest.raises(ValueError, match="saved for workflow 'text2image'. It cannot be loaded with workflow="):
+            ModularPipeline.from_pretrained(save_dir, workflow="image2image")
+        with pytest.raises(ValueError, match="`stage` and `workflow` cannot be used together"):
+            ModularPipeline.from_pretrained(save_dir, stage="decode")
+
+        loaded_pipe = ModularPipeline.from_pretrained(save_dir, workflow="text2image")
+        assert loaded_pipe.config["_workflow"] == "text2image"
+
+    def test_save_load_stage_custom_blocks(self, tmp_path):
+        # custom blocks are loaded from the code in the repo, not rebuilt from `_blocks_class_name`
+        repo = str(tmp_path / "repo")
+        os.makedirs(repo)
+        with open(os.path.join(repo, "block.py"), "w") as f:
+            f.write(CUSTOM_BLOCKS_CODE)
+        with open(os.path.join(repo, "modular_config.json"), "w") as f:
+            json.dump({"auto_map": {"ModularPipelineBlocks": "block.DummyCustomBlocks"}}, f)
+        with open(os.path.join(repo, "modular_model_index.json"), "w") as f:
+            json.dump({"_class_name": "ModularPipeline", "_blocks_class_name": "DummyCustomBlocks"}, f)
+
+        stage_pipe = ModularPipeline.from_pretrained(repo, trust_remote_code=True, stage="decode")
+        assert stage_pipe.blocks.__class__.__name__ == "DummyDecodeStep"
+        assert stage_pipe.config["_blocks_class_name"] == "DummyCustomBlocks"
+
+        # `save_pretrained` does not save the code of the blocks, so we copy it
+        save_dir = str(tmp_path / "decode")
+        stage_pipe.save_pretrained(save_dir)
+        for filename in ["block.py", "modular_config.json"]:
+            shutil.copy(os.path.join(repo, filename), save_dir)
+
+        loaded_pipe = ModularPipeline.from_pretrained(save_dir, trust_remote_code=True)
+        assert loaded_pipe.blocks.__class__.__name__ == "DummyDecodeStep"
+        assert loaded_pipe.config["_stage"] == "decode"
+
+        with pytest.raises(
+            ValueError, match="saved for stage 'decode'. It cannot be loaded with stage='text_encoder'"
+        ):
+            ModularPipeline.from_pretrained(save_dir, trust_remote_code=True, stage="text_encoder")
+
+    def test_stage_not_found_raises(self):
+        with pytest.raises(ValueError, match="Stage 'not_a_stage' not found"):
+            ModularPipeline.from_pretrained(self.repo, stage="not_a_stage")
+
+    def test_stage_and_workflow_raises(self):
+        with pytest.raises(ValueError, match="`stage` and `workflow` cannot be used together"):
+            ModularPipeline.from_pretrained(self.repo, stage="decode", workflow="text2image")
+
+
 class TestModularPipelineInitFallback:
     """Test that ModularPipeline.__init__ falls back to default_blocks_name when
     _blocks_class_name is a base class (e.g. SequentialPipelineBlocks saved by from_blocks_dict)."""
@@ -264,10 +409,16 @@ class TestModularPipelineInitFallback:
         # 2. Use init_pipeline to create a new pipeline from the workflow blocks
         t2i_pipe = t2i_blocks.init_pipeline("hf-internal-testing/tiny-stable-diffusion-xl-pipe")
 
-        # 3. Save and reload — the saved config will have _blocks_class_name="SequentialPipelineBlocks"
+        # 3. Save and reload — the saved config will have _blocks_class_name="SequentialPipelineBlocks".
+        # Saving warns that the blocks cannot be rebuilt, loading raises a deprecation warning.
         save_dir = str(tmp_path / "pipeline")
-        t2i_pipe.save_pretrained(save_dir)
-        loaded_pipe = ModularPipeline.from_pretrained(save_dir)
+        logger = logging.get_logger("diffusers.modular_pipelines.modular_pipeline")
+        with CaptureLogger(logger) as cap_logger:
+            t2i_pipe.save_pretrained(save_dir)
+        assert "assembled at runtime" in cap_logger.out
+
+        with pytest.warns(FutureWarning, match="set `_blocks_class_name` .* to `StableDiffusionXLAutoBlocks`"):
+            loaded_pipe = ModularPipeline.from_pretrained(save_dir)
 
         # 4. Verify it fell back to default_blocks_name and has correct blocks
         assert loaded_pipe.__class__.__name__ == pipe.__class__.__name__
