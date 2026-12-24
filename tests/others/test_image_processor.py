@@ -342,3 +342,14 @@ class TestImageProcessor:
             assert postprocessing_kwargs["crops_coords"] is None
             assert postprocessing_kwargs["original_image"] is None
             assert postprocessing_kwargs["original_mask"] is None
+
+
+def test_ip_adapter_mask_downsample_non_square_528x512():
+    from diffusers.image_processor import IPAdapterMaskProcessor
+
+    mask = torch.zeros((1, 528, 512), dtype=torch.float32)
+    mask[:, :, :256] = 1.0
+    downsampled = IPAdapterMaskProcessor.downsample(mask, batch_size=1, num_queries=17 * 16, value_embed_dim=1)
+    grid = downsampled[0, :, 0].reshape(17, 16)
+    assert torch.all(grid[:, :8] > 0.9)
+    assert torch.all(grid[:, 8:] < 0.1)
