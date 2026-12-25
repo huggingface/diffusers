@@ -80,7 +80,7 @@ class Krea2TurboCoreDenoiseStep(SequentialPipelineBlocks):
               The denoised packed latents (B, image_seq_len, in_channels).
     """
 
-    model_name = "krea2"
+    model_name = "krea2-turbo"
     block_classes = list(CORE_DENOISE_BLOCKS.values())
     block_names = list(CORE_DENOISE_BLOCKS.keys())
 
@@ -145,7 +145,7 @@ class Krea2TurboAutoBlocks(SequentialPipelineBlocks):
               Generated images.
     """
 
-    model_name = "krea2"
+    model_name = "krea2-turbo"
     block_classes = [
         Krea2TurboTextEncoderStep,
         Krea2TurboCoreDenoiseStep,
