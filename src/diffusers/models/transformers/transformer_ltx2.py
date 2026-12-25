@@ -1113,17 +1113,29 @@ class LTX2VideoTransformer3DModel(
     _supports_gradient_checkpointing = True
     _skip_layerwise_casting_patterns = ["norm"]
     _repeated_blocks = ["LTX2VideoTransformerBlock"]
+    _rope_cp_plan = {
+        0: ContextParallelInput(split_dim=-2, expected_dims=None, split_output=True),
+        1: ContextParallelInput(split_dim=-2, expected_dims=None, split_output=True),
+    }
     _cp_plan = {
         "": {
             "hidden_states": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
+            "timestep": ContextParallelInput(split_dim=1, expected_dims=2, split_output=False),
+            "audio_hidden_states": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
+            "audio_timestep": ContextParallelInput(split_dim=1, expected_dims=2, split_output=False),
             "encoder_hidden_states": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
             "encoder_attention_mask": ContextParallelInput(split_dim=1, expected_dims=2, split_output=False),
+            "audio_encoder_hidden_states": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
+            "audio_encoder_attention_mask": ContextParallelInput(split_dim=1, expected_dims=2, split_output=False),
         },
-        "rope": {
-            0: ContextParallelInput(split_dim=1, expected_dims=3, split_output=True),
-            1: ContextParallelInput(split_dim=1, expected_dims=3, split_output=True),
-        },
+        # RoPE outputs are (B, T, D) for rope_type="interleaved" and (B, H, T, D // 2) for rope_type="split";
+        # dim -2 is the sequence axis T in both layouts.
+        "rope": _rope_cp_plan,
+        "audio_rope": _rope_cp_plan,
+        "cross_attn_rope": _rope_cp_plan,
+        "cross_attn_audio_rope": _rope_cp_plan,
         "proj_out": ContextParallelOutput(gather_dim=1, expected_dims=3),
+        "audio_proj_out": ContextParallelOutput(gather_dim=1, expected_dims=3),
     }
 
     @register_to_config

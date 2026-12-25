@@ -158,6 +158,38 @@ class TestLTX2Transformer(LTX2TransformerTesterConfig, ModelTesterMixin):
 
         assert torch.allclose(without_mask, with_mask, atol=1e-5)
 
+    def test_cp_plan_covers_dual_stream_and_both_rope_layouts(self):
+        from diffusers.models._modeling_parallel import ContextParallelInput, ContextParallelOutput
+
+        plan = self.model_class._cp_plan
+        expected_inputs = {
+            "hidden_states": (1, 3),
+            "timestep": (1, 2),
+            "audio_hidden_states": (1, 3),
+            "audio_timestep": (1, 2),
+            "encoder_hidden_states": (1, 3),
+            "encoder_attention_mask": (1, 2),
+            "audio_encoder_hidden_states": (1, 3),
+            "audio_encoder_attention_mask": (1, 2),
+        }
+        assert set(plan[""].keys()) == set(expected_inputs.keys())
+        for name, (split_dim, expected_dims) in expected_inputs.items():
+            entry = plan[""][name]
+            assert isinstance(entry, ContextParallelInput)
+            assert (entry.split_dim, entry.expected_dims, entry.split_output) == (split_dim, expected_dims, False)
+
+        for rope_name in ("rope", "audio_rope", "cross_attn_rope", "cross_attn_audio_rope"):
+            rope_plan = plan[rope_name]
+            for idx in (0, 1):
+                entry = rope_plan[idx]
+                assert isinstance(entry, ContextParallelInput)
+                assert (entry.split_dim, entry.expected_dims, entry.split_output) == (-2, None, True)
+
+        for out_name in ("proj_out", "audio_proj_out"):
+            entry = plan[out_name]
+            assert isinstance(entry, ContextParallelOutput)
+            assert (entry.gather_dim, entry.expected_dims) == (1, 3)
+
 
 class TestLTX2TransformerMemory(LTX2TransformerTesterConfig, MemoryTesterMixin):
     """Memory optimization tests for LTX2 Video Transformer."""
