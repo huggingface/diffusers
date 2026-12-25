@@ -573,7 +573,18 @@ class StableAudio3Pipeline(DiffusionPipeline):
         timesteps, num_inference_steps = retrieve_timesteps(self.scheduler, sigmas=sigmas, device=device)
         self._num_timesteps = len(timesteps)
 
-        # 6. Ping-pong denoising loop (CFG only if `guidance_scale > 1.0`; the distilled model bakes it in)
+        # 6. Build zero local-additive conditioning for text-to-audio so trained `to_local_embed`
+        #    biases remain active in every DiT block (matches Stability's reference `generate`).
+        local_add_cond = None
+        if self.transformer.config.patch_size == 1:
+            batch_multiplier = 2 if self.do_classifier_free_guidance else 1
+            local_add_cond = latents.new_zeros(
+                latents.shape[0] * batch_multiplier,
+                self.transformer.config.local_add_cond_dim,
+                latent_length,
+            )
+
+        # 7. Ping-pong denoising loop (CFG only if `guidance_scale > 1.0`; the distilled model bakes it in)
         with self.progress_bar(total=num_inference_steps) as progress_bar:
             for i, t in enumerate(timesteps):
                 if self.do_classifier_free_guidance:
@@ -592,6 +603,7 @@ class StableAudio3Pipeline(DiffusionPipeline):
                     encoder_hidden_states=model_prompt_embeds,
                     global_hidden_states=model_global_hidden_states,
                     encoder_attention_mask=model_encoder_attention_mask,
+                    local_add_cond=local_add_cond,
                     return_dict=False,
                 )[0]
 
