@@ -1320,7 +1320,13 @@ class IPAdapterMaskProcessor(VaeImageProcessor):
         )
 
     @staticmethod
-    def downsample(mask: torch.Tensor, batch_size: int, num_queries: int, value_embed_dim: int):
+    def downsample(
+        mask: torch.Tensor,
+        batch_size: int,
+        num_queries: int,
+        value_embed_dim: int,
+        spatial_shape: tuple[int, int] | None = None,
+    ):
         """
         Downsamples the provided mask tensor to match the expected dimensions for scaled dot-product attention. If the
         aspect ratio of the mask does not match the aspect ratio of the output image, a warning is issued.
@@ -1334,6 +1340,8 @@ class IPAdapterMaskProcessor(VaeImageProcessor):
                 The number of queries.
             value_embed_dim (`int`):
                 The dimensionality of the value embeddings.
+            spatial_shape (`tuple[int, int]`, *optional*):
+                Height and width of the query grid before flattening. If omitted, infer them from the mask.
 
         Returns:
             `torch.Tensor`:
@@ -1346,6 +1354,13 @@ class IPAdapterMaskProcessor(VaeImageProcessor):
         mask_h = int(math.sqrt(num_queries / ratio))
         mask_h = int(mask_h) + int((num_queries % int(mask_h)) != 0)
         mask_w = num_queries // mask_h
+        aspect_ratio_mismatch = mask_h * mask_w != num_queries
+
+        if spatial_shape is not None:
+            mask_h, mask_w = spatial_shape
+            if mask_h * mask_w != num_queries:
+                raise ValueError("The query grid area must match the number of queries.")
+            aspect_ratio_mismatch = aspect_ratio_mismatch and not -o_w < o_h * mask_w - o_w * mask_h < o_h
 
         mask_downsample = F.interpolate(mask.unsqueeze(0), size=(mask_h, mask_w), mode="bicubic").squeeze(0)
 
@@ -1355,24 +1370,17 @@ class IPAdapterMaskProcessor(VaeImageProcessor):
 
         mask_downsample = mask_downsample.view(mask_downsample.shape[0], -1)
 
+        if aspect_ratio_mismatch:
+            warnings.warn(
+                "The aspect ratio of the mask does not match the aspect ratio of the output image. "
+                "Please update your masks or adjust the output size for optimal performance.",
+                UserWarning,
+            )
+
         downsampled_area = mask_h * mask_w
-        # If the output image and the mask do not have the same aspect ratio, tensor shapes will not match
         # Pad tensor if downsampled_mask.shape[1] is smaller than num_queries
         if downsampled_area < num_queries:
-            warnings.warn(
-                "The aspect ratio of the mask does not match the aspect ratio of the output image. "
-                "Please update your masks or adjust the output size for optimal performance.",
-                UserWarning,
-            )
             mask_downsample = F.pad(mask_downsample, (0, num_queries - mask_downsample.shape[1]), value=0.0)
-        # Discard last embeddings if downsampled_mask.shape[1] is bigger than num_queries
-        if downsampled_area > num_queries:
-            warnings.warn(
-                "The aspect ratio of the mask does not match the aspect ratio of the output image. "
-                "Please update your masks or adjust the output size for optimal performance.",
-                UserWarning,
-            )
-            mask_downsample = mask_downsample[:, :num_queries]
 
         # Repeat last dimension to match SDPA output shape
         mask_downsample = mask_downsample.view(mask_downsample.shape[0], mask_downsample.shape[1], 1).repeat(
