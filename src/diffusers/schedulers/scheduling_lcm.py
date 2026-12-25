@@ -622,6 +622,13 @@ class LCMScheduler(SchedulerMixin, ConfigMixin):
 
         # 4. Compute the predicted original sample x_0 based on the model parameterization
         if self.config.prediction_type == "epsilon":  # noise-prediction
+            if alpha_prod_t == 0:
+                raise ValueError(
+                    "`prediction_type='epsilon'` is incompatible with `rescale_betas_zero_snr=True` at the final "
+                    "timestep, where `alphas_cumprod` is 0 and the predicted original sample cannot be recovered "
+                    "from an epsilon prediction. Use `prediction_type='v_prediction'` or disable "
+                    "`rescale_betas_zero_snr`."
+                )
             predicted_original_sample = (sample - beta_prod_t.sqrt() * model_output) / alpha_prod_t.sqrt()
         elif self.config.prediction_type == "sample":  # x-prediction
             predicted_original_sample = model_output
