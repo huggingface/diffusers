@@ -168,6 +168,25 @@ class PNDMScheduler(SchedulerMixin, ConfigMixin):
         self.prk_timesteps = None
         self.plms_timesteps = None
         self.timesteps = None
+        self._begin_index = None
+
+    @property
+    def begin_index(self) -> int | None:
+        """
+        The index for the first timestep. It should be set from pipeline with `set_begin_index` method.
+        """
+        return self._begin_index
+
+    # Copied from diffusers.schedulers.scheduling_dpmsolver_multistep.DPMSolverMultistepScheduler.set_begin_index
+    def set_begin_index(self, begin_index: int = 0) -> None:
+        """
+        Sets the begin index for the scheduler. This function should be run from pipeline before the inference.
+
+        Args:
+            begin_index (`int`, defaults to `0`):
+                The begin index for the scheduler.
+        """
+        self._begin_index = begin_index
 
     def set_timesteps(self, num_inference_steps: int, device: str | torch.device = None):
         """
@@ -228,6 +247,7 @@ class PNDMScheduler(SchedulerMixin, ConfigMixin):
         self.ets = []
         self.counter = 0
         self.cur_model_output = 0
+        self._begin_index = None
 
     def step(
         self,
@@ -362,17 +382,25 @@ class PNDMScheduler(SchedulerMixin, ConfigMixin):
 
         prev_timestep = timestep - self.config.num_train_timesteps // self.num_inference_steps
 
-        if self.counter != 1:
+        # Use the step index relative to begin_index so that img2img pipelines that
+        # skip the first `t_start` timesteps (via `scheduler.timesteps[t_start:]`) and
+        # call `set_begin_index(t_start)` before the loop still get correct PLMS
+        # multi-step corrections. Without this offset the corrector branch fires at the
+        # wrong position when the denoising loop does not start at step 0.
+        begin_index = self._begin_index if self._begin_index is not None else 0
+        effective_counter = self.counter - begin_index
+
+        if effective_counter != 1:
             self.ets = self.ets[-3:]
             self.ets.append(model_output)
         else:
             prev_timestep = timestep
             timestep = timestep + self.config.num_train_timesteps // self.num_inference_steps
 
-        if len(self.ets) == 1 and self.counter == 0:
+        if len(self.ets) == 1 and effective_counter == 0:
             model_output = model_output
             self.cur_sample = sample
-        elif len(self.ets) == 1 and self.counter == 1:
+        elif len(self.ets) == 1 and effective_counter == 1:
             model_output = (model_output + self.ets[-1]) / 2
             sample = self.cur_sample
             self.cur_sample = None
