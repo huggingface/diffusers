@@ -180,6 +180,12 @@ class Cosmos3LoopDenoiser(ModularPipelineBlocks):
                 default=6.0,
                 description="Scale for classifier-free guidance.",
             ),
+            InputParam(
+                name="guidance_interval",
+                type_hint=tuple,
+                default=None,
+                description="Diffusion timestep range for CFG.",
+            ),
         ]
 
     @property
@@ -202,7 +208,8 @@ class Cosmos3LoopDenoiser(ModularPipelineBlocks):
         loop_input_fields = block_state.as_dict()
         has_sound = "sound_tokens" in loop_input_fields
         has_action = "action_tokens" in loop_input_fields
-        do_cfg = block_state.guidance_scale != 1.0
+        interval = block_state.guidance_interval
+        do_cfg = block_state.guidance_scale != 1.0 and (interval is None or interval[0] <= t.item() <= interval[1])
         transformer_args = set(inspect.signature(components.transformer.forward).parameters)
 
         prediction_passes = ["cond"]
