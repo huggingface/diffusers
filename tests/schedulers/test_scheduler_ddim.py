@@ -174,3 +174,28 @@ class DDIMSchedulerTest(SchedulerCommonTest):
 
         assert abs(result_sum.item() - 354.5418) < 1e-2, f" expected result sum 218.4379, but get {result_sum}"
         assert abs(result_mean.item() - 0.4616) < 1e-3, f" expected result mean 0.2844, but get {result_mean}"
+
+    def test_linspace_previous_timestep_matches_schedule(self):
+        scheduler = DDIMScheduler(
+            num_train_timesteps=100,
+            beta_schedule="squaredcos_cap_v2",
+            clip_sample=True,
+            prediction_type="epsilon",
+            timestep_spacing="linspace",
+        )
+        scheduler.set_timesteps(5)
+        expected_timesteps = [99, 74, 50, 25, 0]
+        assert scheduler.timesteps.tolist() == expected_timesteps
+
+        sample = torch.zeros((1, 3, 8, 8))
+        noise = torch.ones((1, 3, 8, 8))
+        for idx, t in enumerate(scheduler.timesteps):
+            alpha_t = scheduler.alphas_cumprod[t]
+            expected_prev_t = expected_timesteps[idx + 1] if idx + 1 < len(expected_timesteps) else -1
+            expected_alpha_prev = (
+                scheduler.alphas_cumprod[expected_prev_t] if expected_prev_t >= 0 else scheduler.final_alpha_cumprod
+            )
+            pred_x0 = torch.clamp((sample - (1 - alpha_t) ** 0.5 * noise) / alpha_t**0.5, -1.0, 1.0)
+            expected_prev_sample = expected_alpha_prev**0.5 * pred_x0 + (1 - expected_alpha_prev) ** 0.5 * noise
+            actual = scheduler.step(noise, t, sample, eta=0.0).prev_sample
+            assert torch.allclose(actual, expected_prev_sample)
