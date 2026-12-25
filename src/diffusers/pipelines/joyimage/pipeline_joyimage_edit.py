@@ -555,7 +555,9 @@ class JoyImageEditPipeline(DiffusionPipeline):
         image_latents = None
         if image is not None:
             if batch_size > len(image) and batch_size % len(image) == 0:
-                image = image * (batch_size // len(image))
+                # Repeat per prompt ([img0, img0, img1, img1]) to match the prompt embedding order
+                # produced by `encode_prompt` for `num_images_per_prompt > 1`.
+                image = [img for img in image for _ in range(batch_size // len(image))]
             elif batch_size > len(image):
                 raise ValueError(f"Cannot duplicate `image` of batch size {len(image)} to {batch_size} text prompts.")
             ref_img = [torch.from_numpy(np.array(x.convert("RGB"))) for x in image]
@@ -821,6 +823,7 @@ class JoyImageEditPipeline(DiffusionPipeline):
                     hidden_states=latent_model_input,
                     timestep=t_expand,
                     encoder_hidden_states=prompt_embeds,
+                    encoder_attention_mask=prompt_embeds_mask,
                     return_dict=False,
                 )[0]
 
@@ -829,6 +832,7 @@ class JoyImageEditPipeline(DiffusionPipeline):
                         hidden_states=latent_model_input,
                         timestep=t_expand,
                         encoder_hidden_states=negative_prompt_embeds,
+                        encoder_attention_mask=negative_prompt_embeds_mask,
                         return_dict=False,
                     )[0]
 
