@@ -231,6 +231,12 @@ class EulerDiscreteSchedulerTest(SchedulerCommonTest):
         assert abs(result_sum.item() - 57062.9297) < 1e-2, f" expected result sum 57062.9297, but get {result_sum}"
         assert abs(result_mean.item() - 74.3007) < 1e-3, f" expected result mean 74.3007, but get {result_mean}"
 
+    def test_log_linear_reaches_final_sigma(self):
+        scheduler = self.scheduler_classes[0](interpolation_type="log_linear", prediction_type="sample")
+        scheduler.set_timesteps(25)
+        assert len(scheduler.sigmas) == len(scheduler.timesteps) + 1
+        assert scheduler.sigmas[len(scheduler.timesteps)].item() == 0
+
     def test_custom_timesteps(self):
         for prediction_type in ["epsilon", "sample", "v_prediction"]:
             for interpolation_type in ["linear", "log_linear"]:
