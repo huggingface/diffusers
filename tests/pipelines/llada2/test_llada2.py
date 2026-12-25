@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from diffusers import BlockRefinementScheduler, LLaDA2Pipeline
+from diffusers import BlockRefinementScheduler, LLaDA2Pipeline, UniformRefinementScheduler
 
 
 class _DummyModelOutput:
@@ -34,6 +34,38 @@ class _DummyCausalLM(torch.nn.Module):
         return _DummyModelOutput(logits=logits)
 
 
+class _PeakedModel(_DummyCausalLM):
+    """Predicts one token everywhere with probability ~1, so any confidence threshold fires."""
+
+    def __init__(self, vocab_size: int, token: int):
+        super().__init__(vocab_size)
+        self.token = int(token)
+        self.calls = 0
+
+    def forward(self, input_ids, attention_mask=None, position_ids=None, **kwargs):
+        batch_size, seq_len = input_ids.shape
+        logits = torch.zeros((batch_size, seq_len, self.vocab_size), device=input_ids.device)
+        logits[:, :, self.token] = 20.0
+        self.calls += 1
+        return _DummyModelOutput(logits=logits)
+
+
+class _AlternatingModel(_DummyCausalLM):
+    """Flips its confident prediction on every forward, so the editing phase never settles."""
+
+    def __init__(self, vocab_size: int, tokens=(5, 6)):
+        super().__init__(vocab_size)
+        self.tokens = tokens
+        self.calls = 0
+
+    def forward(self, input_ids, attention_mask=None, position_ids=None, **kwargs):
+        batch_size, seq_len = input_ids.shape
+        logits = torch.zeros((batch_size, seq_len, self.vocab_size), device=input_ids.device)
+        logits[:, :, self.tokens[self.calls % len(self.tokens)]] = 20.0
+        self.calls += 1
+        return _DummyModelOutput(logits=logits)
+
+
 def _make_pipeline(tokenizer=None):
     model = _DummyCausalLM(vocab_size=32)
     scheduler = BlockRefinementScheduler()
@@ -51,9 +83,6 @@ class TestLLaDA2Pipeline:
             gen_length=24,
             block_length=8,
             num_inference_steps=8,
-            temperature=0.0,
-            threshold=2.0,  # force top-k commits
-            minimal_topk=1,
             eos_early_stop=False,
             mask_token_id=31,
             eos_token_id=None,
@@ -73,9 +102,6 @@ class TestLLaDA2Pipeline:
             gen_length=16,
             block_length=8,
             num_inference_steps=4,
-            temperature=0.0,
-            threshold=2.0,
-            minimal_topk=1,
             eos_early_stop=False,
             mask_token_id=31,
             output_type="seq",
@@ -95,9 +121,6 @@ class TestLLaDA2Pipeline:
             gen_length=16,
             block_length=8,
             num_inference_steps=4,
-            temperature=0.0,
-            threshold=2.0,
-            minimal_topk=1,
             eos_early_stop=False,
             mask_token_id=31,
             output_type="seq",
@@ -117,9 +140,6 @@ class TestLLaDA2Pipeline:
             gen_length=16,
             block_length=8,
             num_inference_steps=4,
-            temperature=0.0,
-            threshold=2.0,
-            minimal_topk=1,
             eos_early_stop=False,
             mask_token_id=31,
             output_type="text",
@@ -147,9 +167,6 @@ class TestLLaDA2Pipeline:
             gen_length=16,
             block_length=8,
             num_inference_steps=4,
-            temperature=0.0,
-            threshold=2.0,
-            minimal_topk=1,
             eos_early_stop=False,
             output_type="text",
         )
@@ -270,7 +287,6 @@ class TestLLaDA2Regression:
             gen_length=4,
             block_length=4,
             num_inference_steps=2,
-            threshold=2.0,
             mask_token_id=31,
             eos_token_id=None,
             eos_early_stop=False,
@@ -288,12 +304,12 @@ class TestLLaDA2Regression:
         assert first_mask[0, 0].item() == 1
         assert first_mask[1, 0].item() == 1
 
-    def test_block_length_routes_into_scheduler_transfer_schedule(self):
-        """Issue #2: the per-call `block_length` must drive the scheduler's `_transfer_schedule`."""
+    def test_block_length_routes_into_commit_quota(self):
+        """Issue #2: the per-call `block_length` must drive the scheduler's per-step commit quota."""
         commits: list[int] = []
 
         def cb(pipe, step, timestep, kwargs):
-            commits.append(int(kwargs["transfer_index"].sum()))
+            commits.append(int(kwargs["committed_mask"].sum()))
             return {}
 
         pipe = _make_pipeline().to("cpu")
@@ -303,13 +319,12 @@ class TestLLaDA2Regression:
             gen_length=8,
             block_length=8,
             num_inference_steps=8,
-            threshold=2.0,
             mask_token_id=31,
             eos_token_id=None,
             eos_early_stop=False,
             output_type="seq",
             callback_on_step_end=cb,
-            callback_on_step_end_tensor_inputs=["transfer_index"],
+            callback_on_step_end_tensor_inputs=["committed_mask"],
         )
         # With block_length=num_inference_steps=8 the schedule commits exactly one token per step.
         assert commits[0] == 1
@@ -332,7 +347,6 @@ class TestLLaDA2Regression:
             gen_length=8,
             block_length=8,
             num_inference_steps=4,
-            threshold=2.0,
             mask_token_id=31,
             eos_token_id=None,
             eos_early_stop=False,
@@ -345,11 +359,11 @@ class TestLLaDA2Regression:
     def test_eos_at_first_generated_position_triggers_finished(self):
         """Issue #4: EOS exactly at index `prompt_length` must mark the row finished."""
         cur_x = torch.tensor([[10, 2, 99]])
-        sampled_tokens = torch.tensor([[0, 2]])
+        pred_original_sample = torch.tensor([[0, 2]])
         final_transfer = torch.tensor([[False, True]])
-        finished = BlockRefinementScheduler.check_eos_finished(
+        finished = LLaDA2Pipeline._update_finished(
             cur_x=cur_x,
-            sampled_tokens=sampled_tokens,
+            pred_original_sample=pred_original_sample,
             final_transfer=final_transfer,
             finished=torch.tensor([False]),
             eos_token_id=2,
@@ -385,7 +399,6 @@ class TestLLaDA2Regression:
             gen_length=5,
             block_length=3,
             num_inference_steps=3,
-            threshold=2.0,
             mask_token_id=31,
             eos_token_id=2,
             eos_early_stop=True,
@@ -405,10 +418,196 @@ class TestLLaDA2Regression:
             gen_length=8,
             block_length=8,
             num_inference_steps=2,
-            threshold=2.0,
             mask_token_id=31,
             eos_token_id=None,
             eos_early_stop=False,
             output_type="seq",
         )
         assert pipe._progress_bar_config == before
+
+
+class TestLLaDA2RefinementLoop:
+    _COMMON = {
+        "use_chat_template": False,
+        "mask_token_id": 31,
+        "eos_token_id": None,
+        "eos_early_stop": False,
+        "output_type": "seq",
+    }
+
+    def test_non_divisible_quota_restarts_for_each_block(self):
+        pipe = _make_pipeline().to("cpu")
+        commits = []
+
+        def record_commits(pipe, step, timestep, callback_kwargs):
+            commits.append((timestep, callback_kwargs["committed_mask"].nonzero()[:, 1].tolist()))
+            return {}
+
+        out = pipe(
+            input_ids=torch.empty((1, 0), dtype=torch.long),
+            gen_length=16,
+            block_length=8,
+            num_inference_steps=3,
+            threshold=1.0,
+            callback_on_step_end=record_commits,
+            callback_on_step_end_tensor_inputs=["committed_mask"],
+            **self._COMMON,
+        )
+        assert commits == [(0, [5, 6, 7]), (1, [2, 3, 4]), (2, [0, 1])] * 2
+        torch.testing.assert_close(out.sequences, torch.arange(16).unsqueeze(0))
+
+    @pytest.mark.parametrize("filters", [{"top_k": 1}, {"top_p": 0.01}])
+    def test_sampling_filters_preserve_unscaled_confidence(self, filters):
+        pipe = _make_pipeline().to("cpu")
+        inputs = torch.empty((1, 0), dtype=torch.long)
+        kwargs = dict(self._COMMON, input_ids=inputs, gen_length=8, block_length=8, num_inference_steps=1)
+        observed = []
+
+        def record_confidence(pipe, step, timestep, callback_kwargs):
+            observed.append(callback_kwargs["sampled_probs"])
+            return {}
+
+        output = pipe(
+            **kwargs,
+            temperature=2.0,
+            **filters,
+            generator=torch.Generator().manual_seed(0),
+            callback_on_step_end=record_confidence,
+            callback_on_step_end_tensor_inputs=["sampled_probs"],
+        )
+        torch.testing.assert_close(output.sequences, torch.arange(8).unsqueeze(0))
+        weights = (1.0 + 0.1 * torch.arange(8)).exp()
+        torch.testing.assert_close(observed[0], (weights / (weights + 31)).unsqueeze(0))
+        unfiltered = pipe(**kwargs, temperature=2.0, generator=torch.Generator().manual_seed(0))
+        assert not torch.equal(unfiltered.sequences, output.sequences)
+        torch.testing.assert_close(pipe(**kwargs).sequences, output.sequences)
+
+    def test_editing_phase_runs_after_the_masks_are_gone(self):
+        """Once every position is resolved there is no unmasking left to schedule."""
+        model = _PeakedModel(vocab_size=32, token=9)
+        pipe = LLaDA2Pipeline(
+            model=model,
+            scheduler=BlockRefinementScheduler(),
+        ).to("cpu")
+
+        out = pipe(
+            input_ids=torch.empty((1, 0), dtype=torch.long),
+            gen_length=8,
+            block_length=8,
+            num_inference_steps=8,
+            editing_threshold=0.5,
+            **self._COMMON,
+        )
+
+        # One confident step fills the whole block; one editing sweep then finds nothing to change.
+        assert model.calls == 2
+        assert (out.sequences == 9).all().item()
+
+    def test_editing_phase_is_capped_by_max_post_steps(self):
+        model = _AlternatingModel(vocab_size=32)
+        pipe = LLaDA2Pipeline(
+            model=model,
+            scheduler=BlockRefinementScheduler(),
+        ).to("cpu")
+        max_post_steps = 3
+        history = []
+
+        def record_edits(pipe, step, timestep, callback_kwargs):
+            history.append((timestep, callback_kwargs["edited_mask"].sum().item()))
+            return {}
+
+        out = pipe(
+            input_ids=torch.empty((1, 0), dtype=torch.long),
+            gen_length=8,
+            block_length=8,
+            num_inference_steps=1,
+            callback_on_step_end=record_edits,
+            callback_on_step_end_tensor_inputs=["edited_mask"],
+            max_post_steps=max_post_steps,
+            editing_threshold=0.5,
+            **self._COMMON,
+        )
+
+        # One mask-filling step, then `max_post_steps + 1` editing sweeps -- the iteration count the
+        # released `while` loop reached, where the budget was checked after the sweep rather than before.
+        assert model.calls == 1 + (max_post_steps + 1)
+        assert history == [(0, 0), (1, 8), (2, 8), (3, 8), (4, 8)]
+        assert (out.sequences == 5).all()
+
+    def test_editing_does_not_overwrite_prompt_positions(self):
+        """`prompt_mask` left the scheduler: the pipeline restores frozen positions itself."""
+        seen: list[torch.Tensor] = []
+
+        class _Capturing(_PeakedModel):
+            def forward(self, input_ids, attention_mask=None, position_ids=None, **kwargs):
+                seen.append(input_ids.detach().clone())
+                return super().forward(input_ids, attention_mask=attention_mask, position_ids=position_ids)
+
+        prompt = torch.tensor([[5, 6, 7, 8]], dtype=torch.long)
+        pipe = LLaDA2Pipeline(
+            model=_Capturing(vocab_size=32, token=9),
+            scheduler=BlockRefinementScheduler(),
+        ).to("cpu")
+
+        pipe(
+            input_ids=prompt,
+            gen_length=8,
+            block_length=8,
+            num_inference_steps=8,
+            editing_threshold=0.5,
+            **self._COMMON,
+        )
+
+        # The prompt shares block 0 with generated positions, and the model would happily rewrite it to 9.
+        assert len(seen) > 1
+        for input_ids in seen:
+            assert torch.equal(input_ids[:, :4], prompt)
+
+
+class TestLLaDA2Deprecations:
+    """The released per-call knobs keep working for one release, scoped to the call."""
+
+    _COMMON = {
+        "use_chat_template": False,
+        "input_ids": torch.tensor([[5, 6, 7, 8]], dtype=torch.long),
+        "gen_length": 8,
+        "block_length": 8,
+        "num_inference_steps": 4,
+        "mask_token_id": 31,
+        "eos_token_id": None,
+        "eos_early_stop": False,
+        "output_type": "seq",
+    }
+
+    def test_minimal_topk_warns(self):
+        pipe = _make_pipeline().to("cpu")
+        with pytest.warns(FutureWarning, match="minimal_topk"):
+            pipe(minimal_topk=1, **self._COMMON)
+
+    def test_callback_tensor_input_aliases_resolve(self):
+        pipe = _make_pipeline().to("cpu")
+        observed: list[dict] = []
+
+        def cb(pipe, step, timestep, kwargs):
+            observed.append(kwargs)
+            return {}
+
+        with pytest.warns(FutureWarning, match="transfer_index"):
+            pipe(
+                callback_on_step_end=cb,
+                callback_on_step_end_tensor_inputs=["transfer_index", "committed_mask", "sampled_tokens"],
+                **self._COMMON,
+            )
+
+        first = observed[0]
+        assert torch.equal(first["transfer_index"], first["committed_mask"])
+        assert first["sampled_tokens"].shape == first["committed_mask"].shape
+
+    def test_non_block_refinement_scheduler_config_is_not_mutated(self):
+        scheduler = UniformRefinementScheduler()
+        original_config = dict(scheduler.config)
+        pipe = LLaDA2Pipeline(model=_PeakedModel(vocab_size=32, token=9), scheduler=scheduler).to("cpu")
+        call_kwargs = {k: v for k, v in self._COMMON.items() if k != "block_length"}
+        out = pipe(**call_kwargs)
+        assert (out.sequences == 9).all().item()
+        assert dict(pipe.scheduler.config) == original_config

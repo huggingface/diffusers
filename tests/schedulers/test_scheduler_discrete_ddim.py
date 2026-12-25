@@ -16,8 +16,7 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(16)
         self.assertEqual(scheduler.num_inference_steps, 16)
         self.assertEqual(len(scheduler.timesteps), 16)
-        self.assertEqual(scheduler.timesteps[0].item(), 0)
-        self.assertEqual(scheduler.timesteps[-1].item(), 15)
+        self.assertTrue(torch.equal(scheduler.timesteps, torch.arange(16)))
 
     def test_set_timesteps_invalid(self):
         scheduler = self.get_scheduler()
@@ -31,40 +30,46 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(n)
         sample = torch.randint(0, 100, (2, 16))
         logits = torch.zeros(2, 16, 100)
-        out = scheduler.step(logits, timestep=n - 1, sample=sample, temperature=0.0)
-        self.assertTrue(torch.equal(out.prev_sample, out.sampled_tokens))
+        out = scheduler.step(logits, step_index=scheduler.timesteps[n - 1], sample=sample)
+        self.assertTrue(torch.equal(out.prev_sample, out.pred_original_sample))
+        # alpha_s = 1 leaves the clean route as the only one with mass, so every position commits.
+        self.assertTrue(bool(out.committed_mask.all()))
 
-    def test_intermediate_step_keeps_agreeing_positions(self):
-        # Where the prediction agrees with the current token, almost all posterior mass is on the clean route.
-        n = 8
-        scheduler = self.get_scheduler(num_inference_steps=n)
-        scheduler.set_timesteps(n)
-        sample = torch.randint(0, 100, (1, 256))
-        logits = torch.zeros(1, 256, 100)
-        # argmax of zero logits is token 0; make the sample already equal token 0 everywhere
-        sample = torch.zeros_like(sample)
-        out = scheduler.step(logits, timestep=n // 2, sample=sample, temperature=0.0)
-        kept = (out.prev_sample == sample).sum().item()
-        self.assertGreaterEqual(kept, 250)
+    def test_binary_posterior_for_agreeing_and_disagreeing_tokens(self):
+        scheduler = self.get_scheduler(num_inference_steps=4)
+        sample = torch.arange(2).view(2, 1).expand(2, 8192)
+        logits = torch.tensor([1.0, 0.0]).expand(*sample.shape, 2)
+        out = scheduler.step(logits, 1, sample, generator=torch.Generator().manual_seed(0))
+
+        prior = torch.tensor([0.75, 0.25])
+        transition = torch.tensor([[0.75, 0.25], [0.25, 0.75]])
+        joint = transition * prior
+        posterior = joint[:, 0] / joint.sum(dim=1)
+        observed = (out.prev_sample == 0).float().mean(dim=1)
+        torch.testing.assert_close(observed, posterior, atol=0.02, rtol=0)
 
     def test_step_output_shapes(self):
         scheduler = self.get_scheduler()
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (3, 16))
         logits = torch.randn(3, 16, 100)
-        out = scheduler.step(logits, timestep=2, sample=sample, temperature=1.0)
+        out = scheduler.step(logits, step_index=scheduler.timesteps[2], sample=sample)
         self.assertEqual(out.prev_sample.shape, sample.shape)
-        self.assertEqual(out.sampled_tokens.shape, sample.shape)
+        self.assertEqual(out.pred_original_sample.shape, sample.shape)
         self.assertEqual(out.sampled_probs.shape, sample.shape)
+        self.assertEqual(out.committed_mask.shape, sample.shape)
+        self.assertIsNone(out.edited_mask)
 
     def test_return_tuple(self):
         scheduler = self.get_scheduler()
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (1, 16))
         logits = torch.randn(1, 16, 100)
-        out = scheduler.step(logits, timestep=2, sample=sample, return_dict=False)
+        out = scheduler.step(logits, step_index=scheduler.timesteps[2], sample=sample, return_dict=False)
         self.assertIsInstance(out, tuple)
-        self.assertEqual(len(out), 4)
+        # Fixed arity, always including the trailing `edited_mask` even when it is None (matches AmusedScheduler).
+        self.assertEqual(len(out), 6)
+        self.assertIsNone(out[-1])
 
     def test_to_loo_only_shifts_observed_token(self):
         # The denoiser->LOO conversion moves only the observed token's logit at each position (eq. 13).
@@ -81,9 +86,13 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (3, 16))
         logits = torch.randn(3, 16, 100)
-        out = scheduler.step_correct(logits, timestep=2, sample=sample)
+        out = scheduler.step_correct(logits, step_index=scheduler.timesteps[2], sample=sample)
         self.assertEqual(out.prev_sample.shape, sample.shape)
         self.assertEqual(out.prev_sample.dtype, sample.dtype)
+        # A sweep reports at full sequence length, not `(batch, corrector_k)`.
+        self.assertEqual(out.pred_original_sample.shape, sample.shape)
+        self.assertEqual(out.sampled_probs.shape, sample.shape)
+        self.assertEqual(out.committed_mask.shape, sample.shape)
 
     def test_step_correct_resamples_at_most_k(self):
         # A corrector sweep holds all but `corrector_k` positions per row fixed.
@@ -92,15 +101,50 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (4, 16))
         logits = torch.randn(4, 16, 100)
-        out = scheduler.step_correct(logits, timestep=2, sample=sample)
+        out = scheduler.step_correct(logits, step_index=scheduler.timesteps[2], sample=sample)
         changed = (out.prev_sample != sample).sum(dim=-1)
         self.assertTrue(torch.all(changed <= k))
+        self.assertTrue(torch.all(out.committed_mask.sum(dim=-1) == k))
 
     def test_step_correct_return_tuple(self):
         scheduler = self.get_scheduler(corrector_steps=1)
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (1, 16))
         logits = torch.randn(1, 16, 100)
-        out = scheduler.step_correct(logits, timestep=2, sample=sample, return_dict=False)
+        out = scheduler.step_correct(logits, step_index=scheduler.timesteps[2], sample=sample, return_dict=False)
         self.assertIsInstance(out, tuple)
-        self.assertEqual(len(out), 4)
+        self.assertEqual(len(out), 6)
+        self.assertIsNone(out[-1])
+
+    def test_corrector_is_independent_of_previous_predictor_calls(self):
+        scheduler = self.get_scheduler(corrector_steps=1, corrector_k=2)
+        scheduler.set_timesteps(8)
+        sample = torch.randint(0, 100, (2, 16))
+        logits = torch.randn(2, 16, 100)
+        timestep = scheduler.timesteps[2]
+
+        fresh = scheduler.step_correct(
+            logits, step_index=timestep, sample=sample, generator=torch.Generator().manual_seed(0)
+        )
+        scheduler.step(logits, 5, sample)
+        advanced = scheduler.step_correct(
+            logits, step_index=timestep, sample=sample, generator=torch.Generator().manual_seed(0)
+        )
+        self.assertTrue(torch.equal(fresh.prev_sample, advanced.prev_sample))
+
+    def test_step_correct_on_final_timestep(self):
+        # At the final grid point alpha_s = 1, the uniform noise term vanishes so resampled positions draw purely
+        # from the denoiser distribution while unselected positions stay fixed.
+        scheduler = self.get_scheduler(num_inference_steps=4, corrector_steps=1, corrector_k=2)
+        scheduler.set_timesteps(4)
+        sample = torch.zeros((2, 8), dtype=torch.long)
+        logits = torch.full((2, 8, 16), -20.0)
+        logits[:, :, 7] = 20.0
+
+        out = scheduler.step_correct(
+            logits, step_index=scheduler.timesteps[-1], sample=sample, generator=torch.Generator().manual_seed(0)
+        )
+        self.assertTrue(torch.equal(out.committed_mask.sum(dim=-1), torch.full((2,), 2, dtype=torch.long)))
+        self.assertTrue(bool((out.prev_sample[out.committed_mask] == 7).all()))
+        self.assertTrue(bool((out.prev_sample[~out.committed_mask] == 0).all()))
+        torch.testing.assert_close(out.sampled_probs[out.committed_mask], torch.ones(4, dtype=torch.float64))

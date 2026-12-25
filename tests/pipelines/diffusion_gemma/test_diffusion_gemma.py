@@ -10,6 +10,7 @@ from diffusers import (
     DiffusionGemmaPipeline,
     DiscreteDDIMScheduler,
     EntropyBoundScheduler,
+    UniformRefinementScheduler,
 )
 from diffusers.utils.import_utils import is_peft_available
 
@@ -51,7 +52,7 @@ class _DummyModel(torch.nn.Module):
 
 def _make_dummy_pipeline(processor=None, canvas_length: int = 8):
     model = _DummyModel(vocab_size=32, canvas_length=canvas_length)
-    return DiffusionGemmaPipeline(model=model, scheduler=BlockRefinementScheduler(), processor=processor)
+    return DiffusionGemmaPipeline(model=model, scheduler=UniformRefinementScheduler(), processor=processor)
 
 
 class TestDiffusionGemmaPipelineInput:
@@ -72,6 +73,22 @@ class TestDiffusionGemmaPipelineInput:
         with pytest.raises(ValueError):
             pipe(prompt="hi", messages=[{"role": "user", "content": "hi"}], gen_length=8, output_type="seq")
 
+    def test_block_refinement_scheduler_converts_with_warning(self):
+        model = _DummyModel(vocab_size=32, canvas_length=8)
+        legacy = BlockRefinementScheduler(block_length=32, num_inference_steps=16)
+        with pytest.warns(FutureWarning, match="UniformRefinementScheduler"):
+            pipe = DiffusionGemmaPipeline(model=model, scheduler=legacy, processor=None)
+
+        assert isinstance(pipe.scheduler, UniformRefinementScheduler)
+        assert pipe.scheduler.config.num_inference_steps == 16
+        assert "block_length" not in pipe.scheduler.config
+        # The converted scheduler steps cleanly without needing a mask_token_id.
+        pipe.scheduler.set_timesteps(2)
+        out = pipe.scheduler.step(
+            torch.randn(1, 8, 32), pipe.scheduler.timesteps[0], torch.zeros(1, 8, dtype=torch.long)
+        )
+        assert out.prev_sample.shape == (1, 8)
+
 
 # --- End-to-end generation: the prefill-once path drives the real encoder/decoder, so it needs the tiny model ---
 
@@ -88,7 +105,7 @@ def _load_pipeline():
         processor = AutoProcessor.from_pretrained(_MODEL_ID)
     except Exception as e:  # noqa: BLE001 - offline / hub errors should skip, not fail
         pytest.skip(f"tiny DiffusionGemma checkpoint unavailable: {e}")
-    pipe = DiffusionGemmaPipeline(model=model, scheduler=BlockRefinementScheduler(), processor=processor)
+    pipe = DiffusionGemmaPipeline(model=model, scheduler=UniformRefinementScheduler(), processor=processor)
     pipe.set_progress_bar_config(disable=True)
     return pipe, model.config.canvas_length
 
@@ -117,7 +134,6 @@ class TestDiffusionGemmaPipeline:
             prompt=self.prompt,
             gen_length=self.canvas_length * 2,
             num_inference_steps=4,
-            temperature=0.0,
             eos_early_stop=False,
             output_type="seq",
         )
@@ -128,7 +144,6 @@ class TestDiffusionGemmaPipeline:
             prompt=self.prompt,
             gen_length=self.canvas_length,
             num_inference_steps=4,
-            temperature=0.0,
             eos_early_stop=False,
             output_type="text",
             return_dict=False,
@@ -154,7 +169,7 @@ class TestDiffusionGemmaPipeline:
             return SimpleNamespace(logits=logits)
 
         self.pipe.model.forward = forward
-        self.pipe.scheduler = BlockRefinementScheduler()
+        self.pipe.scheduler = UniformRefinementScheduler()
         output = self._run_adaptive_stopping(["Short prompt.", "A somewhat longer prompt for the second batch row."])
 
         assert forward_calls == 4
@@ -193,7 +208,6 @@ class TestDiffusionGemmaPipeline:
             prompt=self.prompt,
             gen_length=self.canvas_length,
             num_inference_steps=2,
-            temperature=0.0,
             eos_early_stop=False,
             output_type="seq",
             callback_on_step_end=callback,
@@ -208,24 +222,74 @@ class TestDiffusionGemmaPipeline:
             image=image,
             gen_length=self.canvas_length,
             num_inference_steps=2,
-            temperature=0.0,
             eos_early_stop=False,
             output_type="seq",
         )
         assert out.sequences.shape == (1, self.canvas_length)
 
     def test_schedulers_are_interchangeable(self):
-        for scheduler in (DiscreteDDIMScheduler(), EntropyBoundScheduler(entropy_bound=0.1)):
+        for scheduler in (
+            UniformRefinementScheduler(),
+            DiscreteDDIMScheduler(),
+            EntropyBoundScheduler(entropy_bound=0.1),
+        ):
             self.pipe.scheduler = scheduler
             out = self.pipe(
                 prompt=self.prompt,
                 gen_length=self.canvas_length,
                 num_inference_steps=4,
-                temperature=0.0,
                 eos_early_stop=False,
                 output_type="seq",
             )
             assert out.sequences.shape == (1, self.canvas_length)
+
+    @pytest.mark.parametrize(
+        "scheduler_cls", [UniformRefinementScheduler, DiscreteDDIMScheduler, EntropyBoundScheduler]
+    )
+    def test_top_k_one_commits_model_argmax(self, scheduler_cls):
+        self.pipe.scheduler = scheduler_cls()
+        predictions = []
+
+        def record_prediction(pipe, step, timestep, callback_kwargs):
+            predictions.append(callback_kwargs["logits"].argmax(dim=-1))
+            return {}
+
+        result = self.pipe(
+            prompt=self.prompt,
+            gen_length=self.canvas_length * 2,
+            num_inference_steps=1,
+            temperature=None if scheduler_cls is EntropyBoundScheduler else 2.0,
+            top_k=1,
+            confidence_threshold=None,
+            eos_early_stop=False,
+            generator=torch.Generator().manual_seed(0),
+            callback_on_step_end=record_prediction,
+            callback_on_step_end_tensor_inputs=["logits"],
+            output_type="seq",
+        )
+        assert len(predictions) == 2
+        torch.testing.assert_close(result.sequences, torch.cat(predictions, dim=1))
+
+    def test_schedule_is_reset_for_every_canvas(self):
+        num_inference_steps = 4
+        kwargs = {
+            "prompt": self.prompt,
+            "num_inference_steps": num_inference_steps,
+            "confidence_threshold": None,
+            "eos_early_stop": False,
+            "output_type": "seq",
+        }
+
+        two_canvases = self.pipe(
+            generator=torch.Generator().manual_seed(0), gen_length=self.canvas_length * 2, **kwargs
+        )
+
+        assert len(self.pipe.scheduler.timesteps) == num_inference_steps
+        assert two_canvases.sequences.shape == (1, self.canvas_length * 2)
+
+        # And the first canvas is unaffected by having run before: same seed, same tokens.
+        one_canvas = self.pipe(generator=torch.Generator().manual_seed(0), gen_length=self.canvas_length, **kwargs)
+        assert torch.equal(one_canvas.sequences, two_canvases.sequences[:, : self.canvas_length])
 
     def test_predictor_corrector_sampling(self):
         self.pipe.scheduler = DiscreteDDIMScheduler(corrector_steps=2, corrector_k=2)
@@ -233,7 +297,6 @@ class TestDiffusionGemmaPipeline:
             prompt=self.prompt,
             gen_length=self.canvas_length,
             num_inference_steps=4,
-            temperature=0.0,
             eos_early_stop=False,
             output_type="seq",
         )
@@ -255,7 +318,6 @@ class TestDiffusionGemmaPipeline:
             prompt=self.prompt,
             gen_length=self.canvas_length,
             num_inference_steps=2,
-            temperature=0.0,
             eos_early_stop=False,
             output_type="seq",
         )
@@ -271,7 +333,6 @@ class TestDiffusionGemmaPipeline:
             "prompt": self.prompt,
             "gen_length": self.canvas_length * 2,  # two canvases -> exercises the cache extension between blocks
             "num_inference_steps": 4,
-            "temperature": 0.0,
             "confidence_threshold": None,
             "eos_early_stop": False,
             "output_type": "seq",

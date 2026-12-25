@@ -14,41 +14,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import torch
 
 from ..configuration_utils import ConfigMixin, register_to_config
-from ..utils import BaseOutput
-from .scheduling_utils import SchedulerMixin
+from .scheduling_utils import DiscreteSchedulerMixin, DiscreteSchedulerOutput
 
 
-@dataclass
-class EntropyBoundSchedulerOutput(BaseOutput):
-    """
-    Output class for the entropy bound scheduler.
-
-    Args:
-        prev_sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
-            Updated block tokens after the current denoising step.
-        accepted_index (`torch.BoolTensor` of shape `(batch_size, block_length)`):
-            Boolean mask of the positions accepted (committed) in this step.
-        sampled_tokens (`torch.LongTensor` of shape `(batch_size, block_length)`):
-            Token IDs sampled from the model logits.
-        sampled_probs (`torch.Tensor` of shape `(batch_size, block_length)`):
-            Probabilities of the sampled tokens.
-        pred_logits (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
-            The temperature-scaled logits the candidates were drawn from, for self-conditioning the next step.
-    """
-
-    prev_sample: torch.LongTensor
-    accepted_index: torch.BoolTensor
-    sampled_tokens: torch.LongTensor
-    sampled_probs: torch.Tensor
-    pred_logits: torch.Tensor
-
-
-class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
+class EntropyBoundScheduler(DiscreteSchedulerMixin, ConfigMixin):
     """
     Entropy bound scheduler for the uniform corruption process.
 
@@ -60,17 +32,17 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
     Proposed in "Accelerated Sampling from Masked Diffusion Models via Entropy Bounded Unmasking"
     (https://huggingface.co/papers/2505.24857).
 
-    The sampling temperature is annealed from `t_max` on the first step down to `t_min` on the last, matching the
-    released checkpoint's sampler (sharper sampling as denoising advances). It is applied to the logits before both the
+    The sampling temperature is annealed from `t_max` on the first step toward `t_min`, matching the released
+    checkpoint's sampler (sharper sampling as denoising advances). It is applied to the logits before both the
     candidate sampling and the entropy that drives acceptance.
 
     Args:
         entropy_bound (`float`, defaults to 0.1):
-            The maximum tolerated joint entropy of the accepted tokens. Larger values accept more tokens per step.
+            Maximum cumulative entropy of the predictions preceding a candidate in ascending entropy order.
         t_max (`float`, defaults to 0.8):
             Sampling temperature on the first denoising step.
         t_min (`float`, defaults to 0.4):
-            Sampling temperature on the last denoising step.
+            Lower endpoint of the annealing schedule.
         num_inference_steps (`int`, defaults to 32):
             The maximum number of denoising steps.
     """
@@ -81,81 +53,63 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
     def __init__(
         self, entropy_bound: float = 0.1, t_max: float = 0.8, t_min: float = 0.4, num_inference_steps: int = 32
     ):
-        self.num_inference_steps = num_inference_steps
-        self.timesteps = torch.arange(num_inference_steps, dtype=torch.long)
+        # The annealed temperature divides the logits, so it must stay strictly positive across the whole
+        # schedule. Since it moves linearly between `t_min` and `t_max`, bounding both ends is what guarantees
+        # that -- `t_max > 0` alone would still let a negative `t_min` cross exactly zero mid-schedule, where
+        # the division yields `inf` and the entropy becomes `nan`.
+        if t_max <= 0.0 or t_min < 0.0:
+            raise ValueError(
+                f"`t_max` must be > 0 and `t_min` must be >= 0, got t_max={t_max}, t_min={t_min}. The annealed "
+                "temperature divides the logits, so it can never reach zero. For greedy sampling use "
+                "`DiscreteDDIMScheduler`."
+            )
+        self.set_timesteps(num_inference_steps)
 
-    def set_timesteps(self, num_inference_steps: int, device: str | torch.device | None = None) -> None:
-        if num_inference_steps <= 0:
-            raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
-        self.num_inference_steps = num_inference_steps
-        self.timesteps = torch.arange(num_inference_steps, device=device, dtype=torch.long)
-
-    @staticmethod
-    # Copied from diffusers.schedulers.scheduling_discrete_ddim.DiscreteDDIMScheduler._sample_from_logits
-    def _sample_from_logits(
-        logits: torch.Tensor,
-        *,
-        temperature: float,
-        generator: torch.Generator | None,
-    ) -> tuple[torch.LongTensor, torch.Tensor]:
-        """Sample one token per position with optional temperature, returning tokens and their probabilities."""
-        if temperature < 0:
-            raise ValueError(f"`temperature` must be >= 0, got {temperature}.")
-
-        vocab_size = logits.shape[-1]
-        flat_logits = logits.reshape(-1, vocab_size)
-        probs = torch.softmax(flat_logits.float(), dim=-1)
-
-        if temperature == 0.0:
-            token = flat_logits.argmax(dim=-1, keepdim=True)
-        else:
-            scaled_probs = torch.softmax(flat_logits.float() / temperature, dim=-1)
-            token = torch.multinomial(scaled_probs, num_samples=1, generator=generator)
-
-        token_prob = torch.gather(probs, -1, token)
-        return token.view(*logits.shape[:-1]), token_prob.view(*logits.shape[:-1])
+    def get_temperature(self, step_index: int) -> float:
+        fraction = (self.num_inference_steps - step_index) / self.num_inference_steps
+        return self.config.t_min + (self.config.t_max - self.config.t_min) * fraction
 
     def step(
         self,
         model_output: torch.Tensor,
-        timestep: int | torch.Tensor,
+        step_index: int | torch.Tensor,
         sample: torch.LongTensor,
         *,
-        entropy_bound: float | None = None,
+        sampling_logits: torch.Tensor | None = None,
         generator: torch.Generator | None = None,
         return_dict: bool = True,
-    ) -> (
-        EntropyBoundSchedulerOutput
-        | tuple[torch.LongTensor, torch.BoolTensor, torch.LongTensor, torch.Tensor, torch.Tensor]
-    ):
+    ) -> DiscreteSchedulerOutput | tuple:
         """
-        Accept the lowest-entropy positions under the entropy bound and renoise the rest.
+        Accept low-entropy predictions and resample the remaining positions.
 
         Args:
             model_output (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
-                Raw logits from the model for the current block.
-            timestep (`int` or `torch.Tensor`):
-                Current step index within the denoising schedule; sets the annealed sampling temperature.
+                Raw model logits used to compute the confidence of each predicted token.
+            step_index (`int` or `torch.Tensor`):
+                Zero-based index of the current step in the block.
             sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
-                Current block token IDs.
-            entropy_bound (`float`, *optional*):
-                Overrides the configured entropy bound for this step.
+                Current token IDs.
+            sampling_logits (`torch.Tensor`, *optional*):
+                Logits used for both sampling and entropy estimation. If omitted, the scheduler applies its temperature
+                schedule to `model_output`.
             generator (`torch.Generator`, *optional*):
-                RNG for sampling.
-            return_dict (`bool`):
-                Whether to return an [`EntropyBoundSchedulerOutput`] or a plain tuple.
+                Random number generator for reproducible sampling.
+            return_dict (`bool`, *optional*, defaults to `True`):
+                Whether to return a [`DiscreteSchedulerOutput`] or a tuple.
+
+        Returns:
+            [`DiscreteSchedulerOutput`] or `tuple`:
+                Use `prev_sample` as the input to the next step. If `return_dict=False`, the first tuple element
+                contains the updated token IDs.
         """
-        if entropy_bound is None:
-            entropy_bound = float(self.config.entropy_bound)
+        step_index = self._validate_step_index(step_index)
+        entropy_bound = float(self.config.entropy_bound)
+        scaled_logits = model_output / self.get_temperature(step_index) if sampling_logits is None else sampling_logits
+        sampled_tokens, sampled_probs = self._sample_tokens(model_output, scaled_logits, generator)
 
-        # Anneal the temperature from `t_max` to `t_min` over the schedule and scale the logits by it once, so the
-        # acceptance entropy is measured on the same distribution the candidates are drawn from.
-        fraction = (self.num_inference_steps - int(timestep)) / self.num_inference_steps
-        temperature = self.config.t_min + (self.config.t_max - self.config.t_min) * fraction
-        model_output = model_output / temperature
-        sampled_tokens, sampled_probs = self._sample_from_logits(model_output, temperature=1.0, generator=generator)
-
-        token_entropy = torch.distributions.Categorical(logits=model_output).entropy()  # (batch, block_length)
+        token_entropy = torch.distributions.Categorical(
+            logits=scaled_logits.float()
+        ).entropy()  # (batch, block_length)
         sorted_token_entropy, sorted_indices = torch.sort(token_entropy, dim=-1, descending=False)
         cumulative_entropy = torch.cumsum(sorted_token_entropy, dim=-1)
 
@@ -165,6 +119,9 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
         accepted_index = torch.scatter(
             input=torch.zeros_like(sorted_accepted), dim=-1, index=sorted_indices, src=sorted_accepted
         )
+        # On the final step, commit all predicted tokens so the finished block holds no random noise.
+        if step_index == self.num_inference_steps - 1:
+            accepted_index = torch.ones_like(accepted_index)
 
         random_tokens = torch.randint(
             low=0, high=model_output.shape[-1], size=sample.shape, device=sample.device, generator=generator
@@ -172,14 +129,15 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
         prev_sample = torch.where(accepted_index, sampled_tokens, random_tokens)
 
         if not return_dict:
-            return prev_sample, accepted_index, sampled_tokens, sampled_probs, model_output
-        return EntropyBoundSchedulerOutput(
+            return prev_sample, sampled_tokens, sampled_probs, scaled_logits, accepted_index, None
+        return DiscreteSchedulerOutput(
             prev_sample=prev_sample,
-            accepted_index=accepted_index,
-            sampled_tokens=sampled_tokens,
+            pred_original_sample=sampled_tokens,
             sampled_probs=sampled_probs,
-            pred_logits=model_output,
+            # Self-conditioning wants the distribution the candidates were actually drawn from.
+            pred_logits=scaled_logits,
+            committed_mask=accepted_index,
         )
 
 
-__all__ = ["EntropyBoundScheduler", "EntropyBoundSchedulerOutput"]
+__all__ = ["EntropyBoundScheduler"]

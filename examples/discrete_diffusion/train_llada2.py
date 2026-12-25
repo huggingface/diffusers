@@ -218,14 +218,19 @@ def main():
                 attention_mask = batch.get("attention_mask", torch.ones_like(input_ids))
 
                 gen = torch.Generator(device=input_ids.device).manual_seed(cfg.seed + global_step)
-                noisy, noisy_rev, masked, masked_rev = noise_scheduler.add_noise(
-                    input_ids,
-                    attention_mask,
-                    prompt_length=cfg.prompt_length,
-                    block_length=cfg.block_length,
-                    mask_token_id=mask_token_id,
-                    generator=gen,
-                )
+                masked = torch.zeros_like(input_ids, dtype=torch.bool)
+                for start in range(cfg.prompt_length, input_ids.shape[1], cfg.block_length):
+                    block = input_ids[:, start : start + cfg.block_length]
+                    rate = torch.rand((input_ids.shape[0], 1), device=input_ids.device, generator=gen)
+                    _, block_mask = noise_scheduler.add_noise(block, rate, mask_token_id=mask_token_id, generator=gen)
+                    masked[:, start : start + cfg.block_length] = block_mask
+
+                generated = torch.arange(input_ids.shape[1], device=input_ids.device) >= cfg.prompt_length
+                valid = attention_mask.bool() & generated
+                masked &= valid
+                masked_rev = ~masked & valid
+                noisy = input_ids.masked_fill(masked, mask_token_id)
+                noisy_rev = input_ids.masked_fill(masked_rev, mask_token_id)
 
                 position_ids = (
                     torch.arange(input_ids.shape[1], device=input_ids.device).unsqueeze(0).expand_as(input_ids)
@@ -240,10 +245,6 @@ def main():
                 logits[..., mask_token_id] = torch.finfo(logits.dtype).min
                 logits_rev = logits_rev.clone()
                 logits_rev[..., mask_token_id] = torch.finfo(logits_rev.dtype).min
-
-                valid = attention_mask.to(dtype=torch.bool)
-                masked = masked & valid
-                masked_rev = masked_rev & valid
 
                 labels = input_ids.clone()
                 labels[~masked] = -100

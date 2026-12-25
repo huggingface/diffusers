@@ -30,7 +30,7 @@ model = AutoModelForCausalLM.from_pretrained(
     model_id, trust_remote_code=True, dtype=torch.bfloat16, device_map="auto"
 )
 tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
-scheduler = BlockRefinementScheduler()
+scheduler = BlockRefinementScheduler(block_length=32)
 
 pipe = LLaDA2Pipeline(model=model, scheduler=scheduler, tokenizer=tokenizer)
 output = pipe(
@@ -41,17 +41,19 @@ output = pipe(
     threshold=0.7,
     editing_threshold=0.5,
     max_post_steps=16,
-    temperature=0.0,
 )
 print(output.texts[0])
 ```
 
 ## Callbacks
 
-Callbacks run after each refinement step. Pass `callback_on_step_end_tensor_inputs` to select which tensors are
-included in `callback_kwargs`. In the current implementation, `block_x` (the sequence window being refined) and
-`transfer_index` (mask-filling commit mask) are provided; return `{"block_x": ...}` from the callback to replace the
-window.
+The callback runs after each refinement step. `step` counts steps across the entire generation. `timestep`
+starts at zero for each block and continues increasing during editing, even after the last scheduled step.
+
+Pass `callback_on_step_end_tensor_inputs` to select
+which tensors are included in `callback_kwargs`: `block_x` (the sequence window being refined), `active_block`,
+`pred_original_sample`, `sampled_probs`, `committed_mask` (the mask-filling commits) and `edited_mask` (the
+overwrites). Return `{"block_x": ...}` from the callback to replace the window.
 
 ```py
 def on_step_end(pipe, step, timestep, callback_kwargs):
@@ -68,18 +70,28 @@ out = pipe(
 
 ## Recommended parameters
 
-LLaDA2.1 models support two modes:
+LLaDA2.1 models support two modes. Pass these settings to the pipeline when generating text.
 
 | Mode | `threshold` | `editing_threshold` | `max_post_steps` |
 |------|-------------|---------------------|------------------|
 | Quality | 0.7 | 0.5 | 16 |
 | Speed | 0.5 | `None` | 16 |
 
-Pass `editing_threshold=None`, `0.0`, or a negative value to turn off post-mask editing.
+Passing `editing_threshold=None` (the default), `0.0`, or a negative value turns off
+post-mask editing — which is also the recommendation for LLaDA2.0 models. To change a mode on an existing
+pipeline:
 
-For LLaDA2.0 models, disable editing by passing `editing_threshold=None` or `0.0`.
+```py
+output = pipe(prompt="Write a short poem.", threshold=0.5, editing_threshold=None)
+```
 
 For all models: `block_length=32`, `temperature=0.0`, `num_inference_steps=32`.
+
+<Tip warning={true}>
+
+`minimal_topk` is deprecated. Set `num_inference_steps` directly.
+
+</Tip>
 
 ## LLaDA2Pipeline
 [[autodoc]] LLaDA2Pipeline

@@ -56,11 +56,73 @@ Many schedulers are implemented from the [k-diffusion](https://github.com/crowso
 
 All schedulers are built from the base [`SchedulerMixin`] class which implements low level utilities shared by all schedulers.
 
+## Discrete diffusion schedulers
+
+Discrete diffusion models denoise token IDs. The pipeline passes a zero-based integer `step_index` to
+`step` and starts counting again for each block. For example, a masked block uses the tokenizer's mask ID.
+
+```py
+scheduler.set_timesteps(num_inference_steps, device=device)
+for step_index in range(num_inference_steps):
+    logits = model(sample).logits
+    output = scheduler.step(logits, step_index, sample, mask_token_id=tokenizer.mask_token_id)
+    sample = output.prev_sample
+```
+
+For [`UniformRefinementScheduler`], each position already contains a token. Start each canvas with an
+empty boolean mask and update it with the positions committed at each step.
+
+```py
+import torch
+from diffusers import UniformRefinementScheduler
+
+scheduler = UniformRefinementScheduler()
+scheduler.set_timesteps(num_inference_steps, device=sample.device)
+committed = torch.zeros_like(sample, dtype=torch.bool)
+
+for step_index in range(num_inference_steps):
+    logits = model(sample).logits
+    output = scheduler.step(logits, step_index, sample, committed=committed)
+    committed |= output.committed_mask
+    sample = output.prev_sample
+```
+
+| Scheduler | Corruption process | Selects positions by |
+|---|---|---|
+| [`BlockRefinementScheduler`] | absorbing (masked) | confidence above `threshold`, plus an even per-step quota |
+| [`UniformRefinementScheduler`] | uniform | confidence above `threshold`, plus an even per-step quota |
+| [`DiscreteDDIMScheduler`] | uniform | the exact D3PM posterior (parameter-free) |
+| [`EntropyBoundScheduler`] | uniform | cumulative entropy of lower-entropy predictions |
+
+Every one of them returns a [`DiscreteSchedulerOutput`]:
+
+- `prev_sample` — the token IDs to feed the next step, the universal hand-off.
+- `pred_original_sample` — the predicted clean token at each position (the `x0` analog).
+- `sampled_probs` — the probability of the drawn token under the **unmodified** denoiser distribution, so a
+  confidence threshold means the same thing whatever `temperature` / `top_k` / `top_p` the draw used.
+- `pred_logits` — the distribution the tokens were drawn from, which is what a self-conditioning model expects.
+- `committed_mask` — positions that adopted the predicted token this step.
+- `edited_mask` — `None` unless the scheduler also overwrites already-committed positions.
+
+### Migrating a custom denoising loop
+
+- Rename the `timestep` keyword to `step_index` in `step` and `step_correct`. Start at zero for each block.
+- Pass `temperature`, `top_k`, and `top_p` to the pipeline. If you call `step` directly, pass the raw logits as
+  `model_output` and the scaled or filtered logits as `sampling_logits`. This keeps confidence scores independent
+  of the sampling settings.
+- Pass `threshold` and `editing_threshold` to the refinement scheduler's `step` method. For masked refinement,
+  also pass `mask_token_id`. For entropy-based sampling, set `entropy_bound` when creating [`EntropyBoundScheduler`].
+- Access predictions with `output.pred_original_sample` and use `output.committed_mask` and `output.edited_mask`
+  to track changes. With `return_dict=False`, the tuple contains all six fields in the order listed above.
+
 ## SchedulerMixin
 [[autodoc]] SchedulerMixin
 
 ## SchedulerOutput
 [[autodoc]] schedulers.scheduling_utils.SchedulerOutput
+
+## DiscreteSchedulerOutput
+[[autodoc]] schedulers.scheduling_utils.DiscreteSchedulerOutput
 
 ## KarrasDiffusionSchedulers
 

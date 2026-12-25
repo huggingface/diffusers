@@ -18,8 +18,28 @@ token with high confidence.
 
 This scheduler is used by [`LLaDA2Pipeline`].
 
+For the uniform corruption process, which has no mask token, use [`UniformRefinementScheduler`] instead.
+
+
+The [discrete scheduler API](overview#discrete-diffusion-schedulers) uses a zero-based integer `step_index`.
+Each call to `step` returns a [`DiscreteSchedulerOutput`].
+
+## Mask tokens during training
+
+Pass a masking probability in `[0, 1]` to [`~BlockRefinementScheduler.add_noise`] and provide the tokenizer's
+`mask_token_id`. Use a scalar for the entire batch or a tensor of shape `(batch_size,)` for per-example rates.
+The method returns the noisy token IDs and a boolean mask of the positions it replaced.
+
+```py
+noisy_ids, mask = scheduler.add_noise(input_ids, timesteps=0.3, mask_token_id=tokenizer.mask_token_id)
+```
+
+If you're updating a training loop, the second argument is now the masking probability. Apply prompt and
+padding exclusions in your training loop. For a complementary view, use `~mask & valid` where `valid` marks
+the positions eligible for masking.
+
 ## BlockRefinementScheduler
 [[autodoc]] BlockRefinementScheduler
 
-## BlockRefinementSchedulerOutput
-[[autodoc]] schedulers.scheduling_block_refinement.BlockRefinementSchedulerOutput
+## DiscreteSchedulerOutput
+[[autodoc]] schedulers.scheduling_utils.DiscreteSchedulerOutput
