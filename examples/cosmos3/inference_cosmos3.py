@@ -68,7 +68,7 @@ def _load_action(path: str | None):
         with urllib.request.urlopen(path) as response:
             action = json.loads(response.read().decode("utf-8"))
     else:
-        action = json.loads(pathlib.Path(path).read_text())
+        action = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     tensor = torch.as_tensor(action, dtype=torch.float32)
     if tensor.ndim == 3 and tensor.shape[0] == 1:
         tensor = tensor.squeeze(0)
