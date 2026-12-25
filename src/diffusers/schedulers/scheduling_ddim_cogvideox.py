@@ -397,6 +397,13 @@ class CogVideoXDDIMScheduler(SchedulerMixin, ConfigMixin):
         # "predicted x_0" of formula (12) from https://huggingface.co/papers/2010.02502
         # To make style tests pass, commented out `pred_epsilon` as it is an unused variable
         if self.config.prediction_type == "epsilon":
+            if alpha_prod_t == 0:
+                raise ValueError(
+                    "`prediction_type='epsilon'` is incompatible with `rescale_betas_zero_snr=True` at the final "
+                    "timestep, where `alphas_cumprod` is 0 and the predicted original sample cannot be recovered "
+                    "from an epsilon prediction. Use `prediction_type='v_prediction'` or disable "
+                    "`rescale_betas_zero_snr`."
+                )
             pred_original_sample = (sample - beta_prod_t ** (0.5) * model_output) / alpha_prod_t ** (0.5)
             # pred_epsilon = model_output
         elif self.config.prediction_type == "sample":
