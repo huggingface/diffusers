@@ -599,7 +599,7 @@ class Attention(nn.Module):
         # For standard processors that are defined here, `**cross_attention_kwargs` is empty
 
         attn_parameters = set(inspect.signature(self.processor.__call__).parameters.keys())
-        quiet_attn_parameters = {"ip_adapter_masks", "ip_hidden_states"}
+        quiet_attn_parameters = {"ip_adapter_masks", "ip_adapter_mask_shape", "ip_hidden_states"}
         unused_kwargs = [
             k for k, _ in cross_attention_kwargs.items() if k not in attn_parameters and k not in quiet_attn_parameters
         ]
@@ -4245,6 +4245,7 @@ class IPAdapterAttnProcessor(nn.Module):
         temb: torch.Tensor | None = None,
         scale: float = 1.0,
         ip_adapter_masks: torch.Tensor | None = None,
+        ip_adapter_mask_shape: tuple[int, int] | None = None,
     ):
         residual = hidden_states
 
@@ -4364,6 +4365,7 @@ class IPAdapterAttnProcessor(nn.Module):
                             batch_size,
                             _current_ip_hidden_states.shape[1],
                             _current_ip_hidden_states.shape[2],
+                            spatial_shape=ip_adapter_mask_shape,
                         )
 
                         mask_downsample = mask_downsample.to(dtype=query.dtype, device=query.device)
@@ -4450,6 +4452,7 @@ class IPAdapterAttnProcessor2_0(torch.nn.Module):
         temb: torch.Tensor | None = None,
         scale: float = 1.0,
         ip_adapter_masks: torch.Tensor | None = None,
+        ip_adapter_mask_shape: tuple[int, int] | None = None,
     ):
         residual = hidden_states
 
@@ -4590,6 +4593,7 @@ class IPAdapterAttnProcessor2_0(torch.nn.Module):
                             batch_size,
                             _current_ip_hidden_states.shape[1],
                             _current_ip_hidden_states.shape[2],
+                            spatial_shape=ip_adapter_mask_shape,
                         )
 
                         mask_downsample = mask_downsample.to(dtype=query.dtype, device=query.device)
@@ -4690,6 +4694,7 @@ class IPAdapterXFormersAttnProcessor(torch.nn.Module):
         temb: torch.FloatTensor | None = None,
         scale: float = 1.0,
         ip_adapter_masks: torch.FloatTensor | None = None,
+        ip_adapter_mask_shape: tuple[int, int] | None = None,
     ):
         residual = hidden_states
 
@@ -4827,6 +4832,7 @@ class IPAdapterXFormersAttnProcessor(torch.nn.Module):
                                 batch_size,
                                 _current_ip_hidden_states.shape[1],
                                 _current_ip_hidden_states.shape[2],
+                                spatial_shape=ip_adapter_mask_shape,
                             )
 
                             mask_downsample = mask_downsample.to(dtype=query.dtype, device=query.device)

@@ -15,12 +15,14 @@
 
 
 import unittest
+import warnings
 
 import numpy as np
 import torch
 from torch import nn
 
 from diffusers.models.attention import GEGLU, AdaLayerNorm, ApproximateGELU
+from diffusers.models.attention_processor import IPAdapterAttnProcessor, IPAdapterAttnProcessor2_0
 from diffusers.models.embeddings import get_timestep_embedding
 from diffusers.models.resnet import Downsample2D, ResnetBlock2D, Upsample2D
 from diffusers.models.transformers.transformer_2d import Transformer2DModel
@@ -322,6 +324,44 @@ class ResnetBlock2DTests(unittest.TestCase):
 
 
 class Transformer2DModelTests(unittest.TestCase):
+    @torch.no_grad()
+    def test_ip_adapter_mask_uses_query_grid(self):
+        torch.manual_seed(0)
+        model = Transformer2DModel(
+            in_channels=8, num_attention_heads=2, attention_head_dim=4, norm_num_groups=2, cross_attention_dim=8
+        ).eval()
+        encoder_hidden_states = (torch.randn(1, 5, 8), [torch.randn(1, 1, 4, 8)])
+
+        def run(sample, mask):
+            return model(
+                sample,
+                encoder_hidden_states=encoder_hidden_states,
+                cross_attention_kwargs={"ip_adapter_masks": [mask]},
+            ).sample
+
+        for processor in (IPAdapterAttnProcessor, IPAdapterAttnProcessor2_0):
+            model.transformer_blocks[0].attn2.set_processor(processor(hidden_size=8, cross_attention_dim=8))
+            for height, width, rows in [(528, 512, 17), (1344, 488, 42)]:
+                with self.subTest(processor=processor.__name__, height=height):
+                    sample = torch.randn(1, 8, rows, 16)
+                    mask = torch.zeros(1, 1, height, width)
+                    off = run(sample, mask)
+                    on = run(sample, torch.ones_like(mask))
+                    self.assertFalse(torch.allclose(off, on))
+                    mask[..., : width // 2] = 1
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("error", message="The aspect ratio of the mask")
+                        output = run(sample, mask)
+                    torch.testing.assert_close(output[..., :8], on[..., :8])
+                    torch.testing.assert_close(output[..., 8:], off[..., 8:])
+
+            with warnings.catch_warnings():
+                warnings.filterwarnings("error", message="The aspect ratio of the mask")
+                run(torch.randn(1, 8, 17, 16), torch.ones(1, 1, 512, 512))
+            for rows, cols in [(24, 42), (32, 24)]:
+                with self.assertWarnsRegex(UserWarning, "The aspect ratio of the mask"):
+                    run(torch.randn(1, 8, rows, cols), torch.ones(1, 1, 1024, 1024))
+
     def test_spatial_transformer_default(self):
         torch.manual_seed(0)
         backend_manual_seed(torch_device, 0)
