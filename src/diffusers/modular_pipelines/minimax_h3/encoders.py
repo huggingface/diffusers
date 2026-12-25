@@ -27,6 +27,16 @@ from .references import MiniMaxH3Reference
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 
+def _require_conditioner_components(components: MiniMaxH3ModularPipeline) -> None:
+    missing = [name for name in ("text_encoder", "tokenizer", "processor") if getattr(components, name, None) is None]
+    if missing:
+        joined = ", ".join(f"`{name}`" for name in missing)
+        raise ValueError(
+            f"MiniMax-H3 text encoding requires loaded component(s) {joined}, got `None`. "
+            "Load them first with `pipe.load_components(...)` (or check earlier load warnings)."
+        )
+
+
 def get_qwen3vl_prompt_embeds(
     text_encoder,
     processor,
@@ -60,6 +70,13 @@ def get_qwen3vl_prompt_embeds(
     Returns:
         `torch.Tensor`: the `(1, num_text_tokens, 5120)` hidden state after decoder layer `text_encoder_layer`.
     """
+    if text_encoder is None or processor is None:
+        missing = [name for name, val in (("text_encoder", text_encoder), ("processor", processor)) if val is None]
+        joined = ", ".join(f"`{name}`" for name in missing)
+        raise ValueError(
+            f"`get_qwen3vl_prompt_embeds` requires loaded {joined}, got `None`. "
+            "Load them first with `pipe.load_components(...)`."
+        )
     num_layers = text_encoder.config.text_config.num_hidden_layers
     if num_layers <= text_encoder_layer:
         raise ValueError(
@@ -176,6 +193,7 @@ class MiniMaxH3TextEncoderStep(ModularPipelineBlocks):
         self, components: MiniMaxH3ModularPipeline, state: PipelineState
     ) -> tuple[MiniMaxH3ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
+        _require_conditioner_components(components)
         if not isinstance(block_state.prompt, str):
             raise ValueError(
                 "MiniMax-H3 packs one request into one sequence, so `prompt` must be a single string, got "
@@ -255,6 +273,7 @@ class MiniMaxH3FL2VATextEncoderStep(ModularPipelineBlocks):
         self, components: MiniMaxH3ModularPipeline, state: PipelineState
     ) -> tuple[MiniMaxH3ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
+        _require_conditioner_components(components)
         if not isinstance(block_state.prompt, str):
             raise ValueError(
                 "MiniMax-H3 packs one request into one sequence, so `prompt` must be a single string, got "
@@ -607,6 +626,7 @@ class MiniMaxH3Ref2VATextEncoderStep(ModularPipelineBlocks):
         self, components: MiniMaxH3ModularPipeline, state: PipelineState
     ) -> tuple[MiniMaxH3ModularPipeline, PipelineState]:
         block_state = self.get_block_state(state)
+        _require_conditioner_components(components)
         if not isinstance(block_state.prompt, str):
             raise ValueError(
                 "MiniMax-H3 packs one request into one sequence, so `prompt` must be a single string, got "

@@ -841,6 +841,13 @@ class TestMiniMaxH3Ref2VAModularPipelineFast(MiniMaxH3Ref2VAModularPipelineTeste
         # `0` tags a row of a vision block and `1` a text row, and every reference here carries a vision block.
         assert set(text_token_tags.tolist()) == {0, 1}
 
+    def test_text_encoder_block_raises_clear_error_when_text_encoder_unloaded(self):
+        pipe = MiniMaxH3Ref2VATextEncoderStep().init_pipeline(self.pretrained_model_name_or_path)
+        pipe.load_components(names=["tokenizer", "processor"])
+
+        with pytest.raises(ValueError, match=r"`text_encoder`.*load_components"):
+            pipe(prompt="a robot dancing", normalized_references=[])
+
     @pytest.mark.parametrize("media_type", ["pil", "np", "pt"], ids=["pil", "numpy", "torch"])
     def test_reference_media_layouts(self, media_type):
         r"""
