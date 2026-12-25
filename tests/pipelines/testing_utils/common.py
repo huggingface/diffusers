@@ -406,50 +406,63 @@ class PipelineTesterMixin(BasePipelineOutputMixin):
             assert len(output[0]) == batch_size
 
     def test_inference_batch_single_identical(
-        self, batch_size=3, expected_max_diff=1e-4, additional_params_copy_to_batched_inputs=["num_inference_steps"]
+        self,
+        batch_size=2,
+        expected_max_diff=1e-4,
+        additional_params_copy_to_batched_inputs=["num_inference_steps"],
+        num_copies_arg="num_images_per_prompt",
     ):
         pipe = self.get_pipeline().to(torch_device)
-
         inputs = self.get_dummy_inputs()
-        # Reset generator in case it has been used in self.get_dummy_inputs
-        inputs["generator"] = self.get_generator(0)
-
-        logger = logging.get_logger(pipe.__module__)
-        logger.setLevel(level=diffusers.logging.FATAL)
-
-        # batchify inputs
-        batched_inputs = {}
-        batched_inputs.update(inputs)
-
+        batched_inputs = inputs.copy()
+        prompt_values = None
         for name in self.batch_input_params:
             if name not in inputs:
                 continue
-
             value = inputs[name]
             if name == "prompt":
-                len_prompt = len(value)
-                batched_inputs[name] = [value[: len_prompt // i] for i in range(1, batch_size + 1)]
-                batched_inputs[name][-1] = 100 * "very long"
+                prompt_values = [value[: len(value) // i] for i in range(1, batch_size + 1)]
+                prompt_values[-1] = 100 * "very long"
+                batched_inputs[name] = prompt_values
             else:
                 batched_inputs[name] = self.batch_input(value, batch_size)
-
-        if "generator" in inputs:
-            batched_inputs["generator"] = [self.get_generator(i) for i in range(batch_size)]
-
         if "batch_size" in inputs:
             batched_inputs["batch_size"] = batch_size
-
         for arg in additional_params_copy_to_batched_inputs:
             batched_inputs[arg] = inputs[arg]
 
-        output = pipe(**inputs)
-        output_batch = pipe(**batched_inputs)
-
-        assert output_batch[0].shape[0] == batch_size
-
-        assert_tensors_close(
-            output_batch[0][0], output[0][0], atol=expected_max_diff, msg="Batched output differs from single."
-        )
+        # Each (prompt, copy) owns its generator, in sample-major output order.
+        call_params = inspect.signature(pipe.__call__).parameters
+        if (
+            num_copies_arg == "num_images_per_prompt"
+            and num_copies_arg not in call_params
+            and "num_videos_per_prompt" in call_params
+        ):
+            num_copies_arg = "num_videos_per_prompt"
+        supports_copies = num_copies_arg is not None and num_copies_arg in call_params
+        copies = 2 if supports_copies else 1
+        if supports_copies:
+            batched_inputs[num_copies_arg] = copies
+        if "generator" in inputs:
+            batched_inputs["generator"] = [self.get_generator(i) for i in range(batch_size * copies)]
+        output_batch = pipe(**batched_inputs)[0]
+        assert output_batch.shape[0] == batch_size * copies
+        for sample in range(batch_size):
+            for copy_index in range(copies):
+                single_inputs = inputs.copy()
+                if prompt_values is not None:
+                    single_inputs["prompt"] = prompt_values[sample]
+                if supports_copies:
+                    single_inputs[num_copies_arg] = 1
+                if "generator" in inputs:
+                    single_inputs["generator"] = self.get_generator(sample * copies + copy_index)
+                output = pipe(**single_inputs)[0]
+                assert_tensors_close(
+                    output_batch[sample * copies + copy_index],
+                    output[0],
+                    atol=expected_max_diff,
+                    msg=f"Batched output differs for sample={sample}, copy={copy_index}.",
+                )
 
     def test_dict_tuple_outputs_equivalent(self, expected_slice=None, expected_max_difference=1e-4):
         pipe = self.get_pipeline().to(torch_device)

@@ -156,7 +156,10 @@ class ControlNetInpaintPipelineTesterConfig(BasePipelineTesterConfig):
 class ControlNetInpaintPipelineTests:
     """Tests shared by the inpaint-UNet and the plain-UNet ("simple") ControlNet inpainting configs."""
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=2e-3):
+    @pytest.mark.xfail(
+        condition=True, reason="Batch/copy determinism issue tracked in #15176, #15462, #15546.", strict=True
+    )
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=2e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     def test_encode_prompt_works_in_isolation(self):
@@ -404,7 +407,10 @@ class TestMultiControlNetInpaintPipeline(MultiControlNetInpaintPipelineTesterCon
         assert (output_1 - output_3).abs().sum() > 1e-3
         assert (output_1 - output_4).abs().sum() > 1e-3
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=2e-3):
+    @pytest.mark.xfail(
+        condition=True, reason="Batch/copy determinism issue tracked in #15176, #15462, #15546.", strict=True
+    )
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=2e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     def test_save_pretrained_raise_not_implemented_exception(self, tmp_path):

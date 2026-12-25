@@ -188,7 +188,7 @@ class TestKandinskyPriorPipeline(KandinskyPriorPipelineTesterConfig, PipelineTes
         assert_tensors_close(image[0, -10:], expected_slice, atol=1e-2)
         assert_tensors_close(image_from_tuple[0, -10:], expected_slice, atol=1e-2)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-2):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
 

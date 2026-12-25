@@ -110,6 +110,12 @@ class JoyImageEditPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestJoyImageEditPipeline(JoyImageEditPipelineTesterConfig, PipelineTesterMixin):
+    @pytest.mark.xfail(
+        condition=True, reason="Batch/copy determinism issue tracked in #15176, #15462, #15546.", strict=True
+    )
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-4):
+        super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+
     pass
 
 

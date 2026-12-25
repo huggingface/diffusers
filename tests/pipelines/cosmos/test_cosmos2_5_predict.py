@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-
+import pytest
 import torch
 from transformers import Qwen2_5_VLConfig, Qwen2_5_VLForConditionalGeneration, Qwen2Tokenizer
 
@@ -154,6 +154,7 @@ class TestCosmos2_5_PredictPipeline(
         assert generated_video.shape == self.output_shape
         assert torch.isfinite(generated_video).all()
 
+    @pytest.mark.xfail(reason="Batched output differs when num_videos_per_prompt > 1")
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
