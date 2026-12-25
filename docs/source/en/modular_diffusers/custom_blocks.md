@@ -331,6 +331,8 @@ Make your custom block work with Mellon's visual interface. See the [Mellon Cust
 
 Browse the [Modular Diffusers Custom Blocks](https://huggingface.co/collections/diffusers/modular-diffusers-custom-blocks) collection for inspiration and ready-to-use blocks.
 
+The [Correction Training example](https://github.com/huggingface/diffusers/blob/main/examples/research_projects/correction_training/README.md) shows how to load and run SiT and SiT-REPA with custom blocks.
+
 </hfoption>
 </hfoptions>
 
