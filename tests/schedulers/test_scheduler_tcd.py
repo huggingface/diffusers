@@ -178,3 +178,21 @@ class TCDSchedulerTest(SchedulerCommonTest):
             msg="`timesteps` must start before `self.config.train_timesteps`: {scheduler.config.num_train_timesteps}}",
         ):
             scheduler.set_timesteps(timesteps=timesteps)
+
+    def test_zero_snr_epsilon_final_timestep_raises(self):
+        # With zero terminal SNR the final timestep has alphas_cumprod == 0, so an epsilon
+        # prediction cannot be converted back to a predicted original sample. This must fail
+        # loudly instead of silently returning inf/NaN.
+        sample = torch.randn(1, 4, 8, 8)
+        scheduler = TCDScheduler(rescale_betas_zero_snr=True, timestep_spacing="trailing")
+        scheduler.set_timesteps(4)
+        with self.assertRaisesRegex(ValueError, "rescale_betas_zero_snr"):
+            scheduler.step(torch.randn_like(sample), scheduler.timesteps[0], sample)
+
+        # v_prediction remains well-defined at the final timestep.
+        scheduler = TCDScheduler(
+            rescale_betas_zero_snr=True, timestep_spacing="trailing", prediction_type="v_prediction"
+        )
+        scheduler.set_timesteps(4)
+        prev_sample = scheduler.step(torch.randn_like(sample), scheduler.timesteps[0], sample).prev_sample
+        self.assertTrue(torch.isfinite(prev_sample).all())
