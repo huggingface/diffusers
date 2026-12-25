@@ -436,3 +436,31 @@ class TestHooks:
 
         exported_output = exported.module()(hidden_states=hidden_states, timestep=timestep)
         assert torch.allclose(exported_output, eager_output)
+
+    def test_cp_module_forward_metadata_omitted_optional_param(self):
+        from diffusers.hooks.context_parallel import ModuleForwardMetadata
+
+        meta = ModuleForwardMetadata(_cls=SignatureModel)
+        args = (torch.randn(1, 4, 8), torch.tensor([1.0]))
+
+        # First call builds cached_parameter_indices; second call uses the cached branch.
+        assert meta._get_parameter_from_args_kwargs("encoder_hidden_states", args, {}) == (None, False, 2)
+        assert meta.cached_parameter_indices is not None
+        assert meta._get_parameter_from_args_kwargs("encoder_hidden_states", args, {}) == (None, False, 2)
+
+    def test_cp_split_hook_warns_once_on_dim_mismatch(self):
+        from diffusers.hooks.context_parallel import ContextParallelSplitHook
+        from diffusers.models._modeling_parallel import ContextParallelConfig, ContextParallelInput
+
+        hook = ContextParallelSplitHook({}, ContextParallelConfig(ulysses_degree=2))
+        cp_input = ContextParallelInput(split_dim=1, expected_dims=2, split_output=False)
+        x = torch.tensor([500.0])
+        cp_logger = get_logger("diffusers.hooks.context_parallel")
+
+        with CaptureLogger(cp_logger) as cap_log:
+            out_1 = hook._prepare_cp_input(x, cp_input)
+            out_2 = hook._prepare_cp_input(x, cp_input)
+
+        assert out_1 is x
+        assert out_2 is x
+        assert cap_log.out.count("split will not be applied") == 1
