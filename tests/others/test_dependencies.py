@@ -112,3 +112,33 @@ class TestDependencies:
 
         monkeypatch.setattr(import_utils.importlib_metadata, "version", lambda name: "not-a-version")
         assert import_utils._is_package_available("gguf") == (False, "not-a-version")
+
+    def test_require_version_multiple_same_operators(self, monkeypatch):
+        from diffusers.utils import versions
+
+        monkeypatch.setattr(versions.importlib.metadata, "version", lambda name: "1.0.0")
+        with pytest.raises(ImportError, match="pkg!=1.0.0,!=1.1.0"):
+            versions.require_version("pkg!=1.0.0,!=1.1.0")
+
+        monkeypatch.setattr(versions.importlib.metadata, "version", lambda name: "1.1.0")
+        with pytest.raises(ImportError, match="pkg!=1.0.0,!=1.1.0"):
+            versions.require_version("pkg!=1.0.0,!=1.1.0")
+
+        monkeypatch.setattr(versions.importlib.metadata, "version", lambda name: "1.2.0")
+        versions.require_version("pkg!=1.0.0,!=1.1.0")
+
+    def test_require_version_whitespace_in_specifiers(self, monkeypatch):
+        from diffusers.utils import versions
+
+        monkeypatch.setattr(versions.importlib.metadata, "version", lambda name: "1.5.0")
+        versions.require_version("pkg>=1.0, <2.0")
+        versions.require_version("pkg >= 1.0, < 2.0")
+
+        monkeypatch.setattr(versions.importlib.metadata, "version", lambda name: "2.0.0")
+        with pytest.raises(ImportError, match="pkg>=1.0, <2.0"):
+            versions.require_version("pkg>=1.0, <2.0")
+
+    def test_require_version_unversioned_python(self):
+        from diffusers.utils.versions import require_version
+
+        require_version("python")
