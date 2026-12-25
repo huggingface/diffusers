@@ -291,6 +291,7 @@ class HunyuanVideoImageToVideoPipeline(DiffusionPipeline, HunyuanVideoLoraLoader
         dtype = dtype or self.text_encoder.dtype
 
         prompt = [prompt] if isinstance(prompt, str) else prompt
+        batch_size = len(prompt)
         prompt = [prompt_template["template"].format(p) for p in prompt]
 
         crop_start = prompt_template.get("crop_start", None)
@@ -327,6 +328,8 @@ class HunyuanVideoImageToVideoPipeline(DiffusionPipeline, HunyuanVideoLoraLoader
         prompt_attention_mask = text_inputs.attention_mask.to(device=device)
 
         image_embeds = self.image_processor(image, return_tensors="pt").pixel_values.to(device)
+        if image_embeds.shape[0] == 1 and batch_size > 1:
+            image_embeds = image_embeds.repeat(batch_size, 1, 1, 1)
 
         image_token_index = self.text_encoder.config.image_token_index
         pad_token_id = self.text_encoder.config.pad_token_id
@@ -418,6 +421,13 @@ class HunyuanVideoImageToVideoPipeline(DiffusionPipeline, HunyuanVideoLoraLoader
             prompt_embeds = torch.cat([image_embed_list, prompt_embed_list], dim=1)
             prompt_attention_mask = torch.cat([image_attention_mask_list, prompt_attention_mask_list], dim=1)
 
+        # duplicate text embeddings for each generation per prompt, using mps friendly method
+        _, seq_len, _ = prompt_embeds.shape
+        prompt_embeds = prompt_embeds.repeat(1, num_videos_per_prompt, 1)
+        prompt_embeds = prompt_embeds.view(batch_size * num_videos_per_prompt, seq_len, -1)
+        prompt_attention_mask = prompt_attention_mask.repeat(1, num_videos_per_prompt)
+        prompt_attention_mask = prompt_attention_mask.view(batch_size * num_videos_per_prompt, -1)
+
         return prompt_embeds, prompt_attention_mask
 
     def _get_clip_prompt_embeds(
@@ -432,6 +442,7 @@ class HunyuanVideoImageToVideoPipeline(DiffusionPipeline, HunyuanVideoLoraLoader
         dtype = dtype or self.text_encoder_2.dtype
 
         prompt = [prompt] if isinstance(prompt, str) else prompt
+        batch_size = len(prompt)
 
         text_inputs = self.tokenizer_2(
             prompt,
@@ -451,6 +462,11 @@ class HunyuanVideoImageToVideoPipeline(DiffusionPipeline, HunyuanVideoLoraLoader
             )
 
         prompt_embeds = self.text_encoder_2(text_input_ids.to(device), output_hidden_states=False).pooler_output
+
+        # duplicate text embeddings for each generation per prompt, using mps friendly method
+        prompt_embeds = prompt_embeds.repeat(1, num_videos_per_prompt)
+        prompt_embeds = prompt_embeds.view(batch_size * num_videos_per_prompt, -1)
+
         return prompt_embeds
 
     def encode_prompt(
@@ -574,15 +590,17 @@ class HunyuanVideoImageToVideoPipeline(DiffusionPipeline, HunyuanVideoLoraLoader
         shape = (batch_size, num_channels_latents, num_latent_frames, latent_height, latent_width)
 
         image = image.unsqueeze(2)  # [B, C, 1, H, W]
-        if isinstance(generator, list):
-            image_latents = [
-                retrieve_latents(self.vae.encode(image[i].unsqueeze(0)), generator[i], "argmax")
-                for i in range(batch_size)
-            ]
-        else:
-            image_latents = [retrieve_latents(self.vae.encode(img.unsqueeze(0)), generator, "argmax") for img in image]
-
+        image_latents = [retrieve_latents(self.vae.encode(img.unsqueeze(0)), sample_mode="argmax") for img in image]
         image_latents = torch.cat(image_latents, dim=0).to(dtype) * self.vae_scaling_factor
+
+        if image_latents.shape[0] != batch_size:
+            if batch_size % image_latents.shape[0] != 0:
+                raise ValueError(
+                    f"Cannot broadcast `image` batch size {image_latents.shape[0]} to effective batch size"
+                    f" {batch_size}."
+                )
+            image_latents = image_latents.repeat_interleave(batch_size // image_latents.shape[0], dim=0)
+
         image_latents = image_latents.repeat(1, 1, num_latent_frames, 1, 1)
 
         if latents is None:
