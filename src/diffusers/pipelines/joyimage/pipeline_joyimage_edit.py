@@ -562,7 +562,7 @@ class JoyImageEditPipeline(DiffusionPipeline):
             ref_img = torch.stack(ref_img).to(device=device, dtype=dtype)
             ref_img = ref_img / 127.5 - 1.0
             ref_img = ref_img.permute(0, 3, 1, 2).unsqueeze(2)
-            image_latents = self.vae.encode(ref_img).latent_dist.sample()
+            image_latents = self.vae.encode(ref_img).latent_dist.sample(generator=generator)
             if enable_denormalization:
                 image_latents = self.normalize_latents(image_latents)
             image_latents = image_latents.unsqueeze(1)  # (B, 1, C, T, H', W')

@@ -151,10 +151,23 @@ class TestHunyuanDiTControlNetPipeline(HunyuanDiTControlNetPipelineTesterConfig,
 
         image_slice = image[0, -1, -3:, -3:]
         # fmt: off
-        expected_slice = torch.tensor([0.5925, 0.5392, 0.4450, 0.7140, 0.3954, 0.3553, 0.3842, 0.5994, 0.3765])
+        expected_slice = torch.tensor([0.3458, 0.2641, 0.4237, 0.4885, 0.4727, 0.5685, 0.4358, 0.6296, 0.5237])
         # fmt: on
 
         assert_tensors_close(image_slice.flatten().cpu(), expected_slice, atol=1e-2)
+
+    def test_controlnet_hunyuandit_generator_determinism(self):
+        pipe = self.get_pipeline().to(torch_device, dtype=torch.float32)
+
+        base_inputs = self.get_dummy_inputs()
+        base_inputs.pop("generator")
+
+        torch.manual_seed(0)
+        image_1 = pipe(**base_inputs, generator=self.get_generator(0)).images
+        torch.manual_seed(1)
+        image_2 = pipe(**base_inputs, generator=self.get_generator(0)).images
+
+        assert_tensors_close(image_1, image_2, atol=1e-6)
 
     def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)

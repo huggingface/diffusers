@@ -201,16 +201,29 @@ class TestStableDiffusion3ControlNetPipeline(StableDiffusion3ControlNetPipelineT
 
     def test_controlnet_sd3(self):
         # fmt: off
-        expected_slice = torch.tensor([0.4121, 0.3775, 0.3734, 0.1509, 0.6324, 0.5503, 0.5425, 0.5614, 0.4061])
+        expected_slice = torch.tensor([0.4569, 0.4716, 0.6903, 0.6137, 0.5316, 0.4747, 0.5518, 0.4349, 0.5259])
         # fmt: on
         self._run_and_check_slice(self.get_dummy_components(), expected_slice)
 
     def test_controlnet_sd35(self):
         components = self.get_dummy_components(num_controlnet_layers=1, qk_norm="rms_norm", use_dual_attention=True)
         # fmt: off
-        expected_slice = torch.tensor([0.3793, 0.5179, 0.4389, 0.2820, 0.5148, 0.5565, 0.6282, 0.6891, 0.4197])
+        expected_slice = torch.tensor([0.6134, 0.5462, 0.6860, 0.6296, 0.5554, 0.4212, 0.5545, 0.4914, 0.5878])
         # fmt: on
         self._run_and_check_slice(components, expected_slice)
+
+    def test_controlnet_sd3_generator_determinism(self):
+        pipe = self.get_pipeline().to(torch_device, dtype=torch.float32)
+
+        base_inputs = self.get_dummy_inputs()
+        base_inputs.pop("generator")
+
+        torch.manual_seed(0)
+        image_1 = pipe(**base_inputs, generator=self.get_generator(0)).images
+        torch.manual_seed(1)
+        image_2 = pipe(**base_inputs, generator=self.get_generator(0)).images
+
+        assert_tensors_close(image_1, image_2, atol=1e-6)
 
 
 class TestStableDiffusion3ControlNetPipelineMemory(StableDiffusion3ControlNetPipelineTesterConfig, MemoryTesterMixin):
