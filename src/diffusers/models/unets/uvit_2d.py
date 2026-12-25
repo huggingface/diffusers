@@ -17,7 +17,6 @@
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torch.utils.checkpoint import checkpoint
 
 from ...configuration_utils import ConfigMixin, register_to_config
 from ...loaders import PeftAdapterMixin
@@ -196,21 +195,27 @@ class UVit2DModel(ModelMixin, AttentionMixin, ConfigMixin, PeftAdapterMixin):
         hidden_states = self.project_to_hidden_norm(hidden_states)
         hidden_states = self.project_to_hidden(hidden_states)
 
+        added_cond_kwargs = {"pooled_text_emb": pooled_text_emb}
         for layer in self.transformer_layers:
             if torch.is_grad_enabled() and self.gradient_checkpointing:
-
-                def layer_(*args):
-                    return checkpoint(layer, *args)
-
+                hidden_states = self._gradient_checkpointing_func(
+                    layer,
+                    hidden_states,
+                    None,
+                    encoder_hidden_states,
+                    None,
+                    None,
+                    cross_attention_kwargs,
+                    None,
+                    added_cond_kwargs,
+                )
             else:
-                layer_ = layer
-
-            hidden_states = layer_(
-                hidden_states,
-                encoder_hidden_states=encoder_hidden_states,
-                cross_attention_kwargs=cross_attention_kwargs,
-                added_cond_kwargs={"pooled_text_emb": pooled_text_emb},
-            )
+                hidden_states = layer(
+                    hidden_states,
+                    encoder_hidden_states=encoder_hidden_states,
+                    cross_attention_kwargs=cross_attention_kwargs,
+                    added_cond_kwargs=added_cond_kwargs,
+                )
 
         hidden_states = self.project_from_hidden_norm(hidden_states)
         hidden_states = self.project_from_hidden(hidden_states)
