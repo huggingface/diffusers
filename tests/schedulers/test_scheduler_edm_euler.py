@@ -198,6 +198,11 @@ class EDMEulerSchedulerTest(SchedulerCommonTest):
 
             recursive_check(outputs_tuple, outputs_dict)
 
+    def test_invalid_sigma_schedule_raises(self):
+        config = self.get_scheduler_config(sigma_schedule="Karras")
+        with self.assertRaises(ValueError):
+            self.scheduler_classes[0](**config)
+
     @unittest.skip(reason="EDMEulerScheduler does not support beta schedules.")
     def test_trained_betas(self):
         pass
