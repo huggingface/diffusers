@@ -421,8 +421,16 @@ class Kandinsky5I2VPipeline(DiffusionPipeline, KandinskyLoraLoaderMixin):
         clump_std_low = 0.1
         clump_std_high = 0.25
 
-        reference_mean = torch.clamp(reference.mean(), source_mean - clump_mean_low, source_mean + clump_mean_high)
-        reference_std = torch.clamp(reference.std(), source_std - clump_std_low, source_std + clump_std_high)
+        reference_mean = torch.clamp(
+            reference.mean(dim=(1, 2, 3, 4), keepdim=True),
+            source_mean - clump_mean_low,
+            source_mean + clump_mean_high,
+        )
+        reference_std = torch.clamp(
+            reference.std(dim=(1, 2, 3, 4), keepdim=True),
+            source_std - clump_std_low,
+            source_std + clump_std_high,
+        )
 
         # normalization
         normalized = (source - source_mean) / source_std
@@ -696,6 +704,8 @@ class Kandinsky5I2VPipeline(DiffusionPipeline, KandinskyLoraLoaderMixin):
         with torch.no_grad():
             # Convert image to video format [batch, channels, 1, height, width]
             image_video = image_tensor.unsqueeze(2)  # Add temporal dimension
+            if batch_size > image_video.shape[0] and batch_size % image_video.shape[0] == 0:
+                image_video = image_video.repeat_interleave(batch_size // image_video.shape[0], dim=0)
             image_latents = self.vae.encode(image_video).latent_dist.sample(generator=generator)
 
             # Normalize latents if needed

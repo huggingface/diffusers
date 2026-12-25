@@ -702,12 +702,15 @@ class StableDiffusionUpscalePipeline(
         timesteps = self.scheduler.timesteps
 
         # 5. Add noise to image
+        total_batch_size = batch_size * num_images_per_prompt
+        if total_batch_size > image.shape[0] and total_batch_size % image.shape[0] == 0:
+            image = image.repeat_interleave(total_batch_size // image.shape[0], dim=0)
         noise_level = torch.tensor([noise_level], dtype=torch.long, device=device)
         noise = randn_tensor(image.shape, generator=generator, device=device, dtype=prompt_embeds.dtype)
         image = self.low_res_scheduler.add_noise(image, noise, noise_level)
 
         batch_multiplier = 2 if do_classifier_free_guidance else 1
-        image = torch.cat([image] * batch_multiplier * num_images_per_prompt)
+        image = torch.cat([image] * batch_multiplier)
         noise_level = torch.cat([noise_level] * image.shape[0])
 
         # 6. Prepare latent variables
