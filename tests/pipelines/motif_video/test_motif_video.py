@@ -21,7 +21,7 @@ from transformers import (
     T5Gemma2TextConfig,
 )
 
-from diffusers import AutoencoderKLWan, FlowMatchEulerDiscreteScheduler, MotifVideoPipeline
+from diffusers import AutoencoderKLWan, DPMSolverMultistepScheduler, FlowMatchEulerDiscreteScheduler, MotifVideoPipeline
 from diffusers.guiders import AdaptiveProjectedGuidance
 from diffusers.models.transformers.transformer_motif_video import MotifVideoTransformer3DModel
 
@@ -124,6 +124,20 @@ class TestMotifVideoPipeline(MotifVideoPipelineTesterConfig, PipelineTesterMixin
         generated_video = video[0]
 
         assert generated_video.shape == self.output_shape
+
+    def test_inference_with_scheduler_without_sigmas_support(self):
+        pipe = self.get_pipeline()
+        pipe.scheduler = DPMSolverMultistepScheduler(
+            algorithm_type="dpmsolver++",
+            flow_shift=15.0,
+            prediction_type="flow_prediction",
+            solver_order=2,
+            use_flow_sigmas=True,
+        )
+
+        video = pipe(**self.get_dummy_inputs()).frames
+
+        assert video[0].shape == self.output_shape
 
     # T5Gemma2Encoder rebuilds its non-persistent RoPE buffers on load, so the reloaded encoder computes the prompt
     # embeddings from fp16 buffers rather than the fp32-derived ones the in-memory pipeline half()-ed. The drift stays
