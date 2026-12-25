@@ -302,7 +302,7 @@ class PRXPixelPipeline(DiffusionPipeline):
 
             if prompt_attention_mask is not None:
                 prompt_attention_mask = prompt_attention_mask.view(bs_embed, -1)
-                prompt_attention_mask = prompt_attention_mask.repeat(num_images_per_prompt, 1)
+                prompt_attention_mask = prompt_attention_mask.repeat_interleave(num_images_per_prompt, dim=0)
 
             # Repeat negative embeddings if using CFG
             if do_classifier_free_guidance and negative_prompt_embeds is not None:
@@ -312,7 +312,9 @@ class PRXPixelPipeline(DiffusionPipeline):
 
                 if negative_prompt_attention_mask is not None:
                     negative_prompt_attention_mask = negative_prompt_attention_mask.view(bs_embed, -1)
-                    negative_prompt_attention_mask = negative_prompt_attention_mask.repeat(num_images_per_prompt, 1)
+                    negative_prompt_attention_mask = negative_prompt_attention_mask.repeat_interleave(
+                        num_images_per_prompt, dim=0
+                    )
 
         return (
             prompt_embeds,

@@ -333,7 +333,7 @@ class EasyAnimatePipeline(DiffusionPipeline):
                 ).hidden_states[-2]
             else:
                 raise ValueError("LLM needs attention_mask")
-            prompt_attention_mask = prompt_attention_mask.repeat(num_images_per_prompt, 1)
+            prompt_attention_mask = prompt_attention_mask.repeat_interleave(num_images_per_prompt, dim=0)
 
         prompt_embeds = prompt_embeds.to(dtype=dtype, device=device)
 
@@ -386,7 +386,9 @@ class EasyAnimatePipeline(DiffusionPipeline):
                 ).hidden_states[-2]
             else:
                 raise ValueError("LLM needs attention_mask")
-            negative_prompt_attention_mask = negative_prompt_attention_mask.repeat(num_images_per_prompt, 1)
+            negative_prompt_attention_mask = negative_prompt_attention_mask.repeat_interleave(
+                num_images_per_prompt, dim=0
+            )
 
         if do_classifier_free_guidance:
             # duplicate unconditional embeddings for each generation per prompt, using mps friendly method
