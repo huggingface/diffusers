@@ -187,3 +187,54 @@ class FlowMapEulerDiscreteSchedulerTest(unittest.TestCase):
         torch.testing.assert_close(scheduler.scale_noise(sample, zero_t, noise), sample)
         full_t = torch.tensor([float(scheduler.config.num_train_timesteps)])
         torch.testing.assert_close(scheduler.scale_noise(sample, full_t, noise), noise)
+
+    def test_final_step_size_scale(self):
+        scheduler = self.scheduler_class(num_train_timesteps=1000, shift=10.0, final_step_size_scale=0.3)
+        scheduler.set_timesteps(num_inference_steps=4)
+        self.assertEqual(scheduler.timesteps.shape, (4,))
+        self.assertEqual(scheduler.sigmas.shape, (5,))
+        self.assertAlmostEqual(scheduler.sigmas[0].item(), 1.0, places=6)
+        self.assertAlmostEqual(scheduler.sigmas[-1].item(), 0.0, places=6)
+        # Smaller final_step_size_scale yields a smaller final sigma before 0 than default 1.0.
+        default_scheduler = self.scheduler_class(num_train_timesteps=1000, shift=10.0, final_step_size_scale=1.0)
+        default_scheduler.set_timesteps(num_inference_steps=4)
+        self.assertLess(scheduler.sigmas[-2].item(), default_scheduler.sigmas[-2].item())
+
+    def test_shift_terminal(self):
+        scheduler = self.scheduler_class(num_train_timesteps=1000, shift=3.0, shift_terminal=0.05)
+        scheduler.set_timesteps(num_inference_steps=4)
+        self.assertEqual(scheduler.sigmas.shape, (5,))
+        self.assertAlmostEqual(scheduler.sigmas[-2].item(), 0.05, places=5)
+        self.assertAlmostEqual(scheduler.sigmas[-1].item(), 0.0, places=6)
+
+    def test_invert_sigmas_schedule_and_step(self):
+        scheduler = self.scheduler_class(
+            num_train_timesteps=1, shift=12.0, final_step_size_scale=0.5, invert_sigmas=True
+        )
+        scheduler.set_timesteps(num_inference_steps=4)
+        self.assertEqual(scheduler.timesteps.shape, (4,))
+        self.assertEqual(scheduler.sigmas.shape, (5,))
+        self.assertAlmostEqual(scheduler.sigmas[0].item(), 0.0, places=6)
+        self.assertAlmostEqual(scheduler.sigmas[-1].item(), 1.0, places=6)
+        # Ascending sigmas for inverted time (0 = noise -> 1 = clean).
+        self.assertTrue(torch.all(scheduler.sigmas[1:] > scheduler.sigmas[:-1]))
+
+        sample = torch.zeros(1, 4)
+        model_output = torch.ones(1, 4)
+        stepped = scheduler.step(model_output, scheduler.timesteps[0], sample).prev_sample
+        expected = sample + (scheduler.sigmas[1] - scheduler.sigmas[0]).to(model_output.dtype) * model_output
+        torch.testing.assert_close(stepped, expected)
+
+        # Under invert_sigmas=True, t=1 is clean sample and t=0 is pure noise.
+        clean = torch.full((1, 4), 2.0)
+        noise = torch.full((1, 4), -1.0)
+        torch.testing.assert_close(scheduler.scale_noise(clean, torch.tensor(1.0), noise), clean)
+        torch.testing.assert_close(scheduler.scale_noise(clean, torch.tensor(0.0), noise), noise)
+
+    def test_invalid_schedule_options_raise(self):
+        with self.assertRaises(ValueError):
+            self.scheduler_class(final_step_size_scale=0.0)
+        with self.assertRaises(ValueError):
+            self.scheduler_class(final_step_size_scale=0.5, shift_terminal=0.1)
+        with self.assertRaises(ValueError):
+            self.scheduler_class(shift_terminal=1.0)
