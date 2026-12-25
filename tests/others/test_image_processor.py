@@ -342,3 +342,54 @@ class TestImageProcessor:
             assert postprocessing_kwargs["crops_coords"] is None
             assert postprocessing_kwargs["original_image"] is None
             assert postprocessing_kwargs["original_mask"] is None
+
+    @pytest.mark.parametrize(
+        "image_size, height, width",
+        [
+            ((64, 48), None, None),
+            ((64, 48), None, 64),
+            ((64, 48), 48, None),
+            ((70, 50), None, None),
+            ((70, 50), None, 70),
+            ((64, 48), 32, 64),
+        ],
+    )
+    def test_inpaint_processor_padding_mask_crop_infers_omitted_dimensions(self, image_size, height, width):
+        processor = InpaintProcessor()
+        image = PIL.Image.new("RGB", image_size)
+        mask = PIL.Image.new("L", image.size)
+        mask.paste(255, (24, 16, 40, 32))
+
+        # Same size `preprocess` would use without cropping.
+        reference_image, reference_mask, _ = processor.preprocess(image, mask=mask, height=height, width=width)
+        expected_height, expected_width = reference_image.shape[-2:]
+
+        out_image, out_mask, postprocessing_kwargs = processor.preprocess(
+            image,
+            mask=mask,
+            height=height,
+            width=width,
+            padding_mask_crop=8,
+        )
+        explicit_image, explicit_mask, explicit_post = processor.preprocess(
+            image,
+            mask=mask,
+            height=expected_height,
+            width=expected_width,
+            padding_mask_crop=8,
+        )
+
+        assert out_image.shape == reference_image.shape == explicit_image.shape
+        assert out_mask.shape == reference_mask.shape == explicit_mask.shape
+        assert out_image.shape[-2:] == (expected_height, expected_width)
+        assert torch.allclose(out_image, explicit_image)
+        assert torch.allclose(out_mask, explicit_mask)
+
+        crops_coords = postprocessing_kwargs["crops_coords"]
+        assert crops_coords == explicit_post["crops_coords"]
+        assert crops_coords is not None
+        x1, y1, x2, y2 = crops_coords
+        assert 0 <= x1 < x2 <= image.width
+        assert 0 <= y1 < y2 <= image.height
+        assert postprocessing_kwargs["original_image"] == image
+        assert postprocessing_kwargs["original_mask"] == mask
