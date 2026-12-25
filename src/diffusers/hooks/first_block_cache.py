@@ -175,6 +175,16 @@ class FBCBlockHook(ModelHook):
                     encoder_hidden_states_residual = (
                         output[self._metadata.return_encoder_hidden_states_index] - shared_state.head_block_output[1]
                     )
+                elif isinstance(shared_state.head_block_output, (list, tuple)):
+                    # The head block is a dual-stream block returning (hidden_states, encoder_hidden_states), while
+                    # the tail block returns a single tensor with the text tokens concatenated in front of the image
+                    # tokens (e.g. Flux2). Split the tail residual back into the two streams.
+                    head_hidden_states, head_encoder_hidden_states = shared_state.head_block_output
+                    num_text_tokens = head_encoder_hidden_states.shape[1]
+                    head_output = torch.cat([head_encoder_hidden_states, head_hidden_states], dim=1)
+                    residual = output - head_output
+                    encoder_hidden_states_residual = residual[:, :num_text_tokens]
+                    hidden_states_residual = residual[:, num_text_tokens:]
                 else:
                     hidden_states_residual = output - shared_state.head_block_output
                 shared_state.tail_block_residuals = (hidden_states_residual, encoder_hidden_states_residual)
