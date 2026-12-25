@@ -24,7 +24,7 @@ from diffusers import (
     UniPCMultistepScheduler,
 )
 
-from ...testing_utils import enable_full_determinism
+from ...testing_utils import assert_tensors_close, enable_full_determinism
 from ..testing_utils import BasePipelineTesterConfig, MemoryTesterMixin, PipelineTesterMixin
 from .cosmos_guardrail import DummyCosmosSafetyChecker
 from .testing_utils import CosmosSafetyCheckerTesterMixin
@@ -240,6 +240,68 @@ class TestCosmos2_5_TransferPipeline(
 
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+
+    def test_num_videos_per_prompt(self):
+        pipe = self.get_pipeline()
+        pipe.set_progress_bar_config(disable=True)
+
+        prompts = ["dance monkey", "a cat walking"]
+        negative_prompts = ["bad quality", "blurry"]
+        controls_0 = [torch.randn(3, 32, 32, generator=torch.Generator(device="cpu").manual_seed(0)) for _ in range(5)]
+        controls_1 = [torch.randn(3, 32, 32, generator=torch.Generator(device="cpu").manual_seed(1)) for _ in range(5)]
+        controls_list = [controls_0, controls_1]
+        num_videos_per_prompt = 2
+
+        singles = []
+        for idx, (prompt, negative_prompt, controls) in enumerate(zip(prompts, negative_prompts, controls_list)):
+            for offset in range(num_videos_per_prompt):
+                inputs = self.get_dummy_inputs()
+                inputs.update(
+                    controls=controls,
+                    prompt=prompt,
+                    negative_prompt=negative_prompt,
+                    generator=self.get_generator(idx * num_videos_per_prompt + offset),
+                )
+                singles.append(pipe(**inputs).frames[0])
+        expected = torch.stack(singles)
+
+        batched_inputs = self.get_dummy_inputs()
+        batched_inputs.update(
+            controls=controls_list,
+            prompt=prompts,
+            negative_prompt=negative_prompts,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(len(prompts) * num_videos_per_prompt)],
+        )
+        batched = pipe(**batched_inputs).frames
+
+        assert batched.shape == (4, *self.output_shape)
+        assert torch.isfinite(batched).all()
+        assert_tensors_close(batched, expected, atol=1e-2, rtol=1e-2)
+
+        batched_single_gen_inputs = self.get_dummy_inputs()
+        batched_single_gen_inputs.update(
+            controls=controls_list,
+            prompt=prompts,
+            negative_prompt=negative_prompts,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=self.get_generator(0),
+        )
+        batched_single_gen = pipe(**batched_single_gen_inputs).frames
+        assert batched_single_gen.shape == (4, *self.output_shape)
+        assert torch.isfinite(batched_single_gen).all()
+
+        multi_chunk_inputs = self.get_dummy_inputs()
+        multi_chunk_inputs.update(
+            num_frames=5,
+            num_frames_per_chunk=3,
+            num_ar_conditional_frames=1,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(0), self.get_generator(1)],
+        )
+        multi_chunk = pipe(**multi_chunk_inputs).frames
+        assert multi_chunk.shape == (2, 5, *self.output_shape[1:])
+        assert torch.isfinite(multi_chunk).all()
 
 
 class TestCosmos2_5_TransferPipelineMemory(Cosmos2_5_TransferPipelineTesterConfig, MemoryTesterMixin):

@@ -430,6 +430,13 @@ class Cosmos2_5_TransferPipeline(DiffusionPipeline):
             if video is None:
                 raise ValueError("`video` must be provided when `num_frames_in` is greater than 0.")
             video = video.to(device=device, dtype=self.vae.dtype)
+            if video.shape[0] != batch_size:
+                if batch_size % video.shape[0] != 0:
+                    raise ValueError(
+                        f"Conditioning `video` batch size ({video.shape[0]}) must divide effective batch size ({batch_size})."
+                    )
+                video = video.repeat_interleave(batch_size // video.shape[0], dim=0)
+
             if isinstance(generator, list):
                 cond_latents = [
                     retrieve_latents(self.vae.encode(video[i].unsqueeze(0)), generator=generator[i])
@@ -806,6 +813,9 @@ class Cosmos2_5_TransferPipeline(DiffusionPipeline):
                 raise ValueError(
                     f"Expected controls batch size {batch_size} to match prompt batch size, but got {control_video.shape[0]}."
                 )
+
+        if num_videos_per_prompt > 1:
+            control_video = control_video.repeat_interleave(num_videos_per_prompt, dim=0)
 
         num_frames_out = control_video.shape[2]
         if num_frames is not None:

@@ -294,6 +294,78 @@ class TestLTX2ImageToVideoPipeline(LTX2ImageToVideoPipelineTesterConfig, Pipelin
 
         assert latents.shape[0] == 2
 
+    def test_num_videos_per_prompt(self):
+        pipe = self.get_pipeline()
+        pipe.set_progress_bar_config(disable=True)
+
+        prompts = ["a robot dancing", "a robot jumping"]
+        assert len(pipe.tokenizer.encode(prompts[0])) == len(pipe.tokenizer.encode(prompts[1]))
+        negative_prompts = ["", ""]
+        images = [
+            torch.rand((1, 3, 32, 32), generator=torch.Generator(device="cpu").manual_seed(10)),
+            torch.rand((1, 3, 32, 32), generator=torch.Generator(device="cpu").manual_seed(11)),
+        ]
+        num_videos_per_prompt = 2
+
+        single_videos, single_audios = [], []
+        for idx, (prompt, negative_prompt, image) in enumerate(zip(prompts, negative_prompts, images)):
+            for offset in range(num_videos_per_prompt):
+                inputs = self.get_dummy_inputs()
+                inputs.update(
+                    image=image,
+                    prompt=prompt,
+                    negative_prompt=negative_prompt,
+                    generator=self.get_generator(idx * num_videos_per_prompt + offset),
+                )
+                out = pipe(**inputs)
+                single_videos.append(out.frames[0])
+                single_audios.append(out.audio[0])
+        expected_videos = torch.stack(single_videos)
+        expected_audios = torch.stack(single_audios)
+
+        batched_images = torch.cat(images, dim=0)
+        batched_inputs = self.get_dummy_inputs()
+        batched_inputs.update(
+            image=batched_images,
+            prompt=prompts,
+            negative_prompt=negative_prompts,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(i) for i in range(len(prompts) * num_videos_per_prompt)],
+        )
+        batched = pipe(**batched_inputs)
+
+        assert batched.frames.shape == (4, *self.output_shape)
+        assert batched.audio.shape[0] == 4
+        assert torch.isfinite(batched.frames).all()
+        assert torch.isfinite(batched.audio).all()
+        assert_tensors_close(batched.frames, expected_videos, atol=2e-2, rtol=2e-2)
+        assert_tensors_close(batched.audio, expected_audios, atol=2e-2, rtol=2e-2)
+
+        batched_single_gen_inputs = self.get_dummy_inputs()
+        batched_single_gen_inputs.update(
+            image=batched_images,
+            prompt=prompts,
+            negative_prompt=negative_prompts,
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=self.get_generator(0),
+        )
+        batched_single_gen = pipe(**batched_single_gen_inputs)
+        assert batched_single_gen.frames.shape == (4, *self.output_shape)
+        assert batched_single_gen.audio.shape[0] == 4
+        assert torch.isfinite(batched_single_gen.frames).all()
+        assert torch.isfinite(batched_single_gen.audio).all()
+
+        single_prompt_inputs = self.get_dummy_inputs()
+        single_prompt_inputs.update(
+            num_videos_per_prompt=num_videos_per_prompt,
+            generator=[self.get_generator(0), self.get_generator(1)],
+        )
+        single_prompt = pipe(**single_prompt_inputs)
+        assert single_prompt.frames.shape == (2, *self.output_shape)
+        assert single_prompt.audio.shape[0] == 2
+        assert torch.isfinite(single_prompt.frames).all()
+        assert torch.isfinite(single_prompt.audio).all()
+
 
 class TestLTX2ImageToVideoPipelineMemory(LTX2ImageToVideoPipelineTesterConfig, LTX2MemoryTesterMixin):
     """Memory optimization tests (CPU offload, group offload, layerwise casting) for the LTX2 I2V pipeline."""
