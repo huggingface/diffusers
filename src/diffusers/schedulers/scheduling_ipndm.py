@@ -115,6 +115,8 @@ class IPNDMScheduler(SchedulerMixin, ConfigMixin):
 
         timesteps = (torch.atan2(self.betas, self.alphas) / math.pi * 2)[:-1]
         self.timesteps = timesteps.to(device)
+        self.betas = self.betas.to(device)
+        self.alphas = self.alphas.to(device)
 
         self.ets = []
         self._step_index = None
