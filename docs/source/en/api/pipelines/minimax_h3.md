@@ -291,6 +291,75 @@ encode_video(
 
 `num_frames` is required for `ref2va`. To generate a video exactly as long as a reference soundtrack, compute it from the clip — `round(samples / sample_rate * 24)` — and it is snapped up to the next `17 * n + 5` the video VAE can decode; the resulting duration must stay between the 5 and 15 seconds MiniMax-H3 generates.
 
+### Compress visual references with CodecOPSD
+
+[CodecOPSD](https://huggingface.co/HikariDawn/CodecOPSD-H3-Ref2VA) uses motion and detail to select visual reference patches. The LoRA applies only to retained patches. Text and audio tokens are preserved.
+
+<details>
+<summary>Install the codec reader and PyAV</summary>
+
+Run one command for your platform. Linux selects the wheel automatically. You don't need the full CodecOPSD package.
+
+**Linux (x86_64 or aarch64, glibc 2.28+)**
+
+```bash
+python -m pip install av "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.0/codecopsd_codec-0.1.0-cp310-abi3-linux_$(uname -m).whl"
+```
+
+**Windows (x64)**
+
+```powershell
+python -m pip install av "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.1/codecopsd_codec-0.1.0-cp310-abi3-win_amd64.whl"
+```
+
+**macOS (Apple silicon, arm64)**
+
+```bash
+python -m pip install av "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.2/codecopsd_codec-0.1.0-cp310-abi3-macosx_11_0_arm64.whl"
+```
+
+</details>
+
+Reuse `pipe` and `subject` from the `ref2va` example above with an unsharded transformer.
+
+```py
+motion = MiniMaxH3VideoReference.from_file(
+    "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/hiker.mp4"
+)
+pipe.load_reference_lora_weights(
+    "HikariDawn/CodecOPSD-H3-Ref2VA",
+    weight_name="codecopsd_minimax_h3_ref2va.safetensors",
+)
+try:
+    results = pipe(
+        prompt="The subject walks through a forest at the pace shown in the video.",
+        references=[subject, motion],
+        reference_keep_masks="codecopsd",
+        width=832,
+        height=480,
+        num_frames=124,
+        output=["videos", "audio", "sampling_rate"],
+    )
+finally:
+    pipe.unload_reference_lora_weights()
+```
+
+- **Images** use a short edge of 1024 to 2048 pixels and content thresholds alone.
+- **Videos** use the same frames for both encoders. The output size determines the reference resolution and minimum drop rate (66% at 832 × 480, 70% at 1344 × 768). Content thresholds can drop more patches.
+
+Set `vlm_drop=False` to keep all vision tokens for the language model. After unloading the LoRA, omit `reference_keep_masks` to restore the default reference sizes and keep all patches.
+
+<details>
+<summary>Custom masks and reproducibility</summary>
+
+For reproducible CodecOPSD masks, use identical decoded RGB pixels and the same x264 build.
+
+To skip the codec reader, pass `reference_keep_masks` a list of boolean tensors in visual reference order, skipping audio. Each mask has shape `(latent_frames, patch_rows, patch_columns)`, with one frame for images and at least one retained patch per reference.
+
+You can also pass a callable that returns one such mask for each resized `uint8` RGB input shaped `(3, height, width)` for images or `(frames, 3, height, width)` for videos.
+
+</details>
+
 ### A generation as a reference
 
 Because the workflows share one pipeline, a `t2va` generation can be fed straight back as a `ref2va` reference — and the in-memory constructor is built for exactly this hand-off. The generated media is already at MiniMax-H3's own rates (frames at 24 fps, the soundtrack at the audio VAE's sample rate), so the reference needs no rate arguments and nothing is re-encoded through a lossy container on the way:

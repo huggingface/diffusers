@@ -22,19 +22,23 @@ from .before_denoise import (
     MiniMaxH3PrepareConditionLatentsStep,
     MiniMaxH3PrepareLatentsStep,
     MiniMaxH3PrepareLayoutStep,
-    MiniMaxH3Ref2VAPrepareLatentsStep,
     MiniMaxH3Ref2VAPrepareLayoutStep,
     MiniMaxH3SetTimestepsStep,
 )
 from .before_encoder import MiniMaxH3Ref2VASetupStep, MiniMaxH3ResizeStep
 from .decoders import MiniMaxH3AfterDenoiseStep, MiniMaxH3AudioDecodeStep, MiniMaxH3VideoDecodeStep
-from .denoise import MiniMaxH3DenoiseStep, MiniMaxH3Ref2VADenoiseStep
+from .denoise import MiniMaxH3DenoiseStep
 from .encoders import (
     MiniMaxH3FL2VATextEncoderStep,
     MiniMaxH3KeyframeVaeEncoderStep,
     MiniMaxH3Ref2VAReferenceEncoderStep,
     MiniMaxH3Ref2VATextEncoderStep,
     MiniMaxH3TextEncoderStep,
+)
+from .reference_pruning import (
+    MiniMaxH3ReferenceDenoiseStep,
+    MiniMaxH3ReferenceLatentsStep,
+    MiniMaxH3ReferenceTextEncoderStep,
 )
 
 
@@ -57,6 +61,11 @@ class MiniMaxH3AutoBeforeEncodeStep(ConditionalPipelineBlocks):
           - reference_image_short_edge (default: 2048)
 
       Inputs:
+          vlm_drop (`bool`, *optional*, defaults to True):
+              With `reference_keep_masks="codecopsd"`, prune vision tokens before the language model.
+          reference_keep_masks (`list | Callable | str`, *optional*):
+              Use `"codecopsd"` for resolution-aware reference sizing and pruning, or supply a mask list or callable
+              for the standard reference sizes.
           references (`list`, *optional*):
               The references to condition on, **in the order the model should read them**: the order labels them in the
               prompt presentation and lays them out on the shared rotary clock, so a different order is a different
@@ -87,9 +96,11 @@ class MiniMaxH3AutoBeforeEncodeStep(ConditionalPipelineBlocks):
               Resolved width of the generated video in pixels.
           num_frames (`int`):
               Resolved number of frames, of the form 17 * n + 5.
+          reference_pruning_masks (`list`):
+              CodecOPSD denoiser and VLM masks for images and videos in presentation order.
           normalized_references (`list`):
               The references normalized onto MiniMax-H3's own rates and resolutions, in packed order: the same public
-              reference types the request passed in, with an image resized to its own 2048 pixel short edge, a video
+              reference types the request passed in, with an image resized to its own short edge, a video
               resampled onto 24 fps and onto the canvas its own aspect ratio resolves to, and a soundtrack put on the
               audio VAE's sample rate and truncated to the generated duration.
           keyframes (`list`):
@@ -180,6 +191,10 @@ class MiniMaxH3AutoTextEncoderStep(ConditionalPipelineBlocks):
             "keyframe in the presentation.\n"
             + " - `MiniMaxH3TextEncoderStep` runs otherwise (`t2va`), presenting the prompt alone."
         )
+
+
+class MiniMaxH3ReferenceAutoTextEncoderStep(MiniMaxH3AutoTextEncoderStep):
+    block_classes = [MiniMaxH3ReferenceTextEncoderStep, MiniMaxH3FL2VATextEncoderStep, MiniMaxH3TextEncoderStep]
 
 
 # auto_docstring
@@ -468,6 +483,12 @@ class MiniMaxH3Ref2VACoreDenoiseStep(SequentialPipelineBlocks):
               instead of the draw.
           audio_latents (`Tensor`, *optional*):
               Pre-generated audio noise of shape `(2, 32, num_audio_latents)`.
+          reference_keep_masks (`list | Callable | str`, *optional*):
+              One boolean patch grid per visual reference, a callable on resized RGB pixels, or the 'codecopsd' preset.
+          reference_pruning_masks (`list`, *optional*):
+              CodecOPSD masks from reference preprocessing, one per visual reference.
+          vlm_keep_rows (`Tensor`, *optional*):
+              Rows retained by the language model in the original prompt layout.
           num_inference_steps (`int`, *optional*, defaults to 50):
               The number of denoising steps.
           prompt_embeds (`Tensor`):
@@ -491,9 +512,9 @@ class MiniMaxH3Ref2VACoreDenoiseStep(SequentialPipelineBlocks):
         MiniMaxH3Ref2VAPrepareLayoutStep,
         MiniMaxH3PrepareConditionLatentsStep,
         MiniMaxH3PrepareLatentsStep,
-        MiniMaxH3Ref2VAPrepareLatentsStep,
+        MiniMaxH3ReferenceLatentsStep,
         MiniMaxH3SetTimestepsStep,
-        MiniMaxH3Ref2VADenoiseStep,
+        MiniMaxH3ReferenceDenoiseStep,
         MiniMaxH3AfterDenoiseStep,
     ]
     block_names = [
@@ -576,6 +597,12 @@ class MiniMaxH3AutoDenoiseStep(ConditionalPipelineBlocks):
               instead of the draw.
           audio_latents (`Tensor`):
               Pre-generated audio noise of shape `(2, 32, num_audio_latents)`.
+          reference_keep_masks (`list | Callable | str`, *optional*):
+              One boolean patch grid per visual reference, a callable on resized RGB pixels, or the 'codecopsd' preset.
+          reference_pruning_masks (`list`, *optional*):
+              CodecOPSD masks from reference preprocessing, one per visual reference.
+          vlm_keep_rows (`Tensor`, *optional*):
+              Rows retained by the language model in the original prompt layout.
           num_inference_steps (`int`, *optional*, defaults to 50):
               The number of denoising steps.
           prompt_embeds (`Tensor`):
@@ -701,6 +728,11 @@ class MiniMaxH3Blocks(SequentialPipelineBlocks):
           - reference_image_short_edge (default: 2048)
 
       Inputs:
+          vlm_drop (`bool`, *optional*, defaults to True):
+              With `reference_keep_masks="codecopsd"`, prune vision tokens before the language model.
+          reference_keep_masks (`list | Callable | str`, *optional*):
+              Use `"codecopsd"` for resolution-aware reference sizing and pruning, or supply a mask list or callable
+              for the standard reference sizes.
           references (`list`, *optional*):
               The references to condition on, **in the order the model should read them**: the order labels them in the
               prompt presentation and lays them out on the shared rotary clock, so a different order is a different
@@ -727,6 +759,8 @@ class MiniMaxH3Blocks(SequentialPipelineBlocks):
               The prompt to guide generation, a single string.
           normalized_references (`list`, *optional*):
               The references normalized by the setup step, in packed order.
+          reference_pruning_masks (`list`, *optional*):
+              Optional CodecOPSD per-reference masks.
           keyframes (`list`, *optional*):
               The keyframes put onto the target canvas, in packed order.
           condition_latents (`list`, *optional*):
@@ -766,7 +800,7 @@ class MiniMaxH3Blocks(SequentialPipelineBlocks):
     model_name = "minimax-h3"
     block_classes = [
         MiniMaxH3AutoBeforeEncodeStep,
-        MiniMaxH3AutoTextEncoderStep,
+        MiniMaxH3ReferenceAutoTextEncoderStep,
         MiniMaxH3AutoVaeEncoderStep,
         MiniMaxH3AutoDenoiseStep,
         MiniMaxH3DecodeStep,

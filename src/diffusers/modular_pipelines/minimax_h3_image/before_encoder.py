@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable
+
+import numpy as np
 import PIL
 import torch
 from PIL import ImageOps
@@ -19,6 +22,7 @@ from PIL import ImageOps
 from ...configuration_utils import FrozenDict
 from ...image_processor import VaeImageProcessor
 from ...utils import logging
+from ..minimax_h3_reference import codecopsd_mask
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam
 from .modular_pipeline import MiniMaxH3ImageModularPipeline
@@ -85,6 +89,18 @@ class MiniMaxH3ImageEditResizeStep(ModularPipelineBlocks):
     def inputs(self) -> list[InputParam]:
         return [
             InputParam(
+                "reference_keep_masks",
+                type_hint=str | list[torch.Tensor] | Callable,
+                default=None,
+                description="Use 'codecopsd', one boolean patch mask per reference, or a callable on resized CHW uint8 RGB.",
+            ),
+            InputParam(
+                "vlm_drop",
+                type_hint=bool,
+                default=True,
+                description="Also prune the language model's vision rows with the CodecOPSD preset.",
+            ),
+            InputParam(
                 name="image",
                 type_hint=PIL.Image.Image | list[PIL.Image.Image],
                 required=True,
@@ -98,6 +114,11 @@ class MiniMaxH3ImageEditResizeStep(ModularPipelineBlocks):
     @property
     def intermediate_outputs(self) -> list[OutputParam]:
         return [
+            OutputParam(
+                "reference_pruning_masks",
+                type_hint=list,
+                description="Paired DiT and vision masks for the resized references.",
+            ),
             OutputParam(
                 "reference_images",
                 type_hint=list[PIL.Image.Image],
@@ -136,6 +157,18 @@ class MiniMaxH3ImageEditResizeStep(ModularPipelineBlocks):
         block_state.vision_images = [
             resize(image, config.vision_min_short_edge, config.vision_max_short_edge) for image in images
         ]
+
+        block_state.reference_pruning_masks = None
+        if isinstance(block_state.reference_keep_masks, str):
+            if block_state.reference_keep_masks != "codecopsd":
+                raise ValueError("The only supported reference_keep_masks preset is 'codecopsd'.")
+
+            # Mask only complete patches, following the reference VAE crop. Leave both resized images untouched.
+            masks = []
+            for image in block_state.reference_images:
+                h, w = image.height // multiple * multiple, image.width // multiple * multiple
+                masks.append(codecopsd_mask(np.asarray(image)[:h, :w], block_state.vlm_drop))
+            block_state.reference_pruning_masks = masks
 
         self.set_block_state(state, block_state)
         return components, state

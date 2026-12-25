@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import math
+from collections.abc import Callable
 
 import numpy as np
 import torch
@@ -20,6 +21,7 @@ import torch
 from ...schedulers import MiniMaxH3Scheduler
 from ...utils import logging
 from ...utils.torch_utils import maybe_adjust_dtype_for_device, randn_tensor
+from ..minimax_h3_reference import compact_reference_rows
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam
 from .modular_pipeline import MiniMaxH3ImageModularPipeline
@@ -515,6 +517,28 @@ class MiniMaxH3ImageEditPrepareLatentsStep(ModularPipelineBlocks):
     def inputs(self) -> list[InputParam]:
         return [
             InputParam(
+                "reference_keep_masks",
+                type_hint=list[torch.Tensor] | Callable | str,
+                description="One boolean patch grid per visual reference, a callable on resized RGB pixels, or the 'codecopsd' preset.",
+            ),
+            InputParam(
+                "reference_pruning_masks",
+                type_hint=list,
+                description="CodecOPSD masks from reference preprocessing, one per visual reference.",
+            ),
+            InputParam(
+                "vlm_keep_rows",
+                type_hint=torch.Tensor,
+                description="Rows retained by the language model in the original prompt layout.",
+            ),
+            InputParam(
+                "reference_images", type_hint=list, description="Resized reference images for a custom mask callable."
+            ),
+            InputParam("text_indices", type_hint=torch.Tensor),
+            InputParam("position_ids", type_hint=torch.Tensor),
+            InputParam("token_tags", type_hint=torch.Tensor),
+            InputParam("image_indices", type_hint=torch.Tensor),
+            InputParam(
                 name="reference_latents",
                 type_hint=list[torch.Tensor],
                 required=True,
@@ -549,6 +573,11 @@ class MiniMaxH3ImageEditPrepareLatentsStep(ModularPipelineBlocks):
     @property
     def intermediate_outputs(self) -> list[OutputParam]:
         return [
+            OutputParam("text_indices", type_hint=torch.Tensor, kwargs_type="denoiser_input_fields"),
+            OutputParam("position_ids", type_hint=torch.Tensor, kwargs_type="denoiser_input_fields"),
+            OutputParam("token_tags", type_hint=torch.Tensor, kwargs_type="denoiser_input_fields"),
+            OutputParam("image_indices", type_hint=torch.Tensor, kwargs_type="denoiser_input_fields"),
+            OutputParam("num_reference_rows", type_hint=int, description="Number of retained reference rows."),
             OutputParam(
                 "latents",
                 type_hint=torch.Tensor,
@@ -591,6 +620,19 @@ class MiniMaxH3ImageEditPrepareLatentsStep(ModularPipelineBlocks):
                 f"into {condition_rows.shape[0]}. The references the layout was built from and the ones encoded here "
                 "do not agree."
             )
+        masks = block_state.reference_keep_masks
+        if masks is not None:
+            if callable(masks):
+                masks = [
+                    masks(torch.from_numpy(np.array(image)).permute(2, 0, 1)) for image in block_state.reference_images
+                ]
+            _, ph, pw = components.patch_size
+            shapes = [(1, z.shape[-2] // ph, z.shape[-1] // pw) for z in block_state.reference_latents]
+            block_state.image_indices, rows = compact_reference_rows(
+                block_state, block_state.image_indices, block_state.num_reference_rows, masks, shapes
+            )
+            condition_rows = condition_rows.index_select(0, rows)
+            block_state.num_reference_rows = rows.numel()
         block_state.latents = torch.cat([condition_rows, block_state.latents])
 
         self.set_block_state(state, block_state)

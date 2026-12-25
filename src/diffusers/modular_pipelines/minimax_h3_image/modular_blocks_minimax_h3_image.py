@@ -52,11 +52,17 @@ class MiniMaxH3ImageAutoBeforeEncodeStep(AutoPipelineBlocks):
           - vision_max_short_edge (default: 1024)
 
       Inputs:
+          reference_keep_masks (`str | list | Callable`, *optional*):
+              Use 'codecopsd', one boolean patch mask per reference, or a callable on resized CHW uint8 RGB.
+          vlm_drop (`bool`, *optional*, defaults to True):
+              Also prune the language model's vision rows with the CodecOPSD preset.
           image (`Image | list`, *optional*):
               The reference image of the edit, or a list of them. The prompt refers to them in order as `<Picture 1>`,
               `<Picture 2>`, ...
 
       Outputs:
+          reference_pruning_masks (`list`):
+              Paired DiT and vision masks for the resized references.
           reference_images (`list`):
               The reference images resized for the VAE.
           vision_images (`list`):
@@ -91,17 +97,21 @@ class MiniMaxH3ImageAutoTextEncoderStep(AutoPipelineBlocks):
           - processor (`Qwen3VLProcessor`)
 
       Inputs:
+          reference_pruning_masks (`list`, *optional*):
+              CodecOPSD masks from reference preprocessing, one per visual reference.
           prompt (`str`):
               The prompt to guide generation, a single string.
           vision_images (`list`, *optional*):
               The reference images resized for the text encoder.
 
       Outputs:
+          vlm_keep_rows (`Tensor`):
+              Kept rows in the original text and vision layout.
           prompt_embeds (`Tensor`):
               The hidden state the transformer conditions on, of shape `(1, num_text_tokens, 5120)`, read after the
               50th decoder layer of the Qwen3-VL conditioner.
           text_token_tags (`Tensor`):
-              The modality tag of every row of `prompt_embeds`; a vision block is tagged as image.
+              Modality tags of the full presentation, before optional vision pruning.
     """
 
     model_name = "minimax-h3-image"
@@ -259,6 +269,14 @@ class MiniMaxH3ImageEditCoreDenoiseStep(SequentialPipelineBlocks):
           latents (`Tensor`, *optional*):
               Pre-generated noise of shape `(1, latent_channels, latent_height, latent_width)`, used instead of the
               draw.
+          reference_keep_masks (`list | Callable | str`, *optional*):
+              One boolean patch grid per visual reference, a callable on resized RGB pixels, or the 'codecopsd' preset.
+          reference_pruning_masks (`list`, *optional*):
+              CodecOPSD masks from reference preprocessing, one per visual reference.
+          vlm_keep_rows (`Tensor`, *optional*):
+              Rows retained by the language model in the original prompt layout.
+          reference_images (`list`, *optional*):
+              Resized reference images for a custom mask callable.
           reference_noise (`list`, *optional*):
               Pre-generated noise for the reference images, one tensor of the shape of each entry of
               `reference_latents`, used instead of the draws.
@@ -346,6 +364,14 @@ class MiniMaxH3ImageAutoDenoiseStep(AutoPipelineBlocks):
           latents (`Tensor`):
               Pre-generated noise of shape `(1, latent_channels, latent_height, latent_width)`, used instead of the
               draw.
+          reference_keep_masks (`list | Callable | str`, *optional*):
+              One boolean patch grid per visual reference, a callable on resized RGB pixels, or the 'codecopsd' preset.
+          reference_pruning_masks (`list`, *optional*):
+              CodecOPSD masks from reference preprocessing, one per visual reference.
+          vlm_keep_rows (`Tensor`, *optional*):
+              Rows retained by the language model in the original prompt layout.
+          reference_images (`list`, *optional*):
+              Resized reference images for a custom mask callable.
           reference_noise (`list`, *optional*):
               Pre-generated noise for the reference images, one tensor of the shape of each entry of
               `reference_latents`, used instead of the draws.
@@ -402,9 +428,15 @@ class MiniMaxH3ImageBlocks(SequentialPipelineBlocks):
             0.23200887441635132, 0.0]): The sampling grid the checkpoint's per-step output heads were distilled on.
 
       Inputs:
+          reference_keep_masks (`str | list | Callable`, *optional*):
+              Use 'codecopsd', one boolean patch mask per reference, or a callable on resized CHW uint8 RGB.
+          vlm_drop (`bool`, *optional*, defaults to True):
+              Also prune the language model's vision rows with the CodecOPSD preset.
           image (`Image | list`, *optional*):
               The reference image of the edit, or a list of them. The prompt refers to them in order as `<Picture 1>`,
               `<Picture 2>`, ...
+          reference_pruning_masks (`list`, *optional*):
+              CodecOPSD masks from reference preprocessing, one per visual reference.
           prompt (`str`):
               The prompt to guide generation, a single string.
           vision_images (`list`, *optional*):

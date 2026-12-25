@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from ...utils import logging
+from ..minimax_h3_reference import MiniMaxH3ReferenceLoraMixin
 from ..modular_pipeline import ModularPipeline
 
 
@@ -24,7 +25,7 @@ MINIMAX_H3_IMAGE_TAG = 0
 MINIMAX_H3_TEXT_TAG = 1
 
 
-class MiniMaxH3ImageModularPipeline(ModularPipeline):
+class MiniMaxH3ImageModularPipeline(ModularPipeline, MiniMaxH3ReferenceLoraMixin):
     """
     A ModularPipeline for MiniMax-H3-Image: text-to-image (`text2image`) and reference-image editing
     (`image_conditioned`).
@@ -45,6 +46,8 @@ class MiniMaxH3ImageModularPipeline(ModularPipeline):
 
     """
 
+    _reference_transformer = "transformer"
+    _reference_model = "image"
     default_blocks_name = "MiniMaxH3ImageBlocks"
 
     @property

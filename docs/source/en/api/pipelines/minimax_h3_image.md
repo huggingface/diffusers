@@ -77,6 +77,58 @@ The workflow is selected on the `image` input:
 
 The prompt is used verbatim, with no chat template, and long, complete descriptions work best. An edit prompt typically names what to preserve, then what to change, then describes the target image in full.
 
+### Compress visual references with CodecOPSD
+
+[CodecOPSD](https://huggingface.co/HikariDawn/CodecOPSD-H3-Image) prunes visual reference tokens during editing while preserving image sizes and the sampling schedule.
+
+<details>
+<summary>Install the codec reader</summary>
+
+Run one command for your platform. Linux selects the wheel automatically. Skip this step if you installed the reader for [MiniMax-H3](./minimax_h3#compress-visual-references-with-codecopsd).
+
+**Linux (x86_64 or aarch64, glibc 2.28+)**
+
+```bash
+python -m pip install "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.0/codecopsd_codec-0.1.0-cp310-abi3-linux_$(uname -m).whl"
+```
+
+**Windows (x64)**
+
+```powershell
+python -m pip install "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.1/codecopsd_codec-0.1.0-cp310-abi3-win_amd64.whl"
+```
+
+**macOS (Apple silicon, arm64)**
+
+```bash
+python -m pip install "imageio-ffmpeg==0.7.0" "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.2/codecopsd_codec-0.1.0-cp310-abi3-macosx_11_0_arm64.whl"
+```
+
+</details>
+
+Reuse `pipe` and `reference` from the editing example above.
+
+```py
+pipe.load_reference_lora_weights(
+    "HikariDawn/CodecOPSD-H3-Image",
+    weight_name="codecopsd_minimax_h3_image.safetensors",
+)
+try:
+    image = pipe(
+        prompt="Remove the headphones in <Picture 1> and have the two hosts fist bump.",
+        image=reference,
+        height=4096,
+        width=4096,
+        reference_keep_masks="codecopsd",
+        generator=torch.Generator().manual_seed(1234),
+        output="images",
+    )[0]
+finally:
+    pipe.unload_reference_lora_weights()
+```
+
+Set `vlm_drop=False` to keep all vision tokens for the language model. After unloading the LoRA, omit `reference_keep_masks` to restore the default edit.
+
 ## Prompt enhancement
 
 [MiniMax-H3-Image-PE](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image-PE) is MiniMax's prompt expansion model: it rewrites a short request into the kind of detailed description the image model works best with, and recommends an aspect ratio. The `diffusers/minimax-h3-image-pe-blocks` custom blocks run it as a pipeline of its own. They need `xgrammar`, and about 18 GB of GPU memory.

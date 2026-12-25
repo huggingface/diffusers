@@ -23,6 +23,7 @@ from diffusers.modular_pipelines.minimax_h3_image.encoders import (
     MiniMaxH3ImageEditVaeEncoderStep,
     MiniMaxH3ImageTextEncoderStep,
 )
+from diffusers.modular_pipelines.minimax_h3_reference import ReferenceMask
 
 from ..testing_utils import (
     BaseModularPipelineTesterConfig,
@@ -98,7 +99,7 @@ MINIMAX_H3_IMAGE_WORKFLOW_DEFAULTS = {
         },
         "required_inputs": ["prompt", "image"],
         # An edit also draws one noise tensor per reference image, which can be passed in like `latents`.
-        "inputs": {**_SHARED_INPUTS, "reference_noise": None},
+        "inputs": {**_SHARED_INPUTS, "reference_noise": None, "vlm_drop": True, "reference_keep_masks": None},
     },
 }
 
@@ -144,6 +145,70 @@ class MiniMaxH3ImageModularPipelineTesterConfig(BaseModularPipelineTesterConfig)
 
 
 class TestMiniMaxH3ImageModularPipelineFast(MiniMaxH3ImageModularPipelineTesterConfig, ModularPipelineTesterMixin):
+    def test_reference_mask_packed_layout(self):
+        pipe = self.get_pipeline()
+        expected = pipe(**self.get_edit_inputs())
+        ones = torch.ones(1, 5, 7, dtype=torch.bool)
+        unchanged = pipe(**self.get_edit_inputs(), reference_keep_masks=[ones])
+        for key in ("images", "latents", "token_tags", "image_indices", "position_ids", "noise_pred"):
+            assert torch.equal(expected.get(key), unchanged.get(key)), key
+        mask = torch.arange(35).reshape(1, 5, 7) % 2 == 0
+        seen = []
+
+        def choose(rgb):
+            seen.append((rgb.dtype, tuple(rgb.shape)))
+            return mask
+
+        actual = pipe(**self.get_edit_inputs(), reference_keep_masks=choose)
+        assert seen == [(torch.uint8, (3, 40, 56))]
+        assert actual.get("num_reference_rows") == 18
+        indices = expected.get("image_indices")
+        keep = torch.ones(expected.get("token_tags").numel(), dtype=torch.bool)
+        keep[indices[:35]] = mask.flatten()
+        assert torch.equal(expected.get("position_ids")[keep], actual.get("position_ids"))
+        assert torch.equal(expected.get("token_tags")[keep], actual.get("token_tags"))
+        assert actual.get("images").shape == (1, 3, 32, 64)
+        assert torch.isfinite(actual.get("latents")).all()
+
+    def test_reference_mask_invalid(self):
+        pipe = self.get_pipeline()
+        mask = torch.ones(1, 5, 7, dtype=torch.bool)
+        for masks in ([], [mask.float()], [mask.reshape(1, 7, 5)], [~mask]):
+            with pytest.raises(ValueError, match="reference_keep_masks"):
+                pipe(**self.get_edit_inputs(), reference_keep_masks=masks)
+
+    def test_reference_adapter_image_rows(self):
+        pipe = self.get_pipeline()
+        name = f"transformer_blocks.{len(pipe.transformer.transformer_blocks) - 1}.attn.to_out.0"
+        layer = pipe.transformer.get_submodule(name)
+        gen = self.get_generator(42)
+        weights = {
+            f"{name}.lora_A.weight": torch.randn(2, layer.in_features, generator=gen),
+            f"{name}.lora_B.weight": torch.randn(layer.out_features, 2, generator=gen),
+        }
+
+        def run():
+            data = self.get_edit_inputs()
+            data["image"] = [Image.new("RGB", (48, 32)), Image.new("RGB", (32, 32))]
+            data["prompt"] = "put <Picture 2> into <Picture 1>"
+            masks = [torch.arange(24).reshape(1, 4, 6) % 2 == 1, torch.arange(16).reshape(1, 4, 4) % 4 == 0]
+            return pipe(**data, reference_keep_masks=masks).get("noise_pred")
+
+        base = run()
+        txt = pipe(**self.get_dummy_inputs()).get("latents")
+        pipe.load_reference_lora_weights(weights)
+        changed = (run() != base).any(-1)[0]
+        assert changed[:16].all() and not changed[16:].any()
+        assert not layer._forward_hooks
+        assert torch.equal(txt, pipe(**self.get_dummy_inputs()).get("latents"))
+        pipe.unload_reference_lora_weights()
+        assert torch.equal(run(), base)
+
+    def test_reference_mask_bad_preset(self):
+        pipe = self.get_pipeline()
+        with pytest.raises(ValueError, match="reference_keep_masks"):
+            pipe(**self.get_edit_inputs(), reference_keep_masks="unknown")
+
     @pytest.mark.skip(reason="MiniMax-H3-Image packs one request into one sequence, so there is no batch of prompts.")
     def test_inference_batch_consistent(self):
         pass
@@ -353,6 +418,22 @@ class TestMiniMaxH3ImageModularBlocks(MiniMaxH3ImageModularPipelineTesterConfig)
         assert set(pipe.components) == {"text_encoder", "tokenizer", "processor"}
         assert outputs["prompt_embeds"].shape[1] == outputs["text_token_tags"].shape[0]
         assert set(outputs["text_token_tags"].tolist()) == ({0, 1} if edit else {1})
+
+    def test_reference_vision_pruning(self):
+        pipe = MiniMaxH3ImageEditTextEncoderStep().init_pipeline(self.pretrained_model_name_or_path)
+        pipe.load_components(dtype=torch.float32)
+        inputs = {"prompt": "a robot dancing", "vision_images": [Image.new("RGB", (64, 64))]}
+        dense = pipe(**inputs)
+        keep = torch.zeros(1, 8, 8, dtype=torch.bool)
+        keep[:, 0, 0] = True
+        sparse = pipe(**inputs, reference_pruning_masks=[ReferenceMask(keep, keep, 1)])
+        rows = sparse.get("vlm_keep_rows")
+        tags = dense.get("text_token_tags")
+        assert torch.equal(tags, sparse.get("text_token_tags"))
+        assert rows[tags == 1].all() and not rows[tags == 0].all()
+        assert sparse.get("prompt_embeds").shape[1] == int(rows.sum())
+        assert not pipe.text_encoder.model.language_model._forward_pre_hooks
+        assert torch.equal(pipe(**inputs).get("prompt_embeds"), dense.get("prompt_embeds"))
 
     def test_vae_encoder_block_standalone(self):
         r"""The edit's VAE encoder block runs on its own, and its posterior sample follows the generator."""

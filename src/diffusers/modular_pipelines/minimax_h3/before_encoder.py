@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import math
+from collections.abc import Callable
 
 import numpy as np
 import PIL
@@ -22,6 +23,7 @@ from PIL import Image
 from ...configuration_utils import FrozenDict
 from ...image_processor import VaeImageProcessor
 from ...utils import logging
+from ..minimax_h3_reference import codecopsd_mask, reference_video_size, video_drop_rate
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, OutputParam
 from .modular_pipeline import (
@@ -226,6 +228,20 @@ class MiniMaxH3Ref2VASetupStep(ModularPipelineBlocks):
     def inputs(self) -> list[InputParam]:
         return [
             InputParam(
+                "vlm_drop",
+                type_hint=bool,
+                default=True,
+                description='With `reference_keep_masks="codecopsd"`, prune vision tokens before the language model.',
+            ),
+            InputParam(
+                "reference_keep_masks",
+                type_hint=list[torch.Tensor] | Callable | str,
+                description=(
+                    'Use `"codecopsd"` for resolution-aware reference sizing and pruning, or supply a mask list '
+                    "or callable for the standard reference sizes."
+                ),
+            ),
+            InputParam(
                 name="references",
                 type_hint=list[MiniMaxH3Reference],
                 required=True,
@@ -261,12 +277,17 @@ class MiniMaxH3Ref2VASetupStep(ModularPipelineBlocks):
             OutputParam("width", type_hint=int, description="Resolved width of the generated video in pixels."),
             OutputParam("num_frames", type_hint=int, description="Resolved number of frames, of the form 17 * n + 5."),
             OutputParam(
+                "reference_pruning_masks",
+                type_hint=list,
+                description="CodecOPSD denoiser and VLM masks for images and videos in presentation order.",
+            ),
+            OutputParam(
                 "normalized_references",
                 type_hint=list[MiniMaxH3Reference],
                 description=(
                     "The references normalized onto MiniMax-H3's own rates and resolutions, in packed order: the "
                     "same public reference types the request passed in, with an image resized to its own "
-                    "2048 pixel short edge, a video resampled onto 24 fps and onto the canvas its own aspect ratio "
+                    "short edge, a video resampled onto 24 fps and onto the canvas its own aspect ratio "
                     "resolves to, and a soundtrack put on the audio VAE's sample rate and truncated to the generated "
                     "duration."
                 ),
@@ -448,6 +469,14 @@ class MiniMaxH3Ref2VASetupStep(ModularPipelineBlocks):
         block_state.num_frames = aligned_num_frames
 
         # 3. Normalize the media, in packed order.
+        preset = block_state.reference_keep_masks
+        min_edge = max_edge = components.config.reference_image_short_edge
+        video_edge, video_pixels = components.config.canvas_short_edge, components.config.canvas_max_pixels
+        if isinstance(preset, str):
+            if preset != "codecopsd":
+                raise ValueError('The only supported preset for `reference_keep_masks` is "codecopsd".')
+            min_edge, max_edge = 1024, 2048
+            video_edge, video_pixels = reference_video_size(block_state.height, block_state.width)
         normalized = []
         for entry in block_state.references:
             waveform = None
@@ -491,7 +520,8 @@ class MiniMaxH3Ref2VASetupStep(ModularPipelineBlocks):
                 width, height = image.size
                 if width > 4 * height or height > 4 * width:
                     raise ValueError(f"A reference image must be within 1:4 and 4:1, got {width}x{height}.")
-                scale = components.config.reference_image_short_edge / min(width, height)
+                short_edge = min(width, height)
+                scale = min(max(short_edge, min_edge), max_edge) / short_edge
                 target_height = max(multiple, round(height * scale / multiple) * multiple)
                 target_width = max(multiple, round(width * scale / multiple) * multiple)
                 if image.size != (target_width, target_height):
@@ -505,8 +535,8 @@ class MiniMaxH3Ref2VASetupStep(ModularPipelineBlocks):
                             float(entry.fps),
                             block_state.num_frames,
                             multiple,
-                            components.config.canvas_short_edge,
-                            components.config.canvas_max_pixels,
+                            video_edge,
+                            video_pixels,
                             float(components.fps),
                         ),
                         fps=float(components.fps),
@@ -517,6 +547,24 @@ class MiniMaxH3Ref2VASetupStep(ModularPipelineBlocks):
             else:
                 normalized.append(MiniMaxH3AudioReference(audio=waveform, sample_rate=components.audio_sampling_rate))
         block_state.normalized_references = normalized
+        block_state.reference_pruning_masks = None
+        if isinstance(preset, str):
+            drop = video_drop_rate(block_state.height, block_state.width)
+            chunk, tail = components.vae_frames_per_chunk, components.vae_latents_per_chunk
+            masks = []
+            for ref in normalized:
+                if ref.kind == "image":
+                    masks.append(codecopsd_mask(np.asarray(ref.image), block_state.vlm_drop))
+                elif ref.kind == "video":
+                    # Both encoders must read the same prefix of complete VAE groups.
+                    if len(ref.frames) < chunk + tail:
+                        raise ValueError(
+                            f"CodecOPSD needs at least {chunk + tail} reference frames at {components.fps} fps."
+                        )
+                    length = (len(ref.frames) - tail) // chunk * chunk + tail
+                    ref.frames = ref.frames[:length]
+                    masks.append(codecopsd_mask(ref.frames, block_state.vlm_drop, drop))
+            block_state.reference_pruning_masks = masks
 
         self.set_block_state(state, block_state)
         return components, state

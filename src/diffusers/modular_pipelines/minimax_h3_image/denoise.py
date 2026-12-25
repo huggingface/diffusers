@@ -19,6 +19,7 @@ import torch
 from ...models import MiniMaxH3ImageTransformer2DModel
 from ...schedulers import MiniMaxH3Scheduler
 from ...utils import logging
+from ..minimax_h3_reference import MiniMaxH3ReferenceDenoiseMixin
 from ..modular_pipeline import (
     BlockState,
     LoopSequentialPipelineBlocks,
@@ -203,7 +204,9 @@ class MiniMaxH3ImageDenoiseLoopWrapper(LoopSequentialPipelineBlocks):
         return components, state
 
 
-class MiniMaxH3ImageDenoiseStep(MiniMaxH3ImageDenoiseLoopWrapper):
+class MiniMaxH3ImageDenoiseStep(MiniMaxH3ReferenceDenoiseMixin, MiniMaxH3ImageDenoiseLoopWrapper):
+    _reference_indices = "image_indices"
+    _reference_count = "num_reference_rows"
     block_classes = [MiniMaxH3ImageLoopDenoiser, MiniMaxH3ImageLoopSchedulerStep]
     block_names = ["denoiser", "update"]
 
