@@ -1056,6 +1056,11 @@ class StableDiffusionImg2ImgPipeline(
             self.scheduler, num_inference_steps, timestep_device, timesteps, sigmas
         )
         timesteps, num_inference_steps = self.get_timesteps(num_inference_steps, strength, device)
+        if len(timesteps) == 0:
+            raise ValueError(
+                f"The timestep schedule is empty after applying `strength={strength}`. "
+                "Adjust `strength`, `num_inference_steps`, or the provided `timesteps`/`sigmas` schedule."
+            )
         latent_timestep = timesteps[:1].repeat(batch_size * num_images_per_prompt)
 
         # 6. Prepare latent variables
