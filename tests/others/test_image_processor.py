@@ -342,3 +342,8 @@ class TestImageProcessor:
             assert postprocessing_kwargs["crops_coords"] is None
             assert postprocessing_kwargs["original_image"] is None
             assert postprocessing_kwargs["original_mask"] is None
+
+    def test_vae_image_processor_2d_pt(self):
+        image_processor = VaeImageProcessor(vae_scale_factor=1)
+        out = image_processor.preprocess(torch.zeros(5, 7))
+        assert out.shape == (1, 1, 5, 7)
