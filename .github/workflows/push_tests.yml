@@ -48,7 +48,7 @@ jobs:
           uv pip install -e ".[quality]"
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
       - name: Fetch Pipeline Matrix
         id: fetch_pipeline_matrix
         run: |
@@ -94,7 +94,7 @@ jobs:
           uv pip uninstall transformers huggingface_hub && UV_PRERELEASE=allow uv pip install -U transformers@git+https://github.com/huggingface/transformers.git
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
       - name: PyTorch CUDA checkpoint tests on Ubuntu
         env:
           HF_OIDC_RESOURCE: Diffusers-CI-Bot
@@ -150,7 +150,7 @@ jobs:
 
     - name: Environment
       run: |
-        diffusers-cli env
+        diffusers env
 
     - name: Run PyTorch CUDA tests
       env:
@@ -205,7 +205,7 @@ jobs:
         uv pip uninstall transformers huggingface_hub && UV_PRERELEASE=allow uv pip install -U transformers@git+https://github.com/huggingface/transformers.git
     - name: Environment
       run: |
-        diffusers-cli env
+        diffusers env
     - name: Run torch compile tests on GPU
       env:
         HF_OIDC_RESOURCE: Diffusers-CI-Bot
@@ -250,7 +250,7 @@ jobs:
 
     - name: Environment
       run: |
-        diffusers-cli env
+        diffusers env
 
     - name: Run example tests on GPU
       env:

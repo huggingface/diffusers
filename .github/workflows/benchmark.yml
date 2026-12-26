@@ -48,7 +48,7 @@ jobs:
           uv pip install -r benchmarks/requirements.txt
       - name: Environment
         run: |
-          diffusers-cli env
+          diffusers env
       - name: Diffusers Benchmarking
         env:
           HF_OIDC_RESOURCE: Diffusers-CI-Bot
