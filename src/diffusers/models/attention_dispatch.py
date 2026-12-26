@@ -2481,8 +2481,16 @@ class TemplatedRingAttention(torch.autograd.Function):
             if lse.ndim == 3:
                 lse = lse.unsqueeze(-1)
             if prev_out is not None:
-                out = prev_out - torch.nn.functional.sigmoid(lse - prev_lse) * (prev_out - out)
-                lse = prev_lse - torch.nn.functional.logsigmoid(prev_lse - lse)
+                if attn_mask is None:
+                    out = prev_out - torch.nn.functional.sigmoid(lse - prev_lse) * (prev_out - out)
+                    lse = prev_lse - torch.nn.functional.logsigmoid(prev_lse - lse)
+                else:
+                    prev_empty = torch.isneginf(prev_lse)
+                    empty = torch.isneginf(lse)
+                    delta = torch.where(prev_empty | empty, 0.0, lse - prev_lse)
+                    merged = prev_out - torch.sigmoid(delta) * (prev_out - out)
+                    out = torch.where(empty, prev_out, torch.where(prev_empty, out, merged))
+                    lse = torch.logaddexp(prev_lse, lse)
             prev_out = out
             prev_lse = lse
 
@@ -2508,7 +2516,7 @@ class TemplatedRingAttention(torch.autograd.Function):
         rank = ctx._parallel_config.context_parallel_config._ring_local_rank
         world_size = ctx._parallel_config.context_parallel_config.ring_degree
         next_rank = (rank + 1) % world_size
-        next_ranks = list(range(1, world_size)) + [0]
+        next_ranks = [(r - 1) % world_size for r in range(world_size)]
 
         accum_dtype = torch.float32 if ctx._parallel_config.context_parallel_config.convert_to_fp32 else grad_out.dtype
         grad_query = torch.zeros(ctx.q_shape, dtype=accum_dtype, device=grad_out.device)

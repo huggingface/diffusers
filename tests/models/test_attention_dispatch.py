@@ -129,6 +129,69 @@ def _attention_backward_parity_worker(rank, world_size, master_port, cp_dict, at
             dist.destroy_process_group()
 
 
+def _ring_padding_worker(rank, world_size, port):
+    dist.init_process_group("gloo", init_method=f"tcp://127.0.0.1:{port}", rank=rank, world_size=world_size)
+    try:
+        mesh = dist.device_mesh.init_device_mesh("cpu", (world_size, 1), mesh_dim_names=("ring", "ulysses"))
+        cp = ContextParallelConfig(ring_degree=world_size)
+        cp.setup(rank, world_size, torch.device("cpu"), mesh)
+        config = ParallelConfig(context_parallel_config=cp)
+
+        def scores(query, key, mask):
+            logits = torch.einsum("bqhd,bkhd->bqhk", query, key) / query.size(-1) ** 0.5
+            if mask is None:
+                return logits
+            return logits.masked_fill(~mask, -torch.inf) if mask.dtype == torch.bool else logits + mask
+
+        def forward(ctx, query, key, value, mask, *args, _save_ctx, **kwargs):
+            if _save_ctx:
+                ctx.save_for_backward(query, key, value)
+            logits = scores(query, key, mask)
+            weights = logits.softmax(-1).nan_to_num()
+            return torch.einsum("bqhk,bkhd->bqhd", weights, value), logits.logsumexp(-1)
+
+        def backward(ctx, grad, query, key, value, out, lse, attn_mask):
+            weights = (scores(query, key, attn_mask) - lse.unsqueeze(-1)).exp()
+            dw = torch.einsum("bqhd,bkhd->bqhk", grad, value)
+            ds = weights * (dw - (grad * out).sum(-1, keepdim=True)) / query.size(-1) ** 0.5
+            return (
+                torch.einsum("bqhk,bkhd->bqhd", ds, key),
+                torch.einsum("bqhk,bqhd->bkhd", ds, query),
+                torch.einsum("bqhk,bqhd->bkhd", weights, grad),
+            )
+
+        torch.manual_seed(777)
+        length = 8 * world_size
+        q, k, v = (torch.randn(2, length, 2, 8, requires_grad=True) for _ in range(3))
+        grad = torch.randn_like(q)
+        shard = slice(rank * 8, (rank + 1) * 8)
+        padding = torch.ones(2, 1, 1, length, dtype=torch.bool)
+        padding[0, ..., 8:] = False
+        for mask in (padding, None, torch.zeros_like(padding, dtype=q.dtype).masked_fill(~padding, -torch.inf)):
+            ref = F.scaled_dot_product_attention(
+                q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), attn_mask=mask
+            ).transpose(1, 2)
+            expected = torch.autograd.grad(ref, (q, k, v), grad)
+            local = [x[:, shard].detach().contiguous().requires_grad_() for x in (q, k, v)]
+            local_mask = mask[..., shard].contiguous() if mask is not None else None
+            out, lse = attention_dispatch.TemplatedRingAttention.apply(
+                *local, local_mask, 0.0, False, None, False, True, forward, backward, config
+            )
+            actual = torch.autograd.grad(out, local, grad[:, shard])
+            torch.testing.assert_close(out, ref[:, shard])
+            torch.testing.assert_close(lse, scores(q[:, shard], k, mask).logsumexp(-1))
+            for got, target in zip(actual, expected):
+                torch.testing.assert_close(got, target[:, shard])
+    finally:
+        dist.destroy_process_group()
+
+
+@pytest.mark.skipif(not dist.is_gloo_available(), reason="Requires Gloo")
+@pytest.mark.parametrize("world_size", [2, 3, 4])
+def test_ring_fully_masked_kv_shard(world_size):
+    mp.spawn(_ring_padding_worker, args=(world_size, _find_free_port()), nprocs=world_size)
+
+
 requires_cudnn = pytest.mark.skipif(torch_device != "cuda" or IS_ROCM_SYSTEM, reason="cuDNN attention requires CUDA.")
 
 
