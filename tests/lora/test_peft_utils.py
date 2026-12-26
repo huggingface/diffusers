@@ -12,7 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from diffusers.utils.peft_utils import get_peft_kwargs
+import torch
+
+from diffusers.utils.peft_utils import get_peft_kwargs, set_weights_and_activate_adapters
+
+from ..testing_utils import require_peft_backend
 
 
 def _rank_dict(module_ranks):
@@ -112,3 +116,53 @@ def test_text_encoder_alpha_pattern_handles_mlp_and_text_projection():
     kwargs = get_peft_kwargs({"m.lora_B.weight": 4}, network_alphas, peft_state_dict, is_unet=False)
     assert kwargs["lora_alpha"] == 8.0
     assert kwargs["alpha_pattern"] == {"encoder.layers.0.mlp.fc2": 4.0}
+
+
+class _MixedDepthModel(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.proj_out = torch.nn.Linear(4, 4)
+        self.time_embed = torch.nn.ModuleDict({"linear_1": torch.nn.Linear(4, 4)})
+        self.blocks = torch.nn.ModuleList([torch.nn.ModuleDict({"proj_mlp": torch.nn.Linear(4, 4)})])
+        self.down_blocks = torch.nn.ModuleList(
+            [
+                torch.nn.Module(),
+                torch.nn.ModuleDict(
+                    {"attentions": torch.nn.ModuleList([torch.nn.ModuleDict({"to_q": torch.nn.Linear(4, 4)})])}
+                ),
+            ]
+        )
+
+
+def _make_peft_mixed_depth_model():
+    from peft import LoraConfig, inject_adapter_in_model
+
+    base = _MixedDepthModel()
+    lora_config = LoraConfig(
+        r=2,
+        lora_alpha=2,
+        target_modules=["proj_out", "linear_1", "proj_mlp", "to_q"],
+    )
+    return inject_adapter_in_model(lora_config, base, adapter_name="adapter_a")
+
+
+@require_peft_backend
+def test_set_weights_and_activate_adapters_shallow_modules_default_weight():
+    model = _make_peft_mixed_depth_model()
+    set_weights_and_activate_adapters(model, ["adapter_a"], [{"down_blocks.1.attentions.0": 0.5}])
+
+    assert model.down_blocks[1]["attentions"][0]["to_q"].scaling["adapter_a"] == 0.5
+    assert model.proj_out.scaling["adapter_a"] == 1.0
+    assert model.time_embed["linear_1"].scaling["adapter_a"] == 1.0
+    assert model.blocks[0]["proj_mlp"].scaling["adapter_a"] == 1.0
+
+
+@require_peft_backend
+def test_set_weights_and_activate_adapters_shallow_module_explicit_weight():
+    model = _make_peft_mixed_depth_model()
+    set_weights_and_activate_adapters(model, ["adapter_a"], [{"proj_out": 0.25}])
+
+    assert model.proj_out.scaling["adapter_a"] == 0.25
+    assert model.time_embed["linear_1"].scaling["adapter_a"] == 1.0
+    assert model.blocks[0]["proj_mlp"].scaling["adapter_a"] == 1.0
+    assert model.down_blocks[1]["attentions"][0]["to_q"].scaling["adapter_a"] == 1.0

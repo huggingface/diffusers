@@ -293,6 +293,8 @@ def set_weights_and_activate_adapters(model, adapter_names, weights):
                 return weight_
 
         parts = module_name.split(".")
+        if len(parts) < 4:
+            return 1.0
         # e.g. key = "down_blocks.1.attentions.0"
         key = f"{parts[0]}.{parts[1]}.attentions.{parts[3]}"
         block_weight = weight_for_adapter.get(key, 1.0)
