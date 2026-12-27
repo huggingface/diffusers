@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import PIL.Image
 import torch
 from transformers import Qwen2_5_VLConfig, Qwen2_5_VLForConditionalGeneration, Qwen2Tokenizer
 
@@ -156,6 +157,20 @@ class TestCosmos2_5_PredictPipeline(
 
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+
+    def test_inference_image_num_videos_per_prompt_generator_list(self):
+        pipe = self.get_pipeline()
+        inputs = self.get_dummy_inputs()
+        inputs.update(
+            image=PIL.Image.new("RGB", (32, 32), color=(64, 128, 192)),
+            num_videos_per_prompt=2,
+            generator=[torch.Generator("cpu").manual_seed(0), torch.Generator("cpu").manual_seed(1)],
+        )
+
+        video = pipe(**inputs).frames
+
+        assert video.shape == (2, *self.output_shape)
+        assert torch.isfinite(video).all()
 
 
 class TestCosmos2_5_PredictPipelineMemory(Cosmos2_5_PredictPipelineTesterConfig, MemoryTesterMixin):
