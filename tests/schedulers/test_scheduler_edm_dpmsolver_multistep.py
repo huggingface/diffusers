@@ -1,3 +1,4 @@
+import math
 import tempfile
 import unittest
 
@@ -256,6 +257,36 @@ class EDMDPMSolverMultistepSchedulerTest(SchedulerCommonTest):
 
             scheduler.set_timesteps(scheduler.config.num_train_timesteps)
             assert len(scheduler.timesteps) == scheduler.num_inference_steps
+
+    def test_third_order_sde_dpmsolver_full_loop(self):
+        scheduler = EDMDPMSolverMultistepScheduler(solver_order=3, algorithm_type="sde-dpmsolver++")
+        scheduler.set_timesteps(10)
+        sample = self.dummy_sample_deter * scheduler.init_noise_sigma
+        generator = torch.Generator().manual_seed(0)
+
+        for t in scheduler.timesteps:
+            residual = 0.1 * scheduler.scale_model_input(sample, t)
+            sample = scheduler.step(residual, t, sample, generator=generator).prev_sample
+
+        assert torch.isfinite(sample).all()
+
+    def test_third_order_sde_dpmsolver_quadratic_forcing(self):
+        h = 0.2
+        scheduler = EDMDPMSolverMultistepScheduler(solver_order=3, algorithm_type="sde-dpmsolver++")
+        # sigmas = exp(-lambda) for the history lambda = [-2h, -h, 0] and the target h.
+        scheduler.sigmas = torch.exp(torch.tensor([2 * h, h, 0.0, -h], dtype=torch.float64))
+        scheduler._step_index = 2
+        # With m(lambda) = lambda**2 the history gives D0 = D1 = 0 and D2 = h**2.
+        model_outputs = [torch.tensor([v], dtype=torch.float64) for v in [4 * h * h, h * h, 0.0]]
+        actual = scheduler.multistep_dpm_solver_third_order_update(
+            model_outputs,
+            sample=torch.zeros(1, dtype=torch.float64),
+            noise=torch.zeros(1, dtype=torch.float64),
+        ).item()
+
+        # Exact SDE drift: integral of exp(-2 * (h - u)) * u**2 from 0 to h.
+        expected = h * h - h + (1.0 - math.exp(-2.0 * h)) / 2.0
+        assert abs(actual - expected) < 1e-12, f"expected {expected}, got {actual}"
 
     @unittest.skip("Test not supported.")
     def test_trained_betas(self):
