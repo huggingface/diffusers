@@ -28,7 +28,7 @@ from diffusers.pipelines.stable_diffusion_xl.pipeline_stable_diffusion_xl_instru
     StableDiffusionXLInstructPix2PixPipeline,
 )
 
-from ...testing_utils import floats_tensor, torch_device
+from ...testing_utils import floats_tensor, require_peft_backend, torch_device
 from ..pipeline_params import (
     TEXT_GUIDED_IMAGE_INPAINTING_BATCH_PARAMS,
     TEXT_GUIDED_IMAGE_VARIATION_PARAMS,
@@ -141,6 +141,31 @@ class TestStableDiffusionXLInstructPix2PixPipeline(
 ):
     def test_inference_batch_single_identical(self):
         super().test_inference_batch_single_identical(expected_max_diff=3e-3)
+
+    @require_peft_backend
+    def test_lora_scale_does_not_compound_across_calls(self):
+        from peft import LoraConfig
+
+        pipe = self.pipeline_class(**self.get_dummy_components())
+        pipe.to(torch_device)
+        pipe.set_progress_bar_config(disable=True)
+
+        for text_encoder in (pipe.text_encoder, pipe.text_encoder_2):
+            text_encoder.add_adapter(
+                LoraConfig(r=4, lora_alpha=4, target_modules=["q_proj", "v_proj"], init_lora_weights=False)
+            )
+
+        inputs = self.get_dummy_inputs()
+        inputs["cross_attention_kwargs"] = {"scale": 0.5}
+        first = pipe(**inputs).images
+
+        # Calling with the same inputs must give the same image: `encode_prompt` has to restore the text encoder LoRA
+        # scale before it returns, otherwise each call multiplies the previous one by `scale`.
+        inputs = self.get_dummy_inputs()
+        inputs["cross_attention_kwargs"] = {"scale": 0.5}
+        second = pipe(**inputs).images
+
+        assert torch.allclose(first, second, atol=1e-6), "text encoder LoRA scale compounded across calls"
 
     @pytest.mark.skip("Every `_optional_component` is needed to encode the prompt this pipeline requires.")
     def test_save_load_optional_components(self):
