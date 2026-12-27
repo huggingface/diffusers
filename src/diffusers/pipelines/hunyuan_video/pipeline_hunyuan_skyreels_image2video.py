@@ -434,6 +434,8 @@ class HunyuanSkyreelsImageToVideoPipeline(DiffusionPipeline, HunyuanVideoLoraLoa
             )
 
         image = image.unsqueeze(2)  # [B, C, 1, H, W]
+        if image.shape[0] != batch_size and batch_size % image.shape[0] == 0:
+            image = image.repeat_interleave(batch_size // image.shape[0], dim=0)
         if isinstance(generator, list):
             image_latents = [
                 retrieve_latents(self.vae.encode(image[i].unsqueeze(0)), generator[i]) for i in range(batch_size)

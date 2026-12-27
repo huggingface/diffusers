@@ -225,6 +225,18 @@ class TestHunyuanVideoImageToVideoPipeline(HunyuanVideoImageToVideoPipelineTeste
             generated_slice, expected_slice, atol=1e-3, msg="The generated video does not match the expected slice."
         )
 
+    def test_inference_num_videos_per_prompt(self):
+        pipe = self.get_pipeline()
+        for name, generator in (
+            ("single", self.get_generator(0)),
+            ("list", [self.get_generator(0), self.get_generator(1)]),
+        ):
+            inputs = self.get_dummy_inputs()
+            inputs.update(num_videos_per_prompt=2, generator=generator)
+            video = pipe(**inputs).frames
+            assert video.shape == (2, *self.output_shape), name
+            assert torch.isfinite(video).all(), name
+
     def test_vae_tiling(self, expected_diff_max: float = 0.6):
         # Seems to require higher tolerance than the other tests
         pipe = self.get_pipeline().to(torch_device)
