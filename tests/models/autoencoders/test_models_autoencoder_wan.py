@@ -15,8 +15,11 @@
 
 import pytest
 import torch
+import torch.nn.functional as F
 
 from diffusers import AutoencoderKLWan
+from diffusers.models.autoencoders.autoencoder_kl_qwenimage import QwenImageCausalConv3d
+from diffusers.models.autoencoders.autoencoder_kl_wan import WanCausalConv3d
 from diffusers.utils.torch_utils import randn_tensor
 
 from ...testing_utils import enable_full_determinism, torch_device
@@ -119,3 +122,44 @@ class TestAutoencoderKLWanSingleFile(AutoencoderKLWanTesterConfig, SingleFileTes
     @property
     def pretrained_model_kwargs(self):
         return {"subfolder": "vae"}
+
+
+class TestCausalConv3dSingleFrameFastPath:
+    @pytest.mark.parametrize("conv_cls", [WanCausalConv3d, QwenImageCausalConv3d])
+    @pytest.mark.parametrize(
+        "kernel_size,stride,padding,frames,use_cache",
+        [
+            (3, 1, 1, 1, False),
+            (1, 1, 0, 1, False),
+            ((3, 1, 1), 1, (1, 0, 0), 1, False),
+            (3, 1, 1, 4, False),
+            (3, 1, 1, 1, True),
+            ((3, 1, 1), (2, 1, 1), (0, 0, 0), 3, False),
+        ],
+    )
+    def test_matches_reference_conv3d(self, conv_cls, kernel_size, stride, padding, frames, use_cache):
+        torch.manual_seed(0)
+        conv = conv_cls(4, 6, kernel_size=kernel_size, stride=stride, padding=padding).to("cpu", dtype=torch.float32)
+        conv.eval()
+        x = torch.randn(1, 4, frames, 8, 8)
+        cache_x = torch.randn(1, 4, 2, 8, 8) if use_cache else None
+
+        with torch.no_grad():
+            actual = conv(x, cache_x=cache_x)
+
+            ref_x = x
+            ref_pad = list(conv._padding)
+            if cache_x is not None and conv._padding[4] > 0:
+                ref_x = torch.cat([cache_x, ref_x], dim=2)
+                ref_pad[4] -= cache_x.shape[2]
+            expected = F.conv3d(
+                F.pad(ref_x, ref_pad),
+                conv.weight,
+                conv.bias,
+                stride=conv.stride,
+                padding=0,
+                dilation=conv.dilation,
+                groups=conv.groups,
+            )
+
+        torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
