@@ -18,7 +18,7 @@ import torch
 
 from ...models import ZImageTransformer2DModel
 from ...schedulers import FlowMatchEulerDiscreteScheduler
-from ...utils import logging
+from ...utils import deprecate, logging
 from ...utils.torch_utils import randn_tensor
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam, repeat_tensor_to_batch_size
@@ -330,13 +330,26 @@ class ZImageAdditionalInputsStep(ModularPipelineBlocks):
             block_state.height = block_state.height or height
             block_state.width = block_state.width or width
 
-            # 2. Expand batch size: 1 image is shared by all prompts, otherwise there is one image per prompt
-            image_latent_tensor = repeat_tensor_to_batch_size(
-                input_name=image_latent_input_name,
-                input_tensor=image_latent_tensor,
-                num_images_per_prompt=block_state.num_images_per_prompt,
-                batch_size=block_state.batch_size,
-            )
+            # 2. Expand batch size: 1 image is shared by all prompts, otherwise there is one image per prompt.
+            # A tensor that already has one row per output, e.g. 4 rows for 2 prompts and
+            # `num_images_per_prompt=2`, is the deprecated form: it is used as is.
+            final_batch_size = block_state.batch_size * block_state.num_images_per_prompt
+            if block_state.num_images_per_prompt > 1 and image_latent_tensor.shape[0] == final_batch_size:
+                deprecate(
+                    f"{image_latent_input_name} with one row per output",
+                    "1.0.0",
+                    f"Passing `{image_latent_input_name}` with one row per output (batch size {final_batch_size}) is "
+                    "deprecated and will be removed in version 1.0.0. Pass one row (shared by all prompts) or one "
+                    f"row per prompt (batch size {block_state.batch_size}) instead.",
+                    standard_warn=False,
+                )
+            else:
+                image_latent_tensor = repeat_tensor_to_batch_size(
+                    input_name=image_latent_input_name,
+                    input_tensor=image_latent_tensor,
+                    num_images_per_prompt=block_state.num_images_per_prompt,
+                    batch_size=block_state.batch_size,
+                )
             setattr(block_state, image_latent_input_name, image_latent_tensor)
 
         # Process additional batch inputs (only batch expansion)
