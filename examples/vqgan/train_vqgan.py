@@ -979,15 +979,22 @@ def main():
                     ):
                         log_grad_norm(discriminator, accelerator, global_step)
             batch_time_m.update(time.time() - end)
+            # The generator and discriminator optimizers alternate, so check only the one that stepped.
+            # accelerator.optimizer_step_was_skipped is True while any registered optimizer overflowed.
+            step_was_skipped = optimizer.step_was_skipped if generator_step else discr_optimizer.step_was_skipped
             # Checks if the accelerator has performed an optimization step behind the scenes.
             # Skip EMA and step bookkeeping when the optimizer step was skipped due to gradient overflow.
-            if accelerator.sync_gradients:
-                if not accelerator.optimizer_step_was_skipped:
-                    global_step += 1
-                    progress_bar.update(1)
-                    if args.use_ema:
-                        ema_model.step(model.parameters())
-            if accelerator.sync_gradients and not generator_step and accelerator.is_main_process:
+            if accelerator.sync_gradients and not step_was_skipped:
+                global_step += 1
+                progress_bar.update(1)
+                if args.use_ema:
+                    ema_model.step(model.parameters())
+            if (
+                accelerator.sync_gradients
+                and not generator_step
+                and not step_was_skipped
+                and accelerator.is_main_process
+            ):
                 # wait for both generator and discriminator to settle
                 # Log metrics
                 if global_step % args.log_steps == 0:
