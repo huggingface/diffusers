@@ -151,8 +151,8 @@ class ZImageTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
-            InputParam("negative_prompt"),
+            InputParam("prompt", condition_type="text"),
+            InputParam("negative_prompt", condition_type="text"),
             InputParam("max_sequence_length", default=512),
         ]
 

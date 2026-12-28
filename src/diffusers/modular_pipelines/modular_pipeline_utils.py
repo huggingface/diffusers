@@ -1136,7 +1136,7 @@ def normalize_condition(inputs: list[InputParam], name: str, value: Any) -> list
 
     The result has 1 item (shared by all prompts) or one item per prompt. Returns None when `value` is None.
     """
-    # get the declation for the input
+    # get the declaration for the input
     input_param = next((param for param in inputs if param.name == name), None)
     if input_param is None or input_param.condition_type is None:
         raise ValueError(f"`{name}` is not a declared condition: declare it in `inputs` with a `condition_type`.")

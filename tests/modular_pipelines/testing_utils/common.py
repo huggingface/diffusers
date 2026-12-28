@@ -248,9 +248,8 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
 
         Set `batch_params` on the test class to the inputs that can be passed one per prompt: `prompt`, and any
         other condition (`negative_prompt`, `image`, `mask_image`, ...) that accepts a list with one entry per
-        prompt. Leave an input out when the pipeline does not accept one value per prompt for it. With an empty
-        `batch_params` the pipeline takes one prompt per call: nothing is repeated, and the test only checks a single
-        call.
+        prompt. Leave an input out when the pipeline does not accept one value per prompt for it. A pipeline that
+        takes one prompt per call has an empty `batch_params`, and should skip this test.
         """
         pipe = self.get_pipeline().to(torch_device)
 
@@ -561,7 +560,7 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
                 for prompt_idx in range(num_prompts):
                     # the outputs of this prompt, e.g. with N=2: outputs 0-1 for p0 and outputs 2-3 for p1
                     rows = slice(prompt_idx * num_per_prompt, (prompt_idx + 1) * num_per_prompt)
-                    case = f"`{name}`, prompt {prompt_idx}, {num_per_prompt_name}={num_per_prompt}"
+                    case = f"`{name}`, prompt {prompt_idx}, {num_per_prompt} output(s) per prompt"
 
                     # equal to the call where every prompt is this prompt with its own item
                     diff = torch.abs(tested[rows] - expected[prompt_idx][rows]).max()
@@ -584,19 +583,19 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
         `image` of an image-to-image pipeline. It calls the pipeline with 1 prompt and with 2 prompts, and passes the
         condition in different forms. With two images a and b:
 
-            1 prompt     input takes one image per prompt     input takes a list of images per prompt
-                                                               (declared with `condition_multiple=True`)
-            a            1 output                              1 output
-            [a]          1 output                              1 output
-            [a, b]       error: 2 images for 1 prompt          1 output, made from both images
-            [[a], [b]]   error: not a list of images           error: 2 lists for 1 prompt
+            1 prompt          input takes one image per prompt     input takes a list of images per prompt
+                                                                    (declared with `condition_multiple=True`)
+            a                 1 output                              1 output
+            [a]               1 output                              1 output
+            [a, b]            error: 2 images for 1 prompt          1 output, made from both images
+            [[a], [b]]        error: not a list of images           error: 2 lists for 1 prompt
 
             2 prompts
-            a            2 outputs, a is used for both         2 outputs, a is used for both
-            [a, b]       2 outputs, one image per prompt (*)   2 outputs, both images are used for both
-            [a, b, a]    error: 3 images for 2 prompts         2 outputs, the 3 images are used for both
-            [[a], [b]]   error: not a list of images           2 outputs, one list per prompt (*)
-            [[a], [b], [a]]   error                            error: 3 lists for 2 prompts
+            a                 2 outputs, a is used for both         2 outputs, a is used for both
+            [a, b]            2 outputs, one image per prompt (*)   2 outputs, both images are used for both
+            [a, b, a]         error: 3 images for 2 prompts         2 outputs, the 3 images are used for both
+            [[a], [b]]        error: not a list of images           2 outputs, one list per prompt (*)
+            [[a], [b], [a]]   error: not a list of images           error: 3 lists for 2 prompts
 
         (see `cases` below for the full list).
 

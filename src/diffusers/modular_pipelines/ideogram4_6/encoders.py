@@ -168,7 +168,7 @@ class Ideogram46TextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam.template("prompt", required=True),
+            InputParam.template("prompt", required=True, condition_type="text"),
         ]
 
     @property
@@ -259,7 +259,7 @@ class Ideogram46ImageConditionedTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam.template("prompt"),
+            InputParam.template("prompt", condition_type="text"),
         ]
 
     @property

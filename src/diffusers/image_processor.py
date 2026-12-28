@@ -653,7 +653,7 @@ class VaeImageProcessor(ConfigMixin):
             )
             if isinstance(image, torch.Tensor):
                 # if image is a pytorch tensor could have 2 possible shapes:
-                #    1. batch x height x width: we should insert the channel dimension at position 1 (deprecate)
+                #    1. batch x height x width: we should insert the channel dimension at position 1 (deprecated)
                 #    2. channel x height x width: we should insert batch dimension at position 0,
                 #       however, since both channel and batch dimension has same size 1, it is same to insert at position 1
                 #    for simplicity, we insert a dimension of size 1 at position 1 for both cases
@@ -663,7 +663,7 @@ class VaeImageProcessor(ConfigMixin):
                 image = image.unsqueeze(1)
             else:
                 # if it is a numpy array, it could have 2 possible shapes:
-                #   1. batch x height x width: insert channel dimension on last position (deprecate)
+                #   1. batch x height x width: insert channel dimension on last position (deprecated)
                 #   2. height x width x channel: insert batch dimension on first position
                 if image.shape[-1] == 1:
                     image = np.expand_dims(image, axis=0)
