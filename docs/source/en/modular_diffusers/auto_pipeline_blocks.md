@@ -223,3 +223,14 @@ Retrieve a specific workflow with `get_workflow` to inspect and debug a specific
 ```py
 pipeline_blocks.get_workflow("inpaint")
 ```
+
+### Choosing trigger inputs
+
+The trigger inputs of a conditional block must be workflow inputs (keys of the `_workflow_map` entries), or intermediate outputs derived from them. Each workflow then has exactly one path through the pipeline, and `get_workflow` returns all of the blocks it runs.
+
+`get_workflow` only knows about the inputs in the `_workflow_map` entry. It resolves any other trigger as if you didn't pass it. For example, if a prompt enhancer is triggered by `enhance_prompt` and no workflow lists that input, `get_workflow("text2image")` drops the prompt enhancer without a warning. A pipeline loaded with `workflow="text2image"` has no prompt enhancer, none of its components, and no way to turn it on.
+
+If an input doesn't decide a workflow, use one of these alternatives instead of a conditional block.
+
+- Read the input in a regular block and branch inside its `__call__`.
+- Make the step an optional block that users insert into or pop out of `sub_blocks`, for example with `blocks.sub_blocks.pop("prompt_enhancer")`.

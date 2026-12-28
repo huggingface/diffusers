@@ -688,6 +688,11 @@ class ConditionalPipelineBlocks(ModularPipelineBlocks):
     `select_block` method to define the logic for selecting the block. Currently, we only support selection logic based
     on the presence or absence of inputs (i.e., whether they are `None` or not)
 
+    Trigger inputs must be workflow inputs (keys of the `_workflow_map` entries on the assembled blocks), or
+    intermediate outputs derived from them. `get_workflow()` resolves any other trigger as if it was not passed, so it
+    silently drops or swaps the block. For an input that does not decide a workflow, read it in a regular block and
+    branch in its `__call__`, or make the step an optional block that users insert into or pop out of `sub_blocks`.
+
     This class inherits from [`ModularPipelineBlocks`]. Check the superclass documentation for the generic methods the
     library implements for all the pipeline blocks (such as loading or saving etc.)
 
