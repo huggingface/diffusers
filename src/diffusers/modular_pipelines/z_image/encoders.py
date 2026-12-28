@@ -104,9 +104,12 @@ def encode_vae_image(
     if not isinstance(image_tensor, torch.Tensor):
         raise ValueError(f"Expected image_tensor to be a tensor, got {type(image_tensor)}.")
 
+    # The image latents are sampled once per image, before the number of outputs is known, so a list of generators
+    # (one per output) can only be used when there is one image per output.
     if isinstance(generator, list) and len(generator) != image_tensor.shape[0]:
         raise ValueError(
-            f"You have passed a list of generators of length {len(generator)}, but it is not same as number of images {image_tensor.shape[0]}."
+            f"`generator` is a list of {len(generator)} generators, but {image_tensor.shape[0]} image(s) are encoded. "
+            "A list of generators is only supported with one image per output. Pass a single generator instead."
         )
 
     image_tensor = image_tensor.to(device=device, dtype=dtype)

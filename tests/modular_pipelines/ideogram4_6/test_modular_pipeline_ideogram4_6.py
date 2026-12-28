@@ -289,6 +289,22 @@ class TestIdeogram46ModularPipelineFast(Ideogram46ModularPipelineTesterConfig, M
         assert torch.equal(pipe(**self.get_dummy_inputs(), output="images"), expected)
 
 
+class Ideogram46ImageConditionedModularPipelineTesterConfig(Ideogram46ModularPipelineTesterConfig):
+    params = frozenset(["prompt", "height", "width", "reference_images"])
+    batch_params = frozenset(["prompt", "reference_images"])
+
+    def get_dummy_inputs(self, seed=0):
+        inputs = super().get_dummy_inputs(seed=seed)
+        inputs["reference_images"] = [random_image(48, 32, seed=seed)]
+        return inputs
+
+
+class TestIdeogram46ImageConditionedModularPipelineFast(
+    Ideogram46ImageConditionedModularPipelineTesterConfig, ModularPipelineTesterMixin
+):
+    pass
+
+
 class TestIdeogram46ModularPipelineLoading(Ideogram46ModularPipelineTesterConfig, ModularLoadingTesterMixin):
     pass
 
