@@ -1639,8 +1639,11 @@ class IterativePipelineBlocks(SequentialPipelineBlocks):
         """The loop logic's own inputs (`loop_inputs`); sub-block values are read from the pipeline state."""
         data = {}
         for input_param in self.loop_inputs:
-            value = state.get(input_param.name)
-            if value is None:
+            # same rule as `ModularPipelineBlocks.get_block_state`: a value in the state, None included, wins; the
+            # default is only for an input the state does not hold yet
+            if input_param.name in state.values:
+                value = state.get(input_param.name)
+            else:
                 value = input_param.default
             if input_param.required and value is None:
                 raise ValueError(f"Required input '{input_param.name}' is missing")
@@ -1655,7 +1658,8 @@ class IterativePipelineBlocks(SequentialPipelineBlocks):
             state.set(output_param.name, getattr(block_state, output_param.name), output_param.kwargs_type)
         for input_param in self.loop_inputs:
             value = getattr(block_state, input_param.name)
-            if state.get(input_param.name) is not value:
+            # also record a default the loop filled in, so the blocks after it read the same value
+            if input_param.name not in state.values or state.get(input_param.name) is not value:
                 state.set(input_param.name, value, input_param.kwargs_type)
 
     def __init__(self):
@@ -3432,8 +3436,8 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
         # Make a copy of the input kwargs
         passed_kwargs = kwargs.copy()
 
-        # Add inputs to state, using defaults if not provided in the kwargs or the state
-        # if same input already in the state, will override it if provided in the kwargs
+        # Add inputs to state, same rules as `__call__`: a None default is not prefilled, the first block that reads
+        # the input fills in its own default
         for expected_input_param in self._blocks.inputs:
             name = expected_input_param.name
             default = expected_input_param.default
@@ -3444,7 +3448,7 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
                 kwargs_dict = passed_kwargs.pop(kwargs_type)
                 for k, v in kwargs_dict.items():
                     state.set(k, v, kwargs_type)
-            elif name is not None and name not in state.values:
+            elif name is not None and name not in state.values and default is not None:
                 state.set(name, default, kwargs_type)
 
         # Warn about unexpected inputs
@@ -3453,15 +3457,21 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
 
         # `torch.no_grad()` is held only while blocks run, not while the caller holds an event.
         generator = self._blocks.stream(self, state)
-        while True:
-            with torch.no_grad():
-                try:
-                    event = next(generator)
-                except StopIteration as e:
-                    _, state = e.value
-                    return state
-                except Exception:
-                    error_msg = f"Error in block: ({self._blocks.__class__.__name__}):\n"
-                    logger.error(error_msg)
-                    raise
-            yield event
+        try:
+            while True:
+                with torch.no_grad():
+                    try:
+                        event = next(generator)
+                    except StopIteration as e:
+                        _, state = e.value
+                        return state
+                    except Exception:
+                        error_msg = f"Error in block: ({self._blocks.__class__.__name__}):\n"
+                        logger.error(error_msg)
+                        raise
+                yield event
+        finally:
+            # Same as `__call__`: clear the cache hooks' state when the stream ends, fails, or is closed early.
+            for component in self.components.values():
+                if hasattr(component, "_reset_stateful_cache"):
+                    component._reset_stateful_cache()
