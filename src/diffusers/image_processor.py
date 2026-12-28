@@ -1351,8 +1351,10 @@ class IPAdapterMaskProcessor(VaeImageProcessor):
         o_h = mask.shape[1]
         o_w = mask.shape[2]
         ratio = o_w / o_h
-        mask_h = int(math.sqrt(num_queries / ratio))
-        mask_h = int(mask_h) + int((num_queries % int(mask_h)) != 0)
+        estimated_height = int(math.sqrt(num_queries / ratio))
+        mask_h = max(1, min(estimated_height, num_queries))
+        if num_queries % mask_h:
+            mask_h += 1
         mask_w = num_queries // mask_h
         aspect_ratio_mismatch = mask_h * mask_w != num_queries
 
@@ -1360,7 +1362,10 @@ class IPAdapterMaskProcessor(VaeImageProcessor):
             mask_h, mask_w = spatial_shape
             if mask_h * mask_w != num_queries:
                 raise ValueError("The query grid area must match the number of queries.")
-            aspect_ratio_mismatch = aspect_ratio_mismatch and not -o_w < o_h * mask_w - o_w * mask_h < o_h
+            matches_rounded_grid = -o_w < o_h * mask_w - o_w * mask_h < o_h
+            aspect_ratio_mismatch = not matches_rounded_grid and (
+                aspect_ratio_mismatch or not 1 <= estimated_height <= num_queries
+            )
 
         mask_downsample = F.interpolate(mask.unsqueeze(0), size=(mask_h, mask_w), mode="bicubic").squeeze(0)
 

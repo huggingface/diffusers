@@ -341,7 +341,7 @@ class Transformer2DModelTests(unittest.TestCase):
 
         for processor in (IPAdapterAttnProcessor, IPAdapterAttnProcessor2_0):
             model.transformer_blocks[0].attn2.set_processor(processor(hidden_size=8, cross_attention_dim=8))
-            for height, width, rows in [(528, 512, 17), (1344, 488, 42)]:
+            for height, width, rows in [(528, 512, 17), (1344, 488, 42), (24, 512, 1)]:
                 with self.subTest(processor=processor.__name__, height=height):
                     sample = torch.randn(1, 8, rows, 16)
                     mask = torch.zeros(1, 1, height, width)
