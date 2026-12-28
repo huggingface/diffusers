@@ -14,7 +14,7 @@ jobs:
       issues: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Install dependencies
         run: pip install huggingface_hub
       - name: Get labels from LLM
@@ -23,6 +23,8 @@ jobs:
           HF_TOKEN: ${{ secrets.ISSUE_LABELER_HF_TOKEN }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           LABELS=$(python utils/label_issues.py)
           echo "labels=$LABELS" >> "$GITHUB_OUTPUT"
@@ -33,6 +35,17 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           LABELS: ${{ steps.get-labels.outputs.labels }}
         run: |
-          for label in $(echo "$LABELS" | python -c "import json,sys; print('\n'.join(json.load(sys.stdin)))"); do
+          echo "$LABELS" | python -c "import json,sys; print('\n'.join(json.load(sys.stdin)))" | while IFS= read -r label; do
             gh issue edit "$ISSUE_NUMBER" --add-label "$label"
           done
+          # The labeler decides the type. When it picks one, drop any other type label the issue template applied.
+          OTHER_TYPES=$(echo "$LABELS" | python -c "
+          import json, sys
+          types = ['bug', 'feature-request', 'performance', 'documentation', 'training', 'feedback', 'question']
+          labels = json.load(sys.stdin)
+          if any(t in labels for t in types):
+              print(','.join(t for t in types if t not in labels))
+          ")
+          if [ -n "$OTHER_TYPES" ]; then
+            gh issue edit "$ISSUE_NUMBER" --remove-label "$OTHER_TYPES"
+          fi

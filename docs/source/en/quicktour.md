@@ -32,8 +32,8 @@ Help me get set up with Hugging Face Diffusers for inference.
 
 1. Install Diffusers for my environment with `uv pip install "diffusers[torch]"`.
 2. If I need gated Hub models, help me authenticate to the Hugging Face Hub.
-3. Install Diffusers coding agent skills with `diffusers-cli skills add diffusers-cli`. Pass `--cursor`, `--claude`, or `--codex` if auto-detect fails. Optionally pass `--all` to install every skill in the registry.
-4. Run a first text-to-image with DiffusionPipeline or `diffusers-cli run`, using a small or current Quickstart model and the right `device_map` for my machine.
+3. Install Diffusers coding agent skills with `diffusers skills add diffusers-cli`. Pass `--cursor`, `--claude`, or `--codex` if auto-detect fails. Optionally pass `--all` to install every skill in the registry.
+4. Run a first text-to-image with DiffusionPipeline or `diffusers run`, using a small or current Quickstart model and the right `device_map` for my machine.
 5. Ask what I want next and point me at the matching docs.
 ```
 
@@ -124,7 +124,7 @@ pipeline(prompt).images[0]
 
 ## Quantization and optimizations
 
-Large models often need less memory or more speed. Use [quantization](./quantization/overview) to shrink weights in memory, and [`~ModelMixin.compile_repeated_blocks`] to speed up later generates. For [model offloading](./optimization/memory#model-offloading) and other options, see [Optimize and scale](./stable_diffusion).
+Large models often need less memory or more speed. Use [quantization](./quantization/overview) to shrink weights in memory, and [`~ModelMixin.compile_repeated_blocks`] to speed up later generates. For [model offloading](./optimization/memory#model-offloading) and other options, see [Optimize and scale](./optimization/overview).
 
 To use less memory, load in 4-bit with bitsandbytes.
 
@@ -173,7 +173,7 @@ pipeline(prompt).images[0]
 ## Next steps
 
 - [Inference](./using-diffusers/loading) — pipelines, prompting, and adapters
-- [Optimize and scale](./stable_diffusion) — memory, speed, quantization, and serving
+- [Optimize and scale](./optimization/overview) — memory, speed, quantization, and serving
 - [Modular Diffusers](./modular_diffusers/overview) — composable blocks and custom pipelines
 - [Train and fine-tune](./training/overview) — training scripts and adapters
 - [CLI](./using-diffusers/cli) — generate from the command line

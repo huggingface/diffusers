@@ -19,6 +19,7 @@ One test per contract that would ship broken if regressed. Grouped by command.
 import json
 import os
 import subprocess
+import sys
 import wave
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
@@ -30,6 +31,7 @@ from huggingface_hub.cli._output import OutputFormat, out
 from PIL import Image
 
 from diffusers.commands.custom_blocks import CustomBlocksCommand
+from diffusers.commands.diffusers_cli import deprecated_main
 from diffusers.commands.run import (
     RunCommand,
     _build_task_kwargs,
@@ -49,12 +51,14 @@ from diffusers.commands.schema import SchemaCommand, _parse_docstring_args
 from diffusers.utils.testing_utils import (
     require_accelerator,
     require_kernels_version_greater_or_equal,
+    require_torch,
     require_torch_accelerator,
-    require_torch_gpu,
 )
 
+from ..testing_utils import is_lora
 
-AVAILABLE_COMMANDS = ("env", "fp16_safetensors", "custom_blocks", "run", "schema", "skills")
+
+AVAILABLE_COMMANDS = ("env", "fp16_safetensors", "custom_blocks", "run", "schema", "serve", "skills")
 
 
 class TestRunCommand:
@@ -228,7 +232,7 @@ class TestRunCommand:
         pipeline = _load_pipeline(args)
         assert pipeline.vae.use_slicing is True
 
-    @require_torch_gpu
+    @require_torch
     def test_compile_arg(self):
         args = self._parse_run_argv(["--compile"])
         pipeline = _load_pipeline(args)
@@ -242,9 +246,13 @@ class TestRunCommand:
         assert compiled_blocks
         assert all(m._compiled_call_impl is not None for m in compiled_blocks)
 
-    @require_torch_gpu
+    @require_torch
     # `--attention-backend` only exposes Hub-hosted kernels, all of which need `kernels>=0.12`.
     @require_kernels_version_greater_or_equal("0.12")
+    @pytest.mark.skipif(
+        torch.cuda.is_available() and torch.cuda.get_device_capability() < (8, 0),
+        reason="An SM80 or newer GPU is required for the flash_hub backend.",
+    )
     def test_attention_backend_arg(self):
         from diffusers.models.attention_dispatch import AttentionBackendName
 
@@ -279,6 +287,7 @@ class TestRunCommand:
         assert frame_rel == sorted(f"{v:04d}-frames/{i:04d}.png" for v in range(2) for i in range(4))
         assert all((tmp_path / rel).exists() for rel in frame_rel)
 
+    @is_lora
     def test_lora_spec_passes_weight_name(self):
         # A LoRA repo can ship several weight files (e.g. a ComfyUI variant next to the diffusers
         # one), so `weight_name` has to reach `load_lora_weights` to disambiguate.
@@ -432,9 +441,16 @@ class TestCustomBlocksCommand:
             "class OtherBase:\n    pass\n"
             "class NotABlock(OtherBase):\n    pass\n"
             "class MyBlock(ModularPipelineBlocks):\n    pass\n"
+            # composite blocks are packageable too, and the base may be referenced through its module
+            "class MyBlocks(SequentialPipelineBlocks):\n    pass\n"
+            "class MyAutoBlocks(diffusers.modular_pipelines.AutoPipelineBlocks):\n    pass\n"
         )
         cmd = CustomBlocksCommand()
-        assert cmd._get_class_names(block_py) == [("MyBlock", "ModularPipelineBlocks")]
+        assert cmd._get_class_names(block_py) == [
+            ("MyBlock", "ModularPipelineBlocks"),
+            ("MyBlocks", "SequentialPipelineBlocks"),
+            ("MyAutoBlocks", "AutoPipelineBlocks"),
+        ]
 
         broken = tmp_path / "broken.py"
         broken.write_text("class Broken(:\n    pass\n")
@@ -457,6 +473,25 @@ class TestCustomBlocksCommand:
         assert (tmp_path / "modular_config.json").exists()
         assert (tmp_path / "modular_model_index.json").exists()
 
+    def test_packaging_composite_block(self, tmp_path, monkeypatch):
+        # a `SequentialPipelineBlocks` subclass is the usual thing to publish; it must be selectable by name
+        block_py = tmp_path / "block.py"
+        block_py.write_text(
+            "from diffusers.modular_pipelines import ModularPipelineBlocks, SequentialPipelineBlocks\n"
+            "\n"
+            "class MyStep(ModularPipelineBlocks):\n"
+            "    model_name = 'test'\n"
+            "\n"
+            "class MyBlocks(SequentialPipelineBlocks):\n"
+            "    model_name = 'test'\n"
+            "    block_classes = [MyStep]\n"
+            "    block_names = ['step']\n"
+        )
+        monkeypatch.chdir(tmp_path)
+        CustomBlocksCommand(str(block_py), "MyBlocks").run()
+        config = json.loads((tmp_path / "modular_config.json").read_text())
+        assert config["auto_map"] == {"ModularPipelineBlocks": "block.MyBlocks"}
+
 
 class TestCli:
     def test_toplevel_help_lists_all_commands(self):
@@ -468,3 +503,13 @@ class TestCli:
         assert result.returncode == 0
         for cmd in AVAILABLE_COMMANDS:
             assert cmd in result.stdout
+
+    def test_diffusers_cli_entry_point_deprecation(self, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["diffusers-cli", "--help"])
+        with (
+            pytest.warns(
+                FutureWarning, match=r"`diffusers-cli` is deprecated and will be removed in version 1\.0\.0\."
+            ),
+            pytest.raises(SystemExit),
+        ):
+            deprecated_main()

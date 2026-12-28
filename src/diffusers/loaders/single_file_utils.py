@@ -46,6 +46,7 @@ from ..utils import (
 )
 from ..utils.constants import DIFFUSERS_REQUEST_TIMEOUT
 from ..utils.hub_utils import _get_model_file
+from ..utils.state_dict_utils import _TorchStateDict
 from ..utils.torch_utils import empty_device_cache
 
 
@@ -150,6 +151,11 @@ CHECKPOINT_KEY_NAMES = {
         "net.pos_embedder.dim_spatial_range",
     ],
     "flux2": ["model.diffusion_model.single_stream_modulation.lin.weight", "single_stream_modulation.lin.weight"],
+    "flux3": [
+        "model.diffusion_model.early_stream_modulations.image.lin.weight",
+        "early_stream_modulations.image.lin.weight",
+    ],
+    "flux3-distilled": ["model.diffusion_model.ref_time_in.in_layer.weight", "ref_time_in.in_layer.weight"],
     "chroma": [
         "model.diffusion_model.distilled_guidance_layer.in_proj.bias",
         "distilled_guidance_layer.in_proj.bias",
@@ -161,6 +167,7 @@ CHECKPOINT_KEY_NAMES = {
     ],
     "qwen-image-2.1": ["model.diffusion_model.txt_in.text_norm.weight", "txt_in.text_norm.weight"],
     "krea2": ["model.diffusion_model.txtfusion.projector.weight", "txtfusion.projector.weight"],
+    "ideogram-4.6": ["model.diffusion_model.ref_latent_proj.weight", "ref_latent_proj.weight"],
 }
 
 DIFFUSERS_DEFAULT_PIPELINE_PATHS = {
@@ -211,6 +218,8 @@ DIFFUSERS_DEFAULT_PIPELINE_PATHS = {
     "flux-depth": {"pretrained_model_name_or_path": "black-forest-labs/FLUX.1-Depth-dev"},
     "flux-schnell": {"pretrained_model_name_or_path": "black-forest-labs/FLUX.1-schnell"},
     "flux-2-dev": {"pretrained_model_name_or_path": "black-forest-labs/FLUX.2-dev"},
+    "flux-3-image": {"pretrained_model_name_or_path": "black-forest-labs/flux-3-image-klein-base"},
+    "flux-3-image-distilled": {"pretrained_model_name_or_path": "black-forest-labs/flux-3-image-klein"},
     "chroma": {"pretrained_model_name_or_path": "lodestones/Chroma1-HD"},
     "ltx-video": {"pretrained_model_name_or_path": "diffusers/LTX-Video-0.9.0"},
     "ltx-video-0.9.1": {"pretrained_model_name_or_path": "diffusers/LTX-Video-0.9.1"},
@@ -247,6 +256,7 @@ DIFFUSERS_DEFAULT_PIPELINE_PATHS = {
     "ltx2-dev": {"pretrained_model_name_or_path": "Lightricks/LTX-2"},
     "qwen-image-2.1": {"pretrained_model_name_or_path": "Qwen/Qwen-Image-2.1"},
     "krea2": {"pretrained_model_name_or_path": "krea/Krea-2-Raw"},
+    "ideogram-4.6": {"pretrained_model_name_or_path": "ideogram-ai/Ideogram-4.6-dev"},
     "minimax-h3": {"pretrained_model_name_or_path": "MiniMaxAI/MiniMax-H3"},
 }
 
@@ -498,8 +508,11 @@ def load_single_file_checkpoint(
     checkpoint = load_state_dict(pretrained_model_link_or_path, disable_mmap=disable_mmap)
 
     # some checkpoints contain the model state dict under a "state_dict" key
+    metadata = checkpoint.metadata
     while "state_dict" in checkpoint:
         checkpoint = checkpoint["state_dict"]
+    if not isinstance(checkpoint, _TorchStateDict):
+        checkpoint = _TorchStateDict(checkpoint, metadata=metadata)
 
     return checkpoint
 
@@ -694,6 +707,13 @@ def infer_diffusers_model_type(checkpoint):
     elif any(key in checkpoint for key in CHECKPOINT_KEY_NAMES["flux2"]):
         model_type = "flux-2-dev"
 
+    elif any(key in checkpoint for key in CHECKPOINT_KEY_NAMES["flux3"]):
+        # the step-distilled (flow-map) checkpoint carries a second timestep embedder
+        if any(key in checkpoint for key in CHECKPOINT_KEY_NAMES["flux3-distilled"]):
+            model_type = "flux-3-image-distilled"
+        else:
+            model_type = "flux-3-image"
+
     elif any(key in checkpoint for key in CHECKPOINT_KEY_NAMES["chroma"]):
         model_type = "chroma"
 
@@ -795,6 +815,9 @@ def infer_diffusers_model_type(checkpoint):
 
     elif any(key in checkpoint for key in CHECKPOINT_KEY_NAMES["krea2"]):
         model_type = "krea2"
+
+    elif any(key in checkpoint for key in CHECKPOINT_KEY_NAMES["ideogram-4.6"]):
+        model_type = "ideogram-4.6"
 
     elif CHECKPOINT_KEY_NAMES["wan_vae"] in checkpoint:
         # All Wan models use the same VAE so we can use the same default model repo to fetch the config
@@ -3723,6 +3746,12 @@ def convert_chroma_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
 
 
 def convert_cosmos_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
+    for k in list(checkpoint.keys()):
+        if "llm_adapter" in k:
+            _ = checkpoint.pop(k)
+        else:
+            checkpoint[k.removeprefix("model.diffusion_model.")] = checkpoint.pop(k)
+
     converted_state_dict = {key: checkpoint.pop(key) for key in list(checkpoint.keys())}
 
     def remove_keys_(key: str, state_dict):
@@ -3996,6 +4025,69 @@ def convert_flux2_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
             if special_key not in key:
                 continue
             handler_fn_inplace(key, converted_state_dict)
+
+    return converted_state_dict
+
+
+def convert_flux3_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
+    # inner-module renames shared by the per-mode blocks and the joint single blocks
+    FLUX3_TRANSFORMER_BLOCK_KEY_MAP = {
+        "q_proj.weight": "attn.to_q.weight",
+        "k_proj.weight": "attn.to_k.weight",
+        "v_proj.weight": "attn.to_v.weight",
+        "attn_out.weight": "attn.to_out.0.weight",
+        "norm.query_norm.scale": "attn.norm_q.weight",
+        "norm.key_norm.scale": "attn.norm_k.weight",
+        "mlp_in.weight": "ff.linear_in.weight",
+        "mlp_out.weight": "ff.linear_out.weight",
+    }
+
+    # module-prefix renames
+    FLUX3_TRANSFORMER_PREFIX_MAP = {
+        "emb_in.": "x_embedders.",
+        "txt_in.": "context_embedder.",
+        "content_mode_blocks.": "mode_blocks.",
+        "single_blocks.": "single_transformer_blocks.",
+    }
+
+    # exact-key renames
+    FLUX3_TRANSFORMER_KEYS_RENAME_DICT = {
+        "time_in.in_layer.weight": "timestep_embedder.linear_1.weight",
+        "time_in.out_layer.weight": "timestep_embedder.linear_2.weight",
+        # flow map (step-distilled packages): the embedder of the timestep each step jumps to
+        "ref_time_in.in_layer.weight": "target_timestep_embedder.linear_1.weight",
+        "ref_time_in.out_layer.weight": "target_timestep_embedder.linear_2.weight",
+        "final_layer.image.linear.weight": "proj_out.weight",
+        # original adaLN weights produce [shift, scale]; Flux3AdaLayerNorm expects [scale, shift]
+        "final_layer.image.adaLN_modulation.1.weight": "norm_out.linear.weight",
+    }
+
+    converted_state_dict = {}
+    for key in list(checkpoint.keys()):
+        # training-only REPA projection heads, not part of the inference model
+        if key.startswith("repa_projectors."):
+            checkpoint.pop(key)
+            continue
+
+        value = checkpoint.pop(key)
+        if key in FLUX3_TRANSFORMER_KEYS_RENAME_DICT:
+            if key.endswith("adaLN_modulation.1.weight"):
+                value = swap_scale_shift(value, dim=0)
+            converted_state_dict[FLUX3_TRANSFORMER_KEYS_RENAME_DICT[key]] = value
+            continue
+
+        new_key = key
+        for old_prefix, new_prefix in FLUX3_TRANSFORMER_PREFIX_MAP.items():
+            if new_key.startswith(old_prefix):
+                new_key = new_prefix + new_key[len(old_prefix) :]
+                break
+        new_key = new_key.replace(".lin.weight", ".linear.weight")
+        for old_suffix, new_suffix in FLUX3_TRANSFORMER_BLOCK_KEY_MAP.items():
+            if new_key.endswith(old_suffix):
+                new_key = new_key[: -len(old_suffix)] + new_suffix
+                break
+
+        converted_state_dict[new_key] = value
 
     return converted_state_dict
 
@@ -4386,5 +4478,27 @@ def convert_krea2_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
         if new_key.startswith("transformer_blocks.") and new_key.endswith(".scale_shift_table"):
             value = value.reshape(6, -1)
         converted_state_dict[new_key] = value
+
+    return converted_state_dict
+
+
+def convert_ideogram4_6_transformer_checkpoint_to_diffusers(checkpoint, **kwargs):
+    converted_state_dict = {}
+
+    for key in list(checkpoint.keys()):
+        new_key = key.replace("model.diffusion_model.", "")
+        value = checkpoint.pop(key)
+
+        # Comfy attention backend setting, not a weight
+        if new_key.endswith(".attention.comfy_attention.config"):
+            continue
+
+        if new_key.endswith(".attention.qkv.weight"):
+            to_q, to_k, to_v = value.chunk(3, dim=0)
+            converted_state_dict[new_key.replace(".qkv.", ".to_q.")] = to_q
+            converted_state_dict[new_key.replace(".qkv.", ".to_k.")] = to_k
+            converted_state_dict[new_key.replace(".qkv.", ".to_v.")] = to_v
+        else:
+            converted_state_dict[new_key.replace(".attention.o.", ".attention.to_out.0.")] = value
 
     return converted_state_dict

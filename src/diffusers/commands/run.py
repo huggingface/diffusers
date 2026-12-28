@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`diffusers-cli run` — single agentic entry point.
+"""`diffusers run` — single agentic entry point.
 
 Runs any diffusers pipeline (standard or modular) by forwarding `--pipeline-kwargs` verbatim, saves the output by
 detecting its runtime type, and can submit the same call to an HF Sandbox via `--remote`.
@@ -28,7 +28,7 @@ import sys
 import time
 import uuid
 import wave
-from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter, _SubParsersAction
+from argparse import SUPPRESS, ArgumentParser, Namespace, RawDescriptionHelpFormatter, _SubParsersAction
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -105,15 +105,15 @@ _DEFAULT_REMOTE_DEPS = (
     "imageio-ffmpeg",  # bundles a static ffmpeg; the cv2 fallback needs system libs the slim image lacks
 )
 
-# Base sandbox image — torch + CUDA with `_DEFAULT_REMOTE_DEPS` and `diffusers-cli` baked in, so a
+# Base sandbox image — torch + CUDA with `_DEFAULT_REMOTE_DEPS` and the diffusers CLI baked in, so a
 # cold sandbox boots straight into the run instead of resolving and installing them first. Built
 # nightly from `docker/diffusers-cli-cuda/`. Its cuda12.8 base is the highest cuda12.x tag below
 # the HF Jobs host driver's CUDA 12.9 max.
-_DEFAULT_REMOTE_IMAGE = "diffusers/diffusers-cli-cuda:latest"
+_DEFAULT_REMOTE_IMAGE = "cr.hf.co/diffusers/diffusers-cli-cuda:latest"
 
-# Console-script name invoked inside the sandbox — baked into the default image, installed
-# with the `diffusers` dep on any other one.
-_CONTAINER_CLI_BINARY = "diffusers-cli"
+# Invoked as a module rather than a console script: the sandbox may run a released diffusers that
+# predates the `diffusers` entry point, and the deprecated `diffusers-cli` one warns.
+_CONTAINER_CLI_ARGV = ("python", "-m", "diffusers.commands.diffusers_cli")
 
 # Working directories inside the sandbox: local media from `--pipeline-kwargs` is uploaded
 # under _SANDBOX_INPUTS_DIR, and the sandbox CLI is told to write its outputs under
@@ -149,7 +149,12 @@ REMOTE_KEYS = frozenset(
 
 
 def _add_loading_arguments(parser: ArgumentParser) -> None:
-    parser.add_argument("--model", "-m", required=True, help="Model id on the Hugging Face Hub or local path.")
+    # The model can be passed positionally or with --model. The positional's default is SUPPRESS so that, when it is
+    # left out, it doesn't overwrite --model's value; --model's `None` default keeps `args.model` defined either way.
+    parser.add_argument(
+        "model", nargs="?", default=SUPPRESS, metavar="MODEL", help="Model id on the Hugging Face Hub or local path."
+    )
+    parser.add_argument("--model", "-m", default=None, help="Model id on the Hugging Face Hub or local path.")
     parser.add_argument(
         "--device-map",
         default=None,
@@ -176,6 +181,12 @@ def _add_loading_arguments(parser: ArgumentParser) -> None:
             "`weight_name` picks the weight file when the repo ships more than one."
         ),
     )
+
+
+def _require_model(args: Namespace, task: str) -> None:
+    """Exit when neither the positional model nor --model was passed; argparse can't require one of the two."""
+    if args.model is None:
+        raise SystemExit(f"Pass the model to {task}, e.g. `diffusers {task} black-forest-labs/FLUX.2-klein-4B`.")
 
 
 def _add_optimization_arguments(parser: ArgumentParser) -> None:
@@ -355,11 +366,11 @@ def _resolve_device_map(raw: str | None) -> str | dict:
     `"cuda:1"`, `"cpu"`, `"mps"`). Auto-detects when `raw is None`, pinning to `cuda:$LOCAL_RANK` under torchrun.
     """
     if raw is None:
-        if torch_device == "cuda":
+        if torch_device in ("cuda", "xpu"):
             local_rank = os.environ.get("LOCAL_RANK")
             if local_rank is not None:
-                torch.cuda.set_device(int(local_rank))
-                return f"cuda:{local_rank}"
+                torch.accelerator.set_device_index(int(local_rank))
+                return f"{torch_device}:{local_rank}"
         return torch_device
 
     if raw.strip().startswith("{"):
@@ -435,7 +446,8 @@ def _enable_context_parallel(pipeline: Any) -> None:
     if not torch.distributed.is_initialized():
         # Hybrid backend: ulysses_anything's per-rank size coordination wants Gloo on CPU
         # (avoids H2D/D2H for a tiny int tensor); the main attention all-to-all stays on NCCL.
-        torch.distributed.init_process_group(backend="cpu:gloo,cuda:nccl")
+        device_backend = "xccl" if torch_device == "xpu" else "nccl"
+        torch.distributed.init_process_group(backend=f"cpu:gloo,{torch_device}:{device_backend}")
 
     transformer = getattr(pipeline, "transformer", None)
     if transformer is None or not hasattr(transformer, "enable_parallelism"):
@@ -504,18 +516,15 @@ def _compile_denoiser(pipeline: Any, compile_spec: str) -> None:
             setattr(pipeline, attr, torch.compile(module, **compile_kwargs))
 
 
-def _load_lora(pipeline: Any, args: Namespace) -> None:
-    """Attach one or more LoRA adapters. Each `--lora` value is a JSON dict.
+def _lora_specs(args: Namespace) -> list[tuple[str, str, str | None, float]]:
+    """Parse each `--lora` JSON dict into `(lora_id, adapter_name, weight_name, scale)`.
 
     Per-entry fields: `lora_id` (required), `lora_scale` (optional float, default 1.0), `adapter_name` (optional;
     auto-generated as `lora_<i>` when stacking), `weight_name` (optional; required when the repo ships more than one
-    weight file, e.g. a ComfyUI variant alongside the diffusers one). Multiple `--lora` flags stack via a single
-    `set_adapters(...)` call at the end.
+    weight file, e.g. a ComfyUI variant alongside the diffusers one).
     """
-    if not args.lora:
-        return
     specs = []
-    for raw in args.lora:
+    for raw in args.lora or []:
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError as e:
@@ -523,22 +532,28 @@ def _load_lora(pipeline: Any, args: Namespace) -> None:
         if not isinstance(parsed, dict):
             raise SystemExit(f"--lora must decode to a JSON object; got {type(parsed).__name__}.")
         specs.append(parsed)
-    if not hasattr(pipeline, "load_lora_weights"):
-        raise SystemExit(f"{type(pipeline).__name__} does not support LoRA loading.")
 
-    names: list[str] = []
-    scales: list[float] = []
+    entries = []
     for i, spec in enumerate(specs):
         lora_id = spec.get("lora_id")
         if not lora_id:
             raise SystemExit(f"--lora entry {i} is missing 'lora_id'.")
         adapter_name = spec.get("adapter_name") or (f"lora_{i}" if len(specs) > 1 else "default")
-        pipeline.load_lora_weights(lora_id, adapter_name=adapter_name, weight_name=spec.get("weight_name", None))
-        names.append(adapter_name)
-        scales.append(float(spec.get("lora_scale", 1.0)))
+        entries.append((lora_id, adapter_name, spec.get("weight_name", None), float(spec.get("lora_scale", 1.0))))
+    return entries
 
+
+def _load_lora(pipeline: Any, args: Namespace) -> None:
+    """Attach the `--lora` adapters, stacked via a single `set_adapters(...)` call at the end."""
+    specs = _lora_specs(args)
+    if not specs:
+        return
+    if not hasattr(pipeline, "load_lora_weights"):
+        raise SystemExit(f"{type(pipeline).__name__} does not support LoRA loading.")
+    for lora_id, adapter_name, weight_name, _ in specs:
+        pipeline.load_lora_weights(lora_id, adapter_name=adapter_name, weight_name=weight_name)
     if hasattr(pipeline, "set_adapters"):
-        pipeline.set_adapters(names, adapter_weights=scales)
+        pipeline.set_adapters([spec[1] for spec in specs], adapter_weights=[spec[3] for spec in specs])
 
 
 def _load_pipeline(args: Namespace) -> Any:
@@ -1142,7 +1157,7 @@ def _maybe_submit_remote(args: Namespace, task: str) -> bool:
                 *cli_argv,
             ]
         else:
-            cli_argv = [_CONTAINER_CLI_BINARY, *format_argv, *cli_argv]
+            cli_argv = [*_CONTAINER_CLI_ARGV, *format_argv, *cli_argv]
 
         started = time.perf_counter()
         # Per-invocation env: RUN_ID_ENV must be fresh each run. Sandbox.create-time env is
@@ -1207,27 +1222,27 @@ class RunCommand(BaseDiffusersCLICommand):
     def register_subcommand(subparsers: _SubParsersAction) -> None:
         epilog = (
             "Examples\n"
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
             '      --pipeline-kwargs \'{"prompt": "a cat on the moon"}\'\n'
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
             '      --pipeline-kwargs \'{"prompt": "make the fur grey", "image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png"}\'\n'
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
             '      --pipeline-kwargs \'{"prompt": "a tiny cat"}\' \\\n'
             '      --lora \'{"lora_id": "alvdansen/littletinies", "lora_scale": 0.8}\'\n'
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 \\\n"
             '      --pipeline-kwargs \'{"prompt": "a cat"}\' --remote --flavor a100-large\n'
-            "  $ diffusers-cli run -m black-forest-labs/FLUX.1-dev --dtype bf16 --context-parallel \\\n"
+            "  $ diffusers run -m black-forest-labs/FLUX.1-dev --dtype bf16 --context-parallel \\\n"
             '      --pipeline-kwargs \'{"prompt": "a cat"}\' --remote --flavor 4xa100-large\n'
             "\n"
             "Learn more\n"
-            "  Use `diffusers-cli <command> --help` for more information about a command.\n"
+            "  Use `diffusers <command> --help` for more information about a command.\n"
             "  Read the documentation at https://huggingface.co/docs/diffusers\n"
         )
 
         parser: ArgumentParser = subparsers.add_parser(
             "run",
             help="Run any diffusers pipeline locally or remotely in an HF Sandbox.",
-            usage="\n  diffusers-cli run [options]",
+            usage="\n  diffusers run <model> [options]",
             epilog=epilog,
             formatter_class=RawDescriptionHelpFormatter,
         )
@@ -1293,6 +1308,7 @@ class RunCommand(BaseDiffusersCLICommand):
         self.args = args
 
     def run(self) -> None:
+        _require_model(self.args, self.task)
         _get_or_create_run_id()  # populate RUN_ID_ENV so local output dir + remote bucket prefix agree
 
         call_kwargs = _parse_pipeline_kwargs(self.args.pipeline_kwargs)

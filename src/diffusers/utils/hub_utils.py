@@ -195,6 +195,13 @@ def populate_model_card(model_card: ModelCard, tags: str | list[str] | None = No
         for tag in tags:
             model_card.data.tags.append(tag)
 
+    # Hugging Face Jobs sets `HF_JOB_ID` inside a Job: tag models trained or pushed from a Job.
+    if "HF_JOB_ID" in os.environ:
+        if model_card.data.tags is None:
+            model_card.data.tags = []
+        if "hf_jobs" not in model_card.data.tags:
+            model_card.data.tags.append("hf_jobs")
+
     return model_card
 
 
@@ -361,7 +368,7 @@ def _get_model_file(
                 f" in the cached files and it looks like {pretrained_model_name_or_path} is not the path to a"
                 f" directory containing a file named {weights_name} or"
                 " \nCheckout your internet connection or see how to run the library in"
-                " offline mode at 'https://huggingface.co/docs/diffusers/installation#offline-mode'."
+                " offline mode at 'https://huggingface.co/docs/diffusers/installation#cache'."
             ) from e
         except EnvironmentError as e:
             raise EnvironmentError(

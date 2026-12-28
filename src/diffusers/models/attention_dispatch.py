@@ -36,6 +36,8 @@ from huggingface_hub.constants import HF_HUB_OFFLINE
 from .. import __version__
 from ..utils import (
     get_logger,
+    is_comfy_kitchen_available,
+    is_comfy_kitchen_version,
     is_flash_attn_3_available,
     is_flash_attn_available,
     is_flash_attn_version,
@@ -63,6 +65,8 @@ _REQUIRED_SAGE_VERSION = "2.1.1"
 _REQUIRED_FLEX_VERSION = "2.5.0"
 _REQUIRED_XLA_VERSION = "2.2"
 _REQUIRED_XFORMERS_VERSION = "0.0.29"
+_REQUIRED_COMFY_KITCHEN_VERSION = "0.2.41"
+_REQUIRED_COMFY_KITCHEN_SOL_VERSION = "0.2.44"
 
 logger = get_logger(__name__)  # pylint: disable=invalid-name
 
@@ -73,6 +77,9 @@ _CAN_USE_FLEX_ATTN = is_torch_version(">=", _REQUIRED_FLEX_VERSION)
 _CAN_USE_NPU_ATTN = is_torch_npu_available()
 _CAN_USE_XLA_ATTN = is_torch_xla_available() and is_torch_xla_version(">=", _REQUIRED_XLA_VERSION)
 _CAN_USE_XFORMERS_ATTN = is_xformers_available() and is_xformers_version(">=", _REQUIRED_XFORMERS_VERSION)
+_CAN_USE_COMFY_KITCHEN_ATTN = is_comfy_kitchen_available() and is_comfy_kitchen_version(
+    ">=", _REQUIRED_COMFY_KITCHEN_VERSION
+)
 # torch>=2.9 hands the LSE to the cuDNN kernels with a trailing dim, (B, H, S, 1); before that the
 # forward returns (B, H, S) and the aten backward wrapper adds the trailing dim itself. Module-level
 # constant to avoid Dynamo tracing into the lru_cache-wrapped `is_torch_version` during torch.compile.
@@ -111,6 +118,23 @@ if _CAN_USE_FLASH_ATTN_3:
 else:
     flash_attn_3_func = None
     flash_attn_3_varlen_func = None
+
+if _CAN_USE_COMFY_KITCHEN_ATTN:
+    try:
+        from comfy_kitchen import int8_attention as comfy_kitchen_int8_attention
+        from comfy_kitchen import sol_attn as comfy_kitchen_sol_attn
+    except (ImportError, OSError, RuntimeError) as e:
+        logger.warning(f"comfy_kitchen failed to import: {e}. Falling back to native attention.")
+        _CAN_USE_COMFY_KITCHEN_ATTN = False
+        comfy_kitchen_int8_attention = None
+        comfy_kitchen_sol_attn = None
+else:
+    comfy_kitchen_int8_attention = None
+    comfy_kitchen_sol_attn = None
+
+_CAN_USE_COMFY_KITCHEN_SOL_ATTN = _CAN_USE_COMFY_KITCHEN_ATTN and is_comfy_kitchen_version(
+    ">=", _REQUIRED_COMFY_KITCHEN_SOL_VERSION
+)
 
 if _CAN_USE_SAGE_ATTN:
     try:
@@ -186,26 +210,8 @@ if _CAN_USE_XFORMERS_ATTN:
 else:
     xops = None
 
-# Version guard for PyTorch compatibility - custom_op was added in PyTorch 2.4
-if torch.__version__ >= "2.4.0":
-    _custom_op = torch.library.custom_op
-    _register_fake = torch.library.register_fake
-else:
-
-    def custom_op_no_op(name, fn=None, /, *, mutates_args, device_types=None, schema=None):
-        def wrap(func):
-            return func
-
-        return wrap if fn is None else fn
-
-    def register_fake_no_op(op, fn=None, /, *, lib=None, _stacklevel=1):
-        def wrap(func):
-            return func
-
-        return wrap if fn is None else fn
-
-    _custom_op = custom_op_no_op
-    _register_fake = register_fake_no_op
+_custom_op = torch.library.custom_op
+_register_fake = torch.library.register_fake
 
 
 # TODO(aryan): Add support for the following:
@@ -231,6 +237,8 @@ class AttentionBackendName(str, Enum):
 
     # `aiter` (via the `kernels-community/aiter-flash-attn-ck` Hub kernel)
     AITER_FA2_HUB = "aiter_fa2_hub"
+    # `aiter` SageAttention for gfx1201 (via the `kernels-community/aiter-sage-attention` Hub kernel)
+    AITER_SAGE_HUB = "aiter_sage_hub"
 
     # PyTorch native
     FLEX = "flex"
@@ -257,6 +265,10 @@ class AttentionBackendName(str, Enum):
 
     # `xformers`
     XFORMERS = "xformers"
+
+    # `comfy-kitchen`
+    COMFY_KITCHEN_INT8 = "comfy_kitchen_int8"
+    COMFY_KITCHEN_SOL = "comfy_kitchen_sol"
 
 
 class _AttentionBackendRegistry:
@@ -344,14 +356,14 @@ _HUB_KERNELS_REGISTRY: dict["AttentionBackendName", _HubKernelConfig] = {
         function_attr="flash_attn_func",
         wrapped_forward_attr="flash_attn_interface._wrapped_flash_attn_forward",
         wrapped_backward_attr="flash_attn_interface._wrapped_flash_attn_backward",
-        version=1,
+        version=4,
     ),
     AttentionBackendName.FLASH_VARLEN_HUB: _HubKernelConfig(
         repo_id="kernels-community/flash-attn2",
         function_attr="flash_attn_varlen_func",
         wrapped_forward_attr="flash_attn_interface._wrapped_flash_attn_varlen_forward",
         wrapped_backward_attr="flash_attn_interface._wrapped_flash_attn_varlen_backward",
-        version=1,
+        version=4,
     ),
     AttentionBackendName.SAGE_HUB: _HubKernelConfig(
         repo_id="SageAttention/sage-attention",
@@ -371,6 +383,11 @@ _HUB_KERNELS_REGISTRY: dict["AttentionBackendName", _HubKernelConfig] = {
     AttentionBackendName.AITER_FA2_HUB: _HubKernelConfig(
         repo_id="kernels-community/aiter-flash-attn-ck",
         function_attr="flash_attn_func",
+        version=1,
+    ),
+    AttentionBackendName.AITER_SAGE_HUB: _HubKernelConfig(
+        repo_id="kernels-community/aiter-sage-attention",
+        function_attr="sageattn",
         version=1,
     ),
 }
@@ -418,7 +435,8 @@ def dispatch_attention_fn(
         # variable), or we use a custom backend based on whether user is using the `attention_backend` context manager
         backend_name, backend_fn = _AttentionBackendRegistry.get_active_backend()
     else:
-        backend_name = AttentionBackendName(backend)
+        # Skip the `Enum` call for members: older torch versions cannot always trace it in a full graph.
+        backend_name = backend if isinstance(backend, AttentionBackendName) else AttentionBackendName(backend)
         backend_fn = _AttentionBackendRegistry._backends.get(backend_name)
 
     kwargs = {
@@ -554,6 +572,7 @@ def _check_attention_backend_requirements(backend: AttentionBackendName) -> None
         AttentionBackendName.SAGE_BLACKWELL_HUB,
         AttentionBackendName.FLASH_4_HUB,
         AttentionBackendName.AITER_FA2_HUB,
+        AttentionBackendName.AITER_SAGE_HUB,
     ]:
         if not is_kernels_available():
             raise RuntimeError(
@@ -604,6 +623,18 @@ def _check_attention_backend_requirements(backend: AttentionBackendName) -> None
         if not _CAN_USE_XFORMERS_ATTN:
             raise RuntimeError(
                 f"Xformers Attention backend '{backend.value}' is not usable because of missing package or the version is too old. Please install `xformers>={_REQUIRED_XFORMERS_VERSION}`."
+            )
+
+    elif backend == AttentionBackendName.COMFY_KITCHEN_INT8:
+        if not _CAN_USE_COMFY_KITCHEN_ATTN:
+            raise RuntimeError(
+                f"Comfy Kitchen Attention backend '{backend.value}' is not usable because of missing package or the version is too old. Please install `comfy-kitchen>={_REQUIRED_COMFY_KITCHEN_VERSION}`."
+            )
+
+    elif backend == AttentionBackendName.COMFY_KITCHEN_SOL:
+        if not _CAN_USE_COMFY_KITCHEN_SOL_ATTN:
+            raise RuntimeError(
+                f"Comfy Kitchen Attention backend '{backend.value}' is not usable because of missing package or the version is too old. Please install `comfy-kitchen>={_REQUIRED_COMFY_KITCHEN_SOL_VERSION}`."
             )
 
 
@@ -1203,10 +1234,6 @@ def _flash_attention_forward_op(
     if scale is None:
         scale = query.shape[-1] ** (-0.5)
 
-    # flash-attn only returns LSE if dropout_p > 0. So, we need to workaround.
-    if grad_enabled or (_parallel_config is not None and _parallel_config.context_parallel_config._world_size > 1):
-        dropout_p = dropout_p if dropout_p > 0 else 1e-30
-
     with torch.set_grad_enabled(grad_enabled):
         out, lse, S_dmask, rng_state = _wrapped_flash_attn_forward(
             query,
@@ -1219,7 +1246,7 @@ def _flash_attention_forward_op(
             window_size[1],
             softcap,
             alibi_slopes,
-            return_lse,
+            False,
         )
         lse = lse.permute(0, 2, 1)
 
@@ -1327,9 +1354,6 @@ def _flash_attention_hub_forward_op(
     deterministic = False
     grad_enabled = any(x.requires_grad for x in (query, key, value))
 
-    if grad_enabled or (_parallel_config is not None and _parallel_config.context_parallel_config._world_size > 1):
-        dropout_p = dropout_p if dropout_p > 0 else 1e-30
-
     with torch.set_grad_enabled(grad_enabled):
         out, lse, S_dmask, rng_state = wrapped_forward_fn(
             query,
@@ -1342,7 +1366,7 @@ def _flash_attention_hub_forward_op(
             window_size[1],
             softcap,
             alibi_slopes,
-            return_lse,
+            False,
         )
         lse = lse.permute(0, 2, 1).contiguous()
 
@@ -1452,9 +1476,6 @@ def _flash_varlen_attention_hub_forward_op(
     deterministic = False
     grad_enabled = any(x.requires_grad for x in (query, key, value))
 
-    if grad_enabled or (_parallel_config is not None and _parallel_config.context_parallel_config._world_size > 1):
-        dropout_p = dropout_p if dropout_p > 0 else 1e-30
-
     batch_size, seq_len_q, num_heads, _ = query.shape
     _, seq_len_kv, _, _ = key.shape
 
@@ -1493,7 +1514,7 @@ def _flash_varlen_attention_hub_forward_op(
             window_size[1],
             softcap,
             alibi_slopes,
-            return_lse,
+            False,
         )
 
     out = out_packed.view(batch_size, seq_len_q, *out_packed.shape[1:])
@@ -3614,6 +3635,106 @@ def _aiter_flash_attention(
     return out
 
 
+def _aiter_sage_attention_hub_supported(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: torch.Tensor | None,
+    dropout_p: float,
+    is_causal: bool,
+    enable_gqa: bool,
+    return_lse: bool,
+) -> bool:
+    return (
+        query.shape == key.shape == value.shape
+        and query.shape[-1] == 128
+        and query.dtype == key.dtype == value.dtype == torch.bfloat16
+        and attn_mask is None
+        and dropout_p == 0.0
+        and not is_causal
+        and not enable_gqa
+        and not return_lse
+    )
+
+
+def _aiter_sage_attention_hub_forward_op(
+    ctx: torch.autograd.function.FunctionCtx,
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: torch.Tensor | None = None,
+    dropout_p: float = 0.0,
+    is_causal: bool = False,
+    scale: float | None = None,
+    enable_gqa: bool = False,
+    return_lse: bool = False,
+    _save_ctx: bool = True,
+    _parallel_config: "ParallelConfig" | None = None,
+):
+    if not _aiter_sage_attention_hub_supported(
+        query, key, value, attn_mask, dropout_p, is_causal, enable_gqa, return_lse
+    ):
+        return _native_attention_forward_op(
+            ctx,
+            query,
+            key,
+            value,
+            attn_mask,
+            dropout_p,
+            is_causal,
+            scale,
+            enable_gqa,
+            return_lse,
+            _save_ctx,
+            _parallel_config,
+        )
+    func = _HUB_KERNELS_REGISTRY[AttentionBackendName.AITER_SAGE_HUB].kernel_fn
+    return func(q=query, k=key, v=value, tensor_layout="NHD", is_causal=is_causal, sm_scale=scale)
+
+
+@_AttentionBackendRegistry.register(
+    AttentionBackendName.AITER_SAGE_HUB,
+    # The gfx1201 kernel takes bf16 Q/K/V of equal shape with head dim 128, non-causal and unmasked. Other calls (for
+    # example head-dim-64 VAE attention or cross-attention that follow the active backend) fall back to native SDPA.
+    constraints=[_check_device_cuda, _check_shape],
+    supports_context_parallel=True,
+)
+def _aiter_sage_attention_hub(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: torch.Tensor | None = None,
+    is_causal: bool = False,
+    scale: float | None = None,
+    return_lse: bool = False,
+    _parallel_config: "ParallelConfig" | None = None,
+) -> torch.Tensor:
+    if _parallel_config is None:
+        if not _aiter_sage_attention_hub_supported(query, key, value, attn_mask, 0.0, is_causal, False, return_lse):
+            return _native_attention(query, key, value, attn_mask, 0.0, is_causal, scale, False, return_lse)
+        return _aiter_sage_attention_hub_forward_op(
+            None, query, key, value, attn_mask, 0.0, is_causal, scale, False, return_lse
+        )
+    if _parallel_config.context_parallel_config.ring_degree > 1:
+        raise NotImplementedError(
+            "The AITER_SAGE_HUB backend does not support `ring_degree > 1`, since the kernel does not return the LSE."
+        )
+    return _templated_context_parallel_attention(
+        query,
+        key,
+        value,
+        attn_mask,
+        0.0,
+        is_causal,
+        scale,
+        False,
+        return_lse,
+        forward_op=_aiter_sage_attention_hub_forward_op,
+        backward_op=_sage_attention_backward_op,
+        _parallel_config=_parallel_config,
+    )
+
+
 @_AttentionBackendRegistry.register(
     AttentionBackendName.FLEX,
     constraints=[_check_attn_mask_or_causal, _check_device, _check_shape],
@@ -3732,6 +3853,33 @@ def _prepare_additive_attn_mask(
     return attn_mask
 
 
+# On ROCm, SDPA runs AOTriton kernels whose configs are tuned for contiguous (B, H, S, D) inputs. When K/V reach SDPA as
+# the strided (B, H, S, D) view of a (B, S, H, D) tensor and no longer fit in the on-die cache, the kernel gets several
+# times slower, and copying K/V first is much faster and bit-identical. For small K/V the copy costs more than it saves.
+# Values are the K+V size (bytes) from which copying was measured to be faster; architectures not listed are unchanged.
+_ROCM_SDPA_PACK_KV_MIN_BYTES = {
+    # Radeon PRO W7800 (64 MB Infinity Cache): copying was slower at 54 MiB of K/V and faster from 63.8 MiB up.
+    "gfx1100": 60 * 1024**2,
+}
+
+
+@functools.lru_cache(maxsize=None)
+def _rocm_sdpa_pack_kv_min_bytes(device: torch.device) -> int | None:
+    arch = torch.cuda.get_device_properties(device).gcnArchName.split(":")[0]
+    return _ROCM_SDPA_PACK_KV_MIN_BYTES.get(arch)
+
+
+def _maybe_pack_kv_for_rocm_sdpa(key: torch.Tensor, value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    if torch.version.hip is None or key.device.type != "cuda" or torch.compiler.is_compiling():
+        return key, value
+    min_bytes = _rocm_sdpa_pack_kv_min_bytes(key.device)
+    # Below the threshold K/V still fit in the on-die cache, where reading the strided view is cheap and the copy only
+    # adds time. Architectures without a measured threshold keep the current path.
+    if min_bytes is None or (key.numel() + value.numel()) * key.element_size() < min_bytes:
+        return key, value
+    return key.contiguous(), value.contiguous()
+
+
 @_AttentionBackendRegistry.register(
     AttentionBackendName.NATIVE,
     constraints=[_check_device, _check_shape],
@@ -3766,6 +3914,7 @@ def _native_attention(
 
     if _parallel_config is None:
         query, key, value = (x.permute(0, 2, 1, 3) for x in (query, key, value))
+        key, value = _maybe_pack_kv_for_rocm_sdpa(key, value)
         out = torch.nn.functional.scaled_dot_product_attention(
             query=query,
             key=key,
@@ -4425,3 +4574,54 @@ def _xformers_attention(
         out = out.flatten(2, 3)
 
     return out
+
+
+@_AttentionBackendRegistry.register(
+    AttentionBackendName.COMFY_KITCHEN_INT8,
+    constraints=[_check_device_cuda, _check_shape],
+)
+def _comfy_kitchen_int8_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: torch.Tensor | None = None,
+    dropout_p: float = 0.0,
+    is_causal: bool = False,
+    scale: float | None = None,
+    _parallel_config: "ParallelConfig" | None = None,
+) -> torch.Tensor:
+    if is_causal:
+        raise ValueError("`is_causal` is not supported for Comfy Kitchen INT8 attention")
+    if dropout_p > 0.0:
+        raise ValueError("`dropout_p` is not supported for Comfy Kitchen INT8 attention")
+
+    if attn_mask is not None and attn_mask.ndim == 2 and attn_mask.shape == (query.shape[0], key.shape[1]):
+        attn_mask = attn_mask.unsqueeze(1).unsqueeze(1)
+
+    query, key, value = (x.permute(0, 2, 1, 3) for x in (query, key, value))
+    out = comfy_kitchen_int8_attention(query, key, value, scale=scale, attn_mask=attn_mask)
+    return out.permute(0, 2, 1, 3)
+
+
+@_AttentionBackendRegistry.register(
+    AttentionBackendName.COMFY_KITCHEN_SOL,
+    constraints=[_check_device_cuda, _check_shape],
+)
+def _comfy_kitchen_sol_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: torch.Tensor | None = None,
+    dropout_p: float = 0.0,
+    is_causal: bool = False,
+    scale: float | None = None,
+    _parallel_config: "ParallelConfig" | None = None,
+) -> torch.Tensor:
+    if attn_mask is not None:
+        raise ValueError("`attn_mask` is not supported for Comfy Kitchen Sol attention")
+    if is_causal:
+        raise ValueError("`is_causal` is not supported for Comfy Kitchen Sol attention")
+    if dropout_p > 0.0:
+        raise ValueError("`dropout_p` is not supported for Comfy Kitchen Sol attention")
+
+    return comfy_kitchen_sol_attn(query, key, value, scale=scale)
