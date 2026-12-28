@@ -216,7 +216,6 @@ VIDEO_MANIFEST = {
             },
         }
     },
-    "capabilities": ["sse", "wait"],
 }
 
 
@@ -261,7 +260,6 @@ class TestManifest:
         assert text_to_image["x-diffusers"] == {
             "parameters": {"steps": "num_inference_steps", "num_outputs": "num_images_per_prompt", "seed": "generator"}
         }
-        assert manifest["capabilities"] == ["sse", "wait", "adapters"]
         assert manifest["adapters"] == {"lora": {"targets": ["transformer", "text_encoder"]}}
 
     @pytest.mark.parametrize(
@@ -316,22 +314,48 @@ class TestManifest:
         assert resolved.seed == 7
         assert resolved.task == "text_to_video"
 
-    @pytest.mark.parametrize(
-        "change, message",
-        [
-            # flux2-klein's published manifest declares `guidance_type`, which its pipeline does not take.
-            (
-                {"parameters": {"guidance_type": {"type": "string", "enum": ["distilled"]}}},
-                "declares parameter 'guidance_type' on task 'text_to_video', which FakeVideoPipeline does not take",
-            ),
-        ],
-    )
-    def test_manifest_the_server_cannot_honor_fails_startup(self, change, message):
+    def test_derived_workflow_tasks_keep_the_prompt(self):
+        workflow_map = {"text2image": {"prompt": True}, "image_conditioned": {"image": True, "prompt": True}}
+        manifest = derive_manifest(MODEL_ID, FakePipeline, FAKE_SIGNATURE, ["sse", "wait"], workflow_map=workflow_map)
+        inputs = {name: set(task["inputs"]) for name, task in manifest["tasks"].items()}
+        assert set(inputs) == {"text_to_image", "image_to_image"}, inputs
+        assert all("prompt" in keys for keys in inputs.values()), "`prompt` triggers every workflow, so each takes it"
+        assert "image" not in inputs["text_to_image"], "an input that only triggers another workflow is left out"
+        assert "image" in inputs["image_to_image"], inputs
+
+        resolved = _manifest(manifest=manifest).resolve({"model": MODEL_ID, "inputs": {"prompt": "a cat"}})
+        assert resolved.task == "text_to_image", "a prompt alone should resolve to the text workflow"
+
+    def test_parameter_the_pipeline_does_not_take_is_disabled(self):
         manifest = json.loads(json.dumps(VIDEO_MANIFEST))
-        if "parameters" in change:
-            manifest["tasks"]["text_to_video"]["parameters"].update(change["parameters"])
-        else:
-            manifest.update(change)
+        task = manifest["tasks"]["text_to_video"]
+        task["parameters"]["video_decoder"] = {"type": "string", "enum": ["conv", "diffusion"], "default": "conv"}
+        task["presets"]["quality"] = {"parameters": {"steps": 40, "video_decoder": "diffusion"}}
+        bound = _manifest(manifest=manifest, pipeline_cls=FakeVideoPipeline)
+
+        discovery = json.loads(bound.discovery_document())
+        assert discovery["manifest"] == manifest, "the manifest is served as published"
+        server = discovery["server"]
+        assert server["limits"] == {"text_to_video": {"video_decoder": False}}, server
+        assert server["tasks"] == {"text_to_video": {"presets": ["default", "distilled"]}}, server
+
+        body = {"model": MODEL_ID, "inputs": {"prompt": "a cat"}}
+        resolved = bound.resolve(body)
+        assert "video_decoder" not in resolved.kwargs, "the default of a disabled parameter is not passed"
+        for change, pointer in [
+            ({"parameters": {"video_decoder": "conv"}}, "/parameters/video_decoder"),
+            ({"preset": "quality"}, "/preset"),
+        ]:
+            with pytest.raises(GMSError) as error:
+                bound.resolve({**body, **change})
+            assert (error.value.code, error.value.pointer) == ("invalid_request", pointer), error.value.message
+
+    def test_parameter_mapped_to_a_missing_kwarg_fails_startup(self):
+        manifest = json.loads(json.dumps(VIDEO_MANIFEST))
+        task = manifest["tasks"]["text_to_video"]
+        task["parameters"]["video_decoder"] = {"type": "string"}
+        task["x-diffusers"] = {"parameters": {"video_decoder": "decoder"}}
+        message = "maps parameter 'video_decoder' on task 'text_to_video' to 'decoder' under `x-diffusers`"
         with pytest.raises(SystemExit, match=re.escape(message)):
             _manifest(manifest=manifest, pipeline_cls=FakeVideoPipeline)
 
@@ -482,7 +506,7 @@ class TestServeApp:
         discovery = response.json()
         assert discovery["spec"] == "gms/0.1"
         assert discovery["manifest"] == manifest
-        assert "server" not in discovery, "the manifest describes the server, so nothing is added to it"
+        assert discovery["server"] == {"capabilities": ["sse", "wait", "adapters"]}, discovery["server"]
         assert client.get("/v1/models").json() == {
             "data": [
                 {

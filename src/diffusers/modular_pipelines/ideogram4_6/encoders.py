@@ -26,9 +26,6 @@ from ..modular_pipeline_utils import ComponentSpec, ConfigSpec, InputParam, Outp
 from .modular_pipeline import Ideogram46ModularPipeline
 
 
-if is_transformers_version("<", "5.18.0"):
-    raise ImportError("Ideogram 4.6 needs `transformers>=5.18.0` for the `tie_last_hidden_states` config flag.")
-
 if is_peft_available():
     from peft.tuners.tuners_utils import BaseTunerLayer
 
@@ -74,6 +71,9 @@ def _encode_prompts(
 ) -> tuple[torch.Tensor, list[int]]:
     """Encode chat-formatted prompts into per-token text features (left-padded to the longest prompt, padding zeroed)
     and their real token counts. Raises if a prompt has more than `max_sequence_length` tokens."""
+    if is_transformers_version("<", "5.18.0"):
+        raise ImportError("Ideogram 4.6 needs `transformers>=5.18.0` for the `tie_last_hidden_states` config flag.")
+
     if is_peft_available() and any(
         isinstance(module, BaseTunerLayer) and not module.disable_adapters for module in text_encoder.modules()
     ):

@@ -44,11 +44,6 @@ from .pipeline_output import Ideogram46PipelineOutput
 from .snapback import postprocess_with_snapback
 
 
-if is_transformers_version("<", "5.18.0"):
-    raise ImportError(
-        "`Ideogram46Pipeline` requires `transformers>=5.18.0` for the `tie_last_hidden_states` config flag."
-    )
-
 if is_peft_available():
     from peft.tuners.tuners_utils import BaseTunerLayer
 
@@ -264,6 +259,11 @@ class Ideogram46Pipeline(DiffusionPipeline, Ideogram46LoraLoaderMixin):
         alpha: float = 0.25,
         max_sequence_length: int = 2048,
     ) -> None:
+        if is_transformers_version("<", "5.18.0"):
+            raise ImportError(
+                "`Ideogram46Pipeline` requires `transformers>=5.18.0` for the `tie_last_hidden_states` config flag."
+            )
+
         super().__init__()
 
         self.register_modules(

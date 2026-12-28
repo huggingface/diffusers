@@ -24,19 +24,19 @@ description: >
 
 Most agentic work goes through `run`. Read the matching reference file before constructing a command:
 
-- **[`run.md`](run.md)** — full reference for `diffusers-cli run`. Covers `--pipeline-kwargs`
+- **[`run.md`](run.md)** — full reference for `diffusers run`. Covers `--pipeline-kwargs`
   semantics and the shell-quoting gotcha, LoRA via `--lora`, optimization flags (`--dtype`, `--cpu-offload`,
   `--attention-backend`, `--vae-tiling/slicing`), output handling and `--push-to` bucket uploads, the full
   `--remote` HF Jobs flow (image, container command, log streaming, timing payload, artifact download), and
   context parallel (`--context-parallel`) for both local-torchrun and `--remote` paths.
 
-The other commands are small enough that `diffusers-cli <command> --help` is the canonical reference:
+The other commands are small enough that `diffusers <command> --help` is the canonical reference:
 
 ```bash
-diffusers-cli schema --help
-diffusers-cli serve --help
-diffusers-cli custom_blocks --help
-diffusers-cli env --help
+diffusers schema --help
+diffusers serve --help
+diffusers custom_blocks --help
+diffusers env --help
 ```
 
 ## When NOT to use this skill
@@ -48,9 +48,9 @@ diffusers-cli env --help
 
 ## Verifying the CLI is installed
 
-The console entry point is registered in `pyproject.toml` (`diffusers-cli =
-"diffusers.commands.diffusers_cli:main"`). If `diffusers-cli` is not on PATH after `pip install -e .`, reinstall
-with `pip install -e . --force-reinstall --no-deps` and check `which diffusers-cli`. If the installed binary is
+The console entry point is registered in `setup.py` (`diffusers =
+diffusers.commands.diffusers_cli:main`). If `diffusers` is not on PATH after `pip install -e .`, reinstall
+with `pip install -e . --force-reinstall --no-deps` and check `which diffusers`. If the installed binary is
 missing recent features (e.g. you see `unrecognized arguments: --lora`), reinstall.
 
 ## Output formats

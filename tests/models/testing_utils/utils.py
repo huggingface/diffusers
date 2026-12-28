@@ -13,6 +13,8 @@ _BF16_REQUIRED_BACKENDS = {
     # fp16/bf16 inputs and rejects the fp32 the test models default to.
     AttentionBackendName.SAGE_HUB,
     AttentionBackendName.SAGE_BLACKWELL_HUB,
+    # Sol-Attn's CUDA kernel takes fp32 on SM75 and SM80 only.
+    AttentionBackendName.COMFY_KITCHEN_SOL,
 }
 
 

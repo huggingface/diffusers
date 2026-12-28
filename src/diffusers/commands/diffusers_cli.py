@@ -17,6 +17,7 @@ from argparse import ArgumentParser
 
 from huggingface_hub.cli._output import OutputFormat, out
 
+from ..utils import deprecate
 from .custom_blocks import CustomBlocksCommand
 from .env import EnvironmentCommand
 from .fp16_safetensors import FP16SafetensorsCommand
@@ -28,8 +29,8 @@ from .skills import SkillsCommand
 
 def main():
     parser = ArgumentParser(
-        prog="diffusers-cli",
-        usage="\n  diffusers-cli [--format <fmt>] <command> [options]",
+        prog="diffusers",
+        usage="\n  diffusers [--format <fmt>] <command> [options]",
     )
     parser._optionals.title = "Options"
     parser.add_argument(
@@ -65,6 +66,11 @@ def main():
     # Run
     service = args.func(args)
     service.run()
+
+
+def deprecated_main():
+    deprecate("diffusers-cli", "1.0.0", "Use `diffusers` instead, e.g. `diffusers env`.")
+    main()
 
 
 if __name__ == "__main__":

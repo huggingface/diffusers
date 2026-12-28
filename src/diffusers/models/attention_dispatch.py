@@ -66,6 +66,7 @@ _REQUIRED_FLEX_VERSION = "2.5.0"
 _REQUIRED_XLA_VERSION = "2.2"
 _REQUIRED_XFORMERS_VERSION = "0.0.29"
 _REQUIRED_COMFY_KITCHEN_VERSION = "0.2.41"
+_REQUIRED_COMFY_KITCHEN_SOL_VERSION = "0.2.44"
 
 logger = get_logger(__name__)  # pylint: disable=invalid-name
 
@@ -121,12 +122,19 @@ else:
 if _CAN_USE_COMFY_KITCHEN_ATTN:
     try:
         from comfy_kitchen import int8_attention as comfy_kitchen_int8_attention
+        from comfy_kitchen import sol_attn as comfy_kitchen_sol_attn
     except (ImportError, OSError, RuntimeError) as e:
         logger.warning(f"comfy_kitchen failed to import: {e}. Falling back to native attention.")
         _CAN_USE_COMFY_KITCHEN_ATTN = False
         comfy_kitchen_int8_attention = None
+        comfy_kitchen_sol_attn = None
 else:
     comfy_kitchen_int8_attention = None
+    comfy_kitchen_sol_attn = None
+
+_CAN_USE_COMFY_KITCHEN_SOL_ATTN = _CAN_USE_COMFY_KITCHEN_ATTN and is_comfy_kitchen_version(
+    ">=", _REQUIRED_COMFY_KITCHEN_SOL_VERSION
+)
 
 if _CAN_USE_SAGE_ATTN:
     try:
@@ -260,6 +268,7 @@ class AttentionBackendName(str, Enum):
 
     # `comfy-kitchen`
     COMFY_KITCHEN_INT8 = "comfy_kitchen_int8"
+    COMFY_KITCHEN_SOL = "comfy_kitchen_sol"
 
 
 class _AttentionBackendRegistry:
@@ -620,6 +629,12 @@ def _check_attention_backend_requirements(backend: AttentionBackendName) -> None
         if not _CAN_USE_COMFY_KITCHEN_ATTN:
             raise RuntimeError(
                 f"Comfy Kitchen Attention backend '{backend.value}' is not usable because of missing package or the version is too old. Please install `comfy-kitchen>={_REQUIRED_COMFY_KITCHEN_VERSION}`."
+            )
+
+    elif backend == AttentionBackendName.COMFY_KITCHEN_SOL:
+        if not _CAN_USE_COMFY_KITCHEN_SOL_ATTN:
+            raise RuntimeError(
+                f"Comfy Kitchen Attention backend '{backend.value}' is not usable because of missing package or the version is too old. Please install `comfy-kitchen>={_REQUIRED_COMFY_KITCHEN_SOL_VERSION}`."
             )
 
 
@@ -4586,3 +4601,27 @@ def _comfy_kitchen_int8_attention(
     query, key, value = (x.permute(0, 2, 1, 3) for x in (query, key, value))
     out = comfy_kitchen_int8_attention(query, key, value, scale=scale, attn_mask=attn_mask)
     return out.permute(0, 2, 1, 3)
+
+
+@_AttentionBackendRegistry.register(
+    AttentionBackendName.COMFY_KITCHEN_SOL,
+    constraints=[_check_device_cuda, _check_shape],
+)
+def _comfy_kitchen_sol_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: torch.Tensor | None = None,
+    dropout_p: float = 0.0,
+    is_causal: bool = False,
+    scale: float | None = None,
+    _parallel_config: "ParallelConfig" | None = None,
+) -> torch.Tensor:
+    if attn_mask is not None:
+        raise ValueError("`attn_mask` is not supported for Comfy Kitchen Sol attention")
+    if is_causal:
+        raise ValueError("`is_causal` is not supported for Comfy Kitchen Sol attention")
+    if dropout_p > 0.0:
+        raise ValueError("`dropout_p` is not supported for Comfy Kitchen Sol attention")
+
+    return comfy_kitchen_sol_attn(query, key, value, scale=scale)

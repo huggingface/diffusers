@@ -296,8 +296,8 @@ setup(
     extras_require=extras,
     entry_points={
         "console_scripts": [
-            "diffusers-cli=diffusers.commands.diffusers_cli:main",
             "diffusers=diffusers.commands.diffusers_cli:main",
+            "diffusers-cli=diffusers.commands.diffusers_cli:deprecated_main",
         ]
     },
     classifiers=[

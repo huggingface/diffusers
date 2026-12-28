@@ -427,12 +427,15 @@ class TestTorchDeviceBackend:
             backend.mem_get_info()
         assert backend.Stream is torch.cpu.Stream, "undefined attributes forward to the backend module"
         backend.synchronize()
-        with pytest.raises(AttributeError, match="Stream"):
-            TorchDeviceBackend("mps").Stream()
         with CaptureLogger(torch_utils.logger) as cl:
             backend.reset_peak_memory_stats()
             assert backend.max_memory_allocated() == 0, "cpu keeps no memory statistics"
         assert "no memory statistics" in cl.out, f"no-op memory calls should warn, got: {cl.out}"
+
+    @pytest.mark.skipif(hasattr(torch.mps, "Stream"), reason="This PyTorch build exposes MPS streams.")
+    def test_missing_mps_stream_error_names_the_backend(self):
+        with pytest.raises(AttributeError, match=r"torch\.mps.*Stream"):
+            TorchDeviceBackend("mps").Stream()
 
     def test_memory_statistics_on_the_host_accelerator(self):
         if get_device() == "cpu":

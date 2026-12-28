@@ -55,14 +55,17 @@ image = pipe(
 
 ## Validated formats
 
-The quantizer reads each layer's uint8 JSON `comfy_quant` marker and bundles the packed weight with its scales and other sidecar tensors before checkpoint conversion.
+The quantizer reads each layer's uint8 JSON `comfy_quant` marker, or the `_quantization_metadata` entry in the safetensors header, and bundles the packed weight with its scales and other sidecar tensors before checkpoint conversion.
 
 
 | Marker `format` | Stored weights | Associated tensors |
 | --- | --- | --- |
 | `float8_e4m3fn`, `float8_e5m2` | FP8 | Weight scale, optional activation scale |
 | `int8_tensorwise` | INT8 | Scalar or row scales, optional ConvRot metadata |
+| `nvfp4` | Packed FP4 | FP8 block scales and a tensor scale |
 | `mxfp8` | FP8 | E8M0 block scales |
+| `awq_w4a16` | Packed INT4 | Group scales and zero points |
+| `svdquant_w4a4` | Packed INT4 | Group scales, low-rank projections and smoothing factors |
 | `convrot_w4a4` | Packed INT4 | Row scales and rotation metadata |
 | `asym_w4a8_int8`, `w6a8_int8` | Packed INT4 or INT6 | Group and channel scales, optional codebook and correction |
 

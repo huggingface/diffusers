@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`diffusers-cli serve` — serve a pipeline over HTTP with the Generative Media Spec (GMS) API.
+"""`diffusers serve` — serve a pipeline over HTTP with the Generative Media Spec (GMS) API.
 
 Generations run on background workers, one per pipeline copy: a request returns immediately with a queued generation
 that clients poll or follow over server-sent events.
@@ -134,21 +134,21 @@ class ServeCommand(BaseDiffusersCLICommand):
     def register_subcommand(subparsers: _SubParsersAction) -> None:
         epilog = (
             "Examples\n"
-            "  $ diffusers-cli serve black-forest-labs/FLUX.1-dev\n"
-            "  $ diffusers-cli serve black-forest-labs/FLUX.1-dev --compile --port 9000\n"
+            "  $ diffusers serve black-forest-labs/FLUX.1-dev\n"
+            "  $ diffusers serve black-forest-labs/FLUX.1-dev --compile --port 9000\n"
             "\n"
             "  $ curl localhost:8000/v1/generations -H 'Prefer: wait=120' \\\n"
             '      -d \'{"model": "black-forest-labs/FLUX.1-dev", "inputs": {"prompt": "a cat on the moon"}}\'\n'
             "\n"
             "Learn more\n"
-            "  Use `diffusers-cli <command> --help` for more information about a command.\n"
+            "  Use `diffusers <command> --help` for more information about a command.\n"
             "  Read the documentation at https://huggingface.co/docs/diffusers\n"
         )
 
         parser: ArgumentParser = subparsers.add_parser(
             "serve",
             help="Serve a diffusers pipeline over HTTP with the Generative Media Spec API.",
-            usage="\n  diffusers-cli serve <model> [options]",
+            usage="\n  diffusers serve <model> [options]",
             epilog=epilog,
             formatter_class=RawDescriptionHelpFormatter,
         )
@@ -297,11 +297,14 @@ class ServeCommand(BaseDiffusersCLICommand):
                 raise SystemExit(f"{flag} must not be negative, got {value}.")
         if args.log_level is not None:
             logging.set_verbosity(logging.get_log_levels_dict()[args.log_level])
+        logger.warning(
+            "`diffusers serve` is experimental. Its options and behavior may change without a deprecation cycle."
+        )
 
         # TODO(DN6): support --context-parallel once the encoders and the VAE decode are not repeated on every rank.
         if args.context_parallel:
             raise SystemExit(
-                "--context-parallel is not supported by `diffusers-cli serve` yet. Use --data-parallel N to serve "
+                "--context-parallel is not supported by `diffusers serve` yet. Use --data-parallel N to serve "
                 "on multiple GPUs."
             )
         if args.data_parallel < 1:
@@ -330,7 +333,7 @@ class ServeCommand(BaseDiffusersCLICommand):
             import uvicorn
         except ImportError as e:
             raise SystemExit(
-                '`diffusers-cli serve` requires FastAPI and uvicorn. Install them with: pip install "diffusers[serve]"'
+                '`diffusers serve` requires FastAPI and uvicorn. Install them with: pip install "diffusers[serve]"'
             ) from e
 
         from .app import create_app
