@@ -1122,18 +1122,19 @@ def normalize_condition(inputs: list[InputParam], name: str, value: Any) -> list
     """Check the value of a condition against its declaration and return it as a list of items.
 
     `inputs` are the declared inputs of the block (`self.inputs`), and `name` must be one of them that declares a
-    `condition_type`. One item is what one prompt gets from the condition: a single value, or a list of values when
-    the input declares `condition_multiple`.
+    `condition_type`. One item is what one prompt gets from the condition: a single value, or a list of values when the
+    input declares `condition_multiple`.
 
-        without `condition_multiple`:   a -> [a]        [a, b] -> [a, b]
-        with `condition_multiple`:      a -> [[a]]      [a, b] -> [[a, b]]      [[a, b], [c]] -> [[a, b], [c]]
+    ```
+    without `condition_multiple`:   a -> [a]        [a, b] -> [a, b]
+    with `condition_multiple`:      a -> [[a]]      [a, b] -> [[a, b]]      [[a, b], [c]] -> [[a, b], [c]]
+    ```
 
-    A tensor or array maps to exactly one form by its number of dimensions. For an image or mask, 2D or 3D is
-    one image and 4D is a list of images. For a video, 4D is one video and 5D is a list of videos. Any other
-    number of dimensions is an error.
+    A tensor or array maps to exactly one form by its number of dimensions. For an image or mask, 2D or 3D is one image
+    and 4D is a list of images. For a video, 4D is one video and 5D is a list of videos. Any other number of dimensions
+    is an error.
 
-    The result has 1 item (shared by all prompts) or one item per prompt.
-    Returns None when `value` is None.
+    The result has 1 item (shared by all prompts) or one item per prompt. Returns None when `value` is None.
     """
     # get the declation for the input
     input_param = next((param for param in inputs if param.name == name), None)
