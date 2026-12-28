@@ -19,9 +19,46 @@ import torch
 from diffusers import FlowMatchEulerDiscreteScheduler, FlowMatchHeunDiscreteScheduler
 from diffusers.schedulers.scheduling_flow_match_heun_discrete import FlowMatchHeunDiscreteSchedulerOutput
 
+from ..testing_utils import require_accelerator, torch_device
+
 
 class FlowMatchHeunDiscreteSchedulerTest(unittest.TestCase):
     scheduler_class = FlowMatchHeunDiscreteScheduler
+
+    @require_accelerator
+    def test_scale_noise_accelerator_cpu_sigmas_noncontiguous_video(self):
+        shape = (2, 4, 3, 4, 5)
+        sample = torch.linspace(-1.0, 1.0, 480, device=torch_device).reshape(shape).transpose(-1, -2)
+        noise = torch.linspace(0.75, -0.5, 480, device=torch_device).reshape(shape).transpose(-1, -2)
+        self.assertFalse(sample.is_contiguous())
+        self.assertFalse(noise.is_contiguous())
+
+        for after_step in (False, True):
+            with self.subTest(after_step=after_step):
+                schedulers = [self.scheduler_class(shift=3.0) for _ in range(3)]
+                for scheduler, latents in zip(schedulers, (sample, sample[:1], sample[1:])):
+                    scheduler.set_timesteps(8)
+                    if after_step:
+                        scheduler.set_begin_index(2)
+                        scheduler.step(torch.zeros_like(latents), scheduler.timesteps[2], latents)
+                    self.assertEqual(scheduler.sigmas.device.type, "cpu")
+                    self.assertEqual(scheduler.step_index, 3 if after_step else None)
+
+                scheduler, *references = schedulers
+                timesteps = scheduler.timesteps[[0, 6]]
+                actual = scheduler.scale_noise(sample, timesteps, noise)
+                expected = torch.cat(
+                    [
+                        reference.scale_noise(sample[i : i + 1], timesteps[i : i + 1], noise[i : i + 1])
+                        for i, reference in enumerate(references)
+                    ]
+                )
+                torch.testing.assert_close(actual, expected)
+                self.assertEqual(actual.device, sample.device)
+                self.assertEqual(actual.dtype, sample.dtype)
+                for scheduler in schedulers:
+                    self.assertEqual(scheduler.step_index, 3 if after_step else None)
+                    self.assertEqual(scheduler.sigmas.device.type, "cpu")
 
     def test_scale_noise_batched_timesteps(self):
         scheduler = self.scheduler_class()
