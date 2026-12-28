@@ -26,7 +26,7 @@ from ...models.transformers.transformer_ideogram4_6 import (
     Ideogram46Transformer2DModel,
 )
 from ...schedulers import FlowMatchEulerDiscreteScheduler
-from ...utils import logging
+from ...utils import deprecate, logging
 from ...utils.torch_utils import randn_tensor
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
 from ..modular_pipeline_utils import (
@@ -849,13 +849,17 @@ class Ideogram46ImageConditionedPrepareAdditionalInputsStep(ModularPipelineBlock
         text_features = block_state.text_features
         batch_size = block_state.batch_size * block_state.num_images_per_prompt
 
-        # A list of lists of tensors: one list shared by all prompts, or one list per prompt.
+        # A flat list of tensors, e.g. [(1, C, H, W), (1, C, H, W)], is the deprecated form: it is read as one list.
         latent_lists = block_state.reference_latents
-        if not all(isinstance(latents, list) for latents in latent_lists):
-            raise ValueError(
-                "`reference_latents` must be a list of lists of tensors: one list shared by all prompts, e.g. "
-                "`[[latents_a, latents_b]]`, or one list per prompt."
+        if all(isinstance(latents, torch.Tensor) for latents in latent_lists):
+            deprecate(
+                "flat list of reference_latents",
+                "0.46.0",
+                "Passing `reference_latents` as a flat list of tensors is deprecated and will be removed in version "
+                "0.46.0. Pass a list of lists instead, e.g. `[reference_latents]` for a list shared by all prompts.",
+                standard_warn=False,
             )
+            latent_lists = [latent_lists]
 
         # Pack each reference's latent grid into tokens; its token grid follows from the latent's shape.
         reference_patch_size = components.reference_patch_size
