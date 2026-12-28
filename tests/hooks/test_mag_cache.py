@@ -28,11 +28,14 @@ logger = logging.get_logger(__name__)
 class DummyBlock(torch.nn.Module):
     def __init__(self):
         super().__init__()
+        # Child module used to observe whether the block body actually ran (hooks replace `forward`,
+        # so a forward hook on the block itself would fire even when the block is skipped).
+        self.proj = torch.nn.Identity()
 
     def forward(self, hidden_states, encoder_hidden_states=None, **kwargs):
         # Output is double input
         # This ensures Residual = 2*Input - Input = Input
-        return hidden_states * 2.0
+        return self.proj(hidden_states) * 2.0
 
 
 class DummyTransformer(ModelMixin):
@@ -49,10 +52,11 @@ class DummyTransformer(ModelMixin):
 class TupleOutputBlock(torch.nn.Module):
     def __init__(self):
         super().__init__()
+        self.proj = torch.nn.Identity()
 
     def forward(self, hidden_states, encoder_hidden_states=None, **kwargs):
         # Returns a tuple
-        return hidden_states * 2.0, encoder_hidden_states
+        return self.proj(hidden_states) * 2.0, encoder_hidden_states
 
 
 class TupleTransformer(ModelMixin):
@@ -244,3 +248,118 @@ def test_mag_cache_calibration():
     # Let's ensure list is empty after reset (end of step 1)
     ratios_after = _get_calibration_data(model)
     assert ratios_after == []
+
+
+class SingleBlockDummyTransformer(ModelMixin):
+    def __init__(self):
+        super().__init__()
+        self.transformer_blocks = torch.nn.ModuleList([DummyBlock()])
+
+    def forward(self, hidden_states, encoder_hidden_states=None):
+        for block in self.transformer_blocks:
+            hidden_states = block(hidden_states, encoder_hidden_states=encoder_hidden_states)
+        return hidden_states
+
+
+def _get_mag_cache_state(model):
+    for module in model.modules():
+        if hasattr(module, "_diffusers_hook"):
+            hook = module._diffusers_hook.get_hook("mag_cache_block_hook")
+            if hook:
+                return hook.state_manager.get_state()
+    return None
+
+
+def _run_and_record(model, num_calls, forward_kwargs):
+    """Run the model `num_calls` times and record, per call, whether the block was computed and the step index."""
+    block_calls = []
+    handle = model.transformer_blocks[0].proj.register_forward_hook(lambda *args: block_calls.append(True))
+    decisions, step_indices, outputs = [], [], []
+    try:
+        for _ in range(num_calls):
+            before = len(block_calls)
+            outputs.append(model(**forward_kwargs))
+            decisions.append(len(block_calls) > before)
+            step_indices.append(_get_mag_cache_state(model).step_index)
+    finally:
+        handle.remove()
+    return decisions, step_indices, outputs
+
+
+def _single_block_config():
+    # Ratio 2.0 at step 2 exceeds the default threshold and must force a refresh.
+    return MagCacheConfig(
+        num_inference_steps=4,
+        retention_ratio=0.0,
+        mag_ratios=[1.0, 1.0, 2.0, 1.0],
+    )
+
+
+def test_mag_cache_single_block_advances_step_on_cache_hit():
+    """On single-block models the head hook wraps the tail hook, so a cache hit must still advance the step."""
+    model = SingleBlockDummyTransformer()
+    apply_mag_cache(model, _single_block_config())
+    _set_context(model, "test_context")
+
+    decisions, step_indices, outputs = _run_and_record(model, 4, {"hidden_states": torch.tensor([[[10.0]]])})
+
+    assert decisions == [True, False, True, False], f"Unexpected compute decisions: {decisions}"
+    assert step_indices == [1, 2, 3, 0], f"Step counter did not advance correctly: {step_indices}"
+    # Each block doubles its input, so the residual is the input and a cache hit returns input + residual.
+    for output in outputs:
+        assert torch.allclose(output, torch.tensor([[[20.0]]]))
+
+
+def test_mag_cache_single_block_tuple_output_advances_step_on_cache_hit():
+    """Same as above for blocks that return (hidden_states, encoder_hidden_states)."""
+    model = TupleTransformer()
+    apply_mag_cache(model, _single_block_config())
+    _set_context(model, "test_context")
+
+    decisions, step_indices, outputs = _run_and_record(
+        model,
+        4,
+        {"hidden_states": torch.tensor([[[10.0]]]), "encoder_hidden_states": torch.tensor([[[1.0]]])},
+    )
+
+    assert decisions == [True, False, True, False], f"Unexpected compute decisions: {decisions}"
+    assert step_indices == [1, 2, 3, 0], f"Step counter did not advance correctly: {step_indices}"
+    for hidden_states, encoder_hidden_states in outputs:
+        assert torch.allclose(hidden_states, torch.tensor([[[20.0]]]))
+        assert torch.allclose(encoder_hidden_states, torch.tensor([[[1.0]]]))
+
+
+def test_mag_cache_single_block_separate_contexts():
+    """Conditional and unconditional passes keep independent step counters on single-block models."""
+    model = SingleBlockDummyTransformer()
+    apply_mag_cache(model, _single_block_config())
+
+    block_calls = []
+    handle = model.transformer_blocks[0].proj.register_forward_hook(lambda *args: block_calls.append(True))
+    decisions = {"cond": [], "uncond": []}
+    try:
+        for _ in range(4):
+            for context in ("cond", "uncond"):
+                _set_context(model, context)
+                before = len(block_calls)
+                model(torch.tensor([[[10.0]]]))
+                decisions[context].append(len(block_calls) > before)
+    finally:
+        handle.remove()
+
+    assert decisions["cond"] == [True, False, True, False], f"Unexpected cond decisions: {decisions['cond']}"
+    assert decisions["uncond"] == [True, False, True, False], f"Unexpected uncond decisions: {decisions['uncond']}"
+
+
+def test_mag_cache_multi_block_advances_step_on_cache_hit():
+    """Multi-block models already advance the step in the tail hook; make sure that stays the case."""
+    model = DummyTransformer()
+    apply_mag_cache(model, _single_block_config())
+    _set_context(model, "test_context")
+
+    decisions, step_indices, outputs = _run_and_record(model, 4, {"hidden_states": torch.tensor([[[10.0]]])})
+
+    assert decisions == [True, False, True, False], f"Unexpected compute decisions: {decisions}"
+    assert step_indices == [1, 2, 3, 0], f"Step counter did not advance correctly: {step_indices}"
+    for output in outputs:
+        assert torch.allclose(output, torch.tensor([[[40.0]]]))
