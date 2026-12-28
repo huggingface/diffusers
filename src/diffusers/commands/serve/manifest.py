@@ -14,9 +14,9 @@
 
 """Generative Media Spec (GMS) manifests.
 
-A manifest describes the model: its tasks with their inputs and parameters. It is loaded from a published `gms.json`
-or derived from the pipeline signature, checked against the pipeline at startup, served for discovery next to the
-server's capabilities, and used to validate each request and map it to the pipeline call.
+A manifest describes the model: its tasks with their inputs and parameters. It is loaded from a published `gms.json` or
+derived from the pipeline signature, checked against the pipeline at startup, served for discovery next to the server's
+capabilities, and used to validate each request and map it to the pipeline call.
 """
 
 from __future__ import annotations
