@@ -1,0 +1,109 @@
+name: Post-release
+
+on:
+  workflow_run:
+    workflows: ["PyPI release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "PyPI release run ID"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  release:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - name: Check for a minor release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          tag=$(gh api "$run" | jq -er '
+            select(.path == ".github/workflows/pypi_publish.yaml" and .status == "completed") | .head_branch
+          ')
+          if [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.([1-9][0-9]*)\.0$ ]]; then
+            gh api "$run/jobs" | jq -e 'any(.jobs[]; .name == "publish-to-pypi" and .conclusion == "success")'
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+
+  post-release:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    runs-on: ubuntu-latest
+    environment: bot-pr
+    permissions:
+      contents: read
+    concurrency:
+      group: post-release-${{ needs.release.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.11"
+
+      - name: Install release dependencies
+        run: python -m pip install packaging
+
+      - name: Run post-release updates
+        id: post_release
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          python - <<'PY'
+          import os
+          import runpy
+          import subprocess
+
+          from packaging.version import Version
+
+          release = Version(os.environ["RELEASE_TAG"])
+          next_version = Version(f"{release.major}.{release.minor + 1}.0.dev0")
+          current_version = runpy.run_path("utils/release.py")["get_version"]()
+          if current_version >= next_version:
+              print(f"Already developing {current_version}; skipping {release}.")
+          else:
+              subprocess.run(["make", "post-release"], input=f"{next_version}\n", text=True, check=True)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  output.write("updated=true\n")
+          PY
+
+      - name: Generate bot token
+        if: steps.post_release.outputs.updated == 'true'
+        id: bot_token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        with:
+          app-id: ${{ vars.BOT_PR_APP_ID }}
+          private-key: ${{ secrets.BOT_PR_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open post-release pull request
+        if: steps.post_release.outputs.updated == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1
+        with:
+          token: ${{ steps.bot_token.outputs.token }}
+          base: ${{ github.event.repository.default_branch }}
+          branch: post-release/${{ needs.release.outputs.tag }}
+          commit-message: Run post-release ${{ needs.release.outputs.tag }}.
+          title: Post release ${{ needs.release.outputs.tag }}
+          body: "Post release version updates cc: @yiyixuxu, @dn6, and @sayakpaul"
