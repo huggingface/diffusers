@@ -355,4 +355,4 @@ diffusers skills add diffusers-cli --global
 diffusers skills add --all --claude   # or --codex / --cursor / --antigravity
 ```
 
-Without a target flag, the CLI installs for the agent that launched it, or for every agent when it cannot tell. Claude Code gets a plugin bundle under `.claude/skills/diffusers/` (namespaced as `/diffusers:<skill name>`). Codex, Cursor, and Antigravity get `.agents/skills/<skill name>/` per project (and Antigravity gets `~/.gemini/config/skills/<skill name>/` with `--global`).
+Without a target flag, the CLI installs for the agent that launched it, or to the default `.claude/skills/` and `.agents/skills/` paths when it cannot tell. Claude Code gets a plugin bundle under `.claude/skills/diffusers/` (namespaced as `/diffusers:<skill name>`). Codex, Cursor, and Antigravity get `.agents/skills/<skill name>/` per project; for `--global` installs, Antigravity uses `~/.gemini/config/skills/<skill name>/` when launched from Antigravity or passed `--antigravity`.

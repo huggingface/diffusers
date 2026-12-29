@@ -180,22 +180,15 @@ def _download_skill_bundle(name: str) -> dict[str, bytes]:
 def _detect_install_dirs(install_global: bool = False) -> tuple[Path, ...]:
     """Pick where to install based on the launching agent.
 
-    If we detect a specific agent from its env var, install only there. If nothing is detected, install to every native
-    path so any agent picks the skill up later.
+    If we detect a specific agent from its env var, install only there. Otherwise install to the default paths
+    (`.claude/skills/` and `.agents/skills/`); Antigravity's global `~/.gemini/config/skills/` path is only targeted
+    when `ANTIGRAVITY_AGENT` or `--antigravity` is set.
     """
     for env_var, target in _AGENT_ENV_TO_TARGET.items():
         if os.environ.get(env_var):
             project_dir, global_dir = _TARGET_DIRS[target]
             return (global_dir if install_global else project_dir,)
     return _ALL_INSTALL_DIRS
-
-
-def _resolve_install_dirs(agent_target: str | None, install_global: bool = False) -> tuple[Path, ...]:
-    """Resolve install directories from an explicit target flag or launching-agent auto-detection."""
-    if agent_target is not None:
-        project_dir, global_dir = _TARGET_DIRS[agent_target]
-        return (global_dir if install_global else project_dir,)
-    return _detect_install_dirs(install_global=install_global)
 
 
 def _skill_dir(root: Path, skills_dir: Path, name: str) -> Path:
@@ -387,7 +380,11 @@ class SkillsCommand(BaseDiffusersCLICommand):
             raise SystemExit("Pass a skill name (e.g. diffusers-cli) or --all to install every skill.")
 
         root = Path.home() if self.args.install_global else Path.cwd()
-        install_dirs = _resolve_install_dirs(self.args.agent_target, install_global=self.args.install_global)
+        if self.args.agent_target is not None:
+            project_dir, global_dir = _TARGET_DIRS[self.args.agent_target]
+            install_dirs = (global_dir if self.args.install_global else project_dir,)
+        else:
+            install_dirs = _detect_install_dirs(install_global=self.args.install_global)
         names = self._resolve_names()
 
         installed: list[str] = []

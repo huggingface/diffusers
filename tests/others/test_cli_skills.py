@@ -30,11 +30,11 @@ from diffusers.commands.skills import (
     _CLAUDE_SKILLS_DIR,
     _MANAGED_MARKER_FILE,
     _PLUGIN_NAME,
+    _TARGET_DIRS,
     SkillsCommand,
     _detect_install_dirs,
     _discover_installed,
     _install_skill,
-    _resolve_install_dirs,
     _skill_description,
 )
 
@@ -109,6 +109,11 @@ class TestDetectInstallDirs:
         monkeypatch.setenv(env_var, "1")
         assert _detect_install_dirs() == (expected,)
 
+    def test_no_env_global_uses_default_install_dirs(self, monkeypatch):
+        for var in _AGENT_ENV_TO_TARGET:
+            monkeypatch.delenv(var, raising=False)
+        assert _detect_install_dirs(install_global=True) == _ALL_INSTALL_DIRS
+
     def test_antigravity_env_global_uses_gemini_config_dir(self, monkeypatch):
         for var in _AGENT_ENV_TO_TARGET:
             monkeypatch.delenv(var, raising=False)
@@ -130,21 +135,18 @@ class TestSkillDescription:
 
 class TestTargetFlags:
     @pytest.mark.parametrize(
-        ("flag", "install_global", "expected"),
+        ("flag", "expected_target", "expected_project", "expected_global"),
         [
-            ("--claude", False, (_CLAUDE_SKILLS_DIR,)),
-            ("--codex", False, (_AGENTS_SKILLS_DIR,)),
-            ("--cursor", False, (_AGENTS_SKILLS_DIR,)),
-            ("--antigravity", False, (_AGENTS_SKILLS_DIR,)),
-            ("--antigravity", True, (_ANTIGRAVITY_GLOBAL_SKILLS_DIR,)),
+            ("--claude", "claude", _CLAUDE_SKILLS_DIR, _CLAUDE_SKILLS_DIR),
+            ("--codex", "codex", _AGENTS_SKILLS_DIR, _AGENTS_SKILLS_DIR),
+            ("--cursor", "cursor", _AGENTS_SKILLS_DIR, _AGENTS_SKILLS_DIR),
+            ("--antigravity", "antigravity", _AGENTS_SKILLS_DIR, _ANTIGRAVITY_GLOBAL_SKILLS_DIR),
         ],
     )
-    def test_flag_pins_install_dirs(self, flag, install_global, expected):
-        argv = ["skills", "add", "self-review", flag]
-        if install_global:
-            argv.append("--global")
-        args = _parse_skills_args(argv)
-        assert _resolve_install_dirs(args.agent_target, install_global=args.install_global) == expected
+    def test_flag_pins_target(self, flag, expected_target, expected_project, expected_global):
+        args = _parse_skills_args(["skills", "add", "self-review", flag])
+        assert args.agent_target == expected_target
+        assert _TARGET_DIRS[args.agent_target] == (expected_project, expected_global)
 
     def test_no_flag_defers_to_detection(self):
         assert _parse_skills_args(["skills", "add", "self-review"]).agent_target is None
