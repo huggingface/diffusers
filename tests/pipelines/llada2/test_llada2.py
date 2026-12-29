@@ -309,7 +309,7 @@ class TestLLaDA2Regression:
         commits: list[int] = []
 
         def cb(pipe, step, timestep, kwargs):
-            commits.append(int(kwargs["committed_mask"].sum()))
+            commits.append(int(kwargs["transfer_index"].sum()))
             return {}
 
         pipe = _make_pipeline().to("cpu")
@@ -324,7 +324,7 @@ class TestLLaDA2Regression:
             eos_early_stop=False,
             output_type="seq",
             callback_on_step_end=cb,
-            callback_on_step_end_tensor_inputs=["committed_mask"],
+            callback_on_step_end_tensor_inputs=["transfer_index"],
         )
         # With block_length=num_inference_steps=8 the schedule commits exactly one token per step.
         assert commits[0] == 1
@@ -440,7 +440,7 @@ class TestLLaDA2RefinementLoop:
         commits = []
 
         def record_commits(pipe, step, timestep, callback_kwargs):
-            commits.append((timestep, callback_kwargs["committed_mask"].nonzero()[:, 1].tolist()))
+            commits.append((timestep, callback_kwargs["transfer_index"].nonzero()[:, 1].tolist()))
             return {}
 
         out = pipe(
@@ -450,7 +450,7 @@ class TestLLaDA2RefinementLoop:
             num_inference_steps=3,
             threshold=1.0,
             callback_on_step_end=record_commits,
-            callback_on_step_end_tensor_inputs=["committed_mask"],
+            callback_on_step_end_tensor_inputs=["transfer_index"],
             **self._COMMON,
         )
         assert commits == [(0, [5, 6, 7]), (1, [2, 3, 4]), (2, [0, 1])] * 2
@@ -513,7 +513,7 @@ class TestLLaDA2RefinementLoop:
         history = []
 
         def record_edits(pipe, step, timestep, callback_kwargs):
-            history.append((timestep, callback_kwargs["edited_mask"].sum().item()))
+            history.append((timestep, callback_kwargs["editing_transfer_index"].sum().item()))
             return {}
 
         out = pipe(
@@ -522,7 +522,7 @@ class TestLLaDA2RefinementLoop:
             block_length=8,
             num_inference_steps=1,
             callback_on_step_end=record_edits,
-            callback_on_step_end_tensor_inputs=["edited_mask"],
+            callback_on_step_end_tensor_inputs=["editing_transfer_index"],
             max_post_steps=max_post_steps,
             editing_threshold=0.5,
             **self._COMMON,
@@ -583,25 +583,6 @@ class TestLLaDA2Deprecations:
         pipe = _make_pipeline().to("cpu")
         with pytest.warns(FutureWarning, match="minimal_topk"):
             pipe(minimal_topk=1, **self._COMMON)
-
-    def test_callback_tensor_input_aliases_resolve(self):
-        pipe = _make_pipeline().to("cpu")
-        observed: list[dict] = []
-
-        def cb(pipe, step, timestep, kwargs):
-            observed.append(kwargs)
-            return {}
-
-        with pytest.warns(FutureWarning, match="transfer_index"):
-            pipe(
-                callback_on_step_end=cb,
-                callback_on_step_end_tensor_inputs=["transfer_index", "committed_mask", "sampled_tokens"],
-                **self._COMMON,
-            )
-
-        first = observed[0]
-        assert torch.equal(first["transfer_index"], first["committed_mask"])
-        assert first["sampled_tokens"].shape == first["committed_mask"].shape
 
     def test_non_block_refinement_scheduler_config_is_not_mutated(self):
         scheduler = UniformRefinementScheduler()

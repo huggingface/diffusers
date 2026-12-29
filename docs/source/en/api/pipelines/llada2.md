@@ -51,9 +51,9 @@ The callback runs after each refinement step. `step` counts steps across the ent
 starts at zero for each block and continues increasing during editing, even after the last scheduled step.
 
 Pass `callback_on_step_end_tensor_inputs` to select
-which tensors are included in `callback_kwargs`: `block_x` (the sequence window being refined), `active_block`,
-`pred_original_sample`, `sampled_probs`, `committed_mask` (the mask-filling commits) and `edited_mask` (the
-overwrites). Return `{"block_x": ...}` from the callback to replace the window.
+which tensors are included in `callback_kwargs`: `block_x` (the sequence window being refined), `transfer_index` (the
+mask-filling commits), `editing_transfer_index` (the overwrites), `sampled_tokens`, `sampled_probs`, and
+`active_block`. Return `{"block_x": ...}` from the callback to replace the window.
 
 ```py
 def on_step_end(pipe, step, timestep, callback_kwargs):

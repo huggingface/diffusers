@@ -74,9 +74,12 @@ class LLaDA2Pipeline(DiffusionPipeline):
 
     _callback_tensor_inputs = [
         "block_x",
+        "transfer_index",
+        "editing_transfer_index",
+        "sampled_tokens",
+        "sampled_probs",
         "active_block",
     ]
-
 
     def __init__(
         self,
@@ -229,13 +232,12 @@ class LLaDA2Pipeline(DiffusionPipeline):
             callback_on_step_end, (PipelineCallback, MultiPipelineCallbacks)
         ):
             callback_on_step_end_tensor_inputs = callback_on_step_end.tensor_inputs
-        allowed_tensor_inputs = self._callback_tensor_inputs + list(self._deprecated_callback_tensor_inputs)
         if callback_on_step_end_tensor_inputs is not None and not all(
-            k in allowed_tensor_inputs for k in callback_on_step_end_tensor_inputs
+            k in self._callback_tensor_inputs for k in callback_on_step_end_tensor_inputs
         ):
             raise ValueError(
                 f"`callback_on_step_end_tensor_inputs` has to be in {self._callback_tensor_inputs}, but found "
-                f"{[k for k in callback_on_step_end_tensor_inputs if k not in allowed_tensor_inputs]}"
+                f"{[k for k in callback_on_step_end_tensor_inputs if k not in self._callback_tensor_inputs]}"
             )
 
     # --- Denoising-loop control ---
@@ -295,40 +297,6 @@ class LLaDA2Pipeline(DiffusionPipeline):
         if eos_early_stop and finished.any():
             final_transfer = final_transfer & ~finished[:, None]
         return edited_mask, final_transfer
-
-    def _run_step_callback(
-        self,
-        callback_on_step_end: Callable | PipelineCallback | MultiPipelineCallbacks,
-        tensor_inputs: list[str],
-        *,
-        step: int,
-        timestep: int,
-        block_x: torch.LongTensor,
-        active_block: torch.BoolTensor,
-        scheduler_output: DiscreteSchedulerOutput,
-        edited_mask: torch.BoolTensor,
-    ) -> torch.LongTensor:
-        """Run `callback_on_step_end`, resolving the advertised tensor keys and their pre-1.0 aliases."""
-        available = {
-            "block_x": block_x,
-            "active_block": active_block,
-            "pred_original_sample": scheduler_output.pred_original_sample,
-            "sampled_probs": scheduler_output.sampled_probs,
-            "committed_mask": scheduler_output.committed_mask,
-            "edited_mask": edited_mask,
-        }
-        callback_kwargs = {}
-        for key in tensor_inputs:
-            renamed = self._deprecated_callback_tensor_inputs.get(key)
-            if renamed is not None:
-                deprecate(
-                    key,
-                    "1.0.0",
-                    f"The callback tensor input `{key}` is deprecated; use `{renamed}` instead.",
-                )
-            callback_kwargs[key] = available[renamed or key]
-        callback_outputs = callback_on_step_end(self, step, timestep, callback_kwargs)
-        return callback_outputs.pop("block_x", block_x)
 
     @torch.no_grad()
     @replace_example_docstring(EXAMPLE_DOC_STRING)
@@ -429,9 +397,8 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 timestep: int, callback_kwargs: Dict)`. The step index starts at zero in each block and continues
                 through editing.
             callback_on_step_end_tensor_inputs (`List[str]`, *optional*):
-                Tensor keys to pass to the callback. Allowed keys: `block_x`, `active_block`, `pred_original_sample`,
-                `sampled_probs`, `committed_mask`, `edited_mask`. The pre-1.0 names `transfer_index`,
-                `editing_transfer_index` and `sampled_tokens` still resolve, with a warning.
+                Tensor keys to pass to the callback. Allowed keys: `block_x`, `transfer_index`,
+                `editing_transfer_index`, `sampled_tokens`, `sampled_probs`, `active_block`.
 
         Examples:
 
@@ -606,16 +573,17 @@ class LLaDA2Pipeline(DiffusionPipeline):
                     )
 
                 if callback_on_step_end is not None:
-                    block_x = self._run_step_callback(
-                        callback_on_step_end,
-                        callback_on_step_end_tensor_inputs,
-                        step=global_step,
-                        timestep=t,
-                        block_x=block_x,
-                        active_block=active_block,
-                        scheduler_output=scheduler_output,
-                        edited_mask=edited_mask,
-                    )
+                    callback_tensors = {
+                        "block_x": block_x,
+                        "transfer_index": scheduler_output.committed_mask,
+                        "editing_transfer_index": edited_mask,
+                        "sampled_tokens": scheduler_output.pred_original_sample,
+                        "sampled_probs": scheduler_output.sampled_probs,
+                        "active_block": active_block,
+                    }
+                    callback_kwargs = {k: callback_tensors[k] for k in callback_on_step_end_tensor_inputs}
+                    callback_outputs = callback_on_step_end(self, global_step, t, callback_kwargs)
+                    block_x = callback_outputs.pop("block_x", block_x)
 
                 global_step += 1
                 if finished.all():
