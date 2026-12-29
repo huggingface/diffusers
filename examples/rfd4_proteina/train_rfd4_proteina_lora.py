@@ -44,7 +44,7 @@ from diffusers.utils import check_min_version, convert_unet_state_dict_to_peft
 from diffusers.utils.hub_utils import populate_model_card
 
 
-check_min_version("0.42.0.dev0")
+check_min_version("0.44.0")
 
 logger = get_logger(__name__)
 
