@@ -547,6 +547,9 @@ class TCDScheduler(SchedulerMixin, ConfigMixin):
             # TODO: also reset self.num_inference_steps?
         else:
             # 2.2 Create the "standard" TCD inference timestep schedule.
+            if num_inference_steps <= 0:
+                raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
+
             if num_inference_steps > self.config.num_train_timesteps:
                 raise ValueError(
                     f"`num_inference_steps`: {num_inference_steps} cannot be larger than `self.config.train_timesteps`:"

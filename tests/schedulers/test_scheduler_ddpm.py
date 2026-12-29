@@ -21,6 +21,16 @@ class DDPMSchedulerTest(SchedulerCommonTest):
         config.update(**kwargs)
         return config
 
+    def test_set_timesteps_zero_raises(self):
+        # num_inference_steps=0 used to crash with a raw ZeroDivisionError/TypeError
+        # (or produce a silently empty schedule) instead of a clear ValueError (see #15648).
+        scheduler_class = self.scheduler_classes[0]
+        scheduler_config = self.get_scheduler_config()
+        scheduler = scheduler_class(**scheduler_config)
+
+        with self.assertRaises(ValueError):
+            scheduler.set_timesteps(0)
+
     def test_timesteps(self):
         for timesteps in [1, 5, 100, 1000]:
             self.check_over_configs(num_train_timesteps=timesteps)
