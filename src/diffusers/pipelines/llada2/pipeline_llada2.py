@@ -75,10 +75,6 @@ class LLaDA2Pipeline(DiffusionPipeline):
     _callback_tensor_inputs = [
         "block_x",
         "active_block",
-        "pred_original_sample",
-        "sampled_probs",
-        "committed_mask",
-        "edited_mask",
     ]
 
     # Pre-1.0 callback keys, still resolved for one release: old name -> current name.
