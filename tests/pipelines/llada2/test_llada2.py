@@ -579,10 +579,12 @@ class TestLLaDA2Deprecations:
         "output_type": "seq",
     }
 
-    def test_minimal_topk_warns(self):
-        pipe = _make_pipeline().to("cpu")
-        with pytest.warns(FutureWarning, match="minimal_topk"):
-            pipe(minimal_topk=1, **self._COMMON)
+    def test_minimal_topk_caps_num_inference_steps(self):
+        model = _AlternatingModel(vocab_size=32)
+        pipe = LLaDA2Pipeline(model=model, scheduler=BlockRefinementScheduler()).to("cpu")
+        pipe(minimal_topk=4, **self._COMMON)
+        # 2 blocks × min(num_inference_steps=4, gen_length=8 // minimal_topk=4) = 4.
+        assert pipe.num_timesteps == 4
 
     def test_non_block_refinement_scheduler_config_is_not_mutated(self):
         scheduler = UniformRefinementScheduler()

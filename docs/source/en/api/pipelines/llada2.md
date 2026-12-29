@@ -87,12 +87,6 @@ output = pipe(prompt="Write a short poem.", threshold=0.5, editing_threshold=Non
 
 For all models: `block_length=32`, `temperature=0.0`, `num_inference_steps=32`.
 
-<Tip warning={true}>
-
-`minimal_topk` is deprecated. Set `num_inference_steps` directly.
-
-</Tip>
-
 ## LLaDA2Pipeline
 [[autodoc]] LLaDA2Pipeline
     - all

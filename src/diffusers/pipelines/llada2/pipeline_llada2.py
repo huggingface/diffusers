@@ -22,7 +22,7 @@ from tqdm.auto import tqdm
 
 from ...callbacks import MultiPipelineCallbacks, PipelineCallback
 from ...schedulers import BlockRefinementScheduler, DiscreteSchedulerOutput, UniformRefinementScheduler
-from ...utils import BaseOutput, deprecate, logging, replace_example_docstring
+from ...utils import BaseOutput, logging, replace_example_docstring
 from ..discrete_sampling import prepare_sampling_logits
 from ..pipeline_utils import DiffusionPipeline
 
@@ -187,7 +187,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
         gen_length: int,
         block_length: int,
         num_inference_steps: int,
-        minimal_topk: int | None,
+        minimal_topk: int,
         threshold: float | None,
         sampling_method: str | None,
         output_type: str,
@@ -216,7 +216,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
             raise ValueError(f"`block_length` must be > 0, got {block_length}.")
         if num_inference_steps <= 0:
             raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
-        if minimal_topk is not None and minimal_topk <= 0:
+        if minimal_topk <= 0:
             raise ValueError(f"`minimal_topk` must be > 0, got {minimal_topk}.")
         if threshold is not None and threshold < 0.0:
             raise ValueError(f"`threshold` must be in [0, 1] (or > 1 to force top-k commits), got {threshold}.")
@@ -318,7 +318,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
         threshold: float = 0.95,
         editing_threshold: float | None = None,
         max_post_steps: int = 16,
-        minimal_topk: int | None = None,
+        minimal_topk: int = 1,
         eos_early_stop: bool = True,
         eos_token_id: int | None = None,
         mask_token_id: int | None = None,
@@ -376,8 +376,8 @@ class LLaDA2Pipeline(DiffusionPipeline):
             max_post_steps (`int`, *optional*, defaults to 16):
                 Number of additional editing steps allowed after the first editing pass. Editing stops early when a
                 pass makes no changes.
-            minimal_topk (`int`, *optional*):
-                Deprecated and unused by the scheduler; it only ever capped `num_inference_steps` at `gen_length //
+            minimal_topk (`int`, *optional*, defaults to 1):
+                Minimum number of tokens to commit per step; `num_inference_steps` is capped at `gen_length //
                 minimal_topk`.
             eos_early_stop (`bool`):
                 Whether to stop after committing EOS in a block.
@@ -460,15 +460,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
         if mask_token_id is None:
             raise ValueError("`mask_token_id` must be provided (or available on the tokenizer).")
 
-        if minimal_topk is not None:
-            deprecate(
-                "minimal_topk",
-                "1.0.0",
-                "`minimal_topk` is deprecated and has no replacement: the scheduler never used it, and its only "
-                "effect here was to cap `num_inference_steps` at `gen_length // minimal_topk`.",
-            )
-
-        num_inference_steps = min(num_inference_steps, gen_length // (minimal_topk or 1))
+        num_inference_steps = min(num_inference_steps, gen_length // minimal_topk)
 
         # 3. Build attention mask and position IDs
         num_blocks = (prompt_length + gen_length + block_length - 1) // block_length
