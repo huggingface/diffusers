@@ -397,7 +397,10 @@ class CogVideoXDDIMScheduler(SchedulerMixin, ConfigMixin):
         # "predicted x_0" of formula (12) from https://huggingface.co/papers/2010.02502
         # To make style tests pass, commented out `pred_epsilon` as it is an unused variable
         if self.config.prediction_type == "epsilon":
-            pred_original_sample = (sample - beta_prod_t ** (0.5) * model_output) / alpha_prod_t ** (0.5)
+            # With `rescale_betas_zero_snr=True`, the final timestep has `alpha_prod_t == 0`,
+            # which would otherwise divide by zero here and produce inf/NaN.
+            safe_alpha_prod_t = alpha_prod_t.clamp(min=torch.finfo(alpha_prod_t.dtype).eps)
+            pred_original_sample = (sample - beta_prod_t ** (0.5) * model_output) / safe_alpha_prod_t ** (0.5)
             # pred_epsilon = model_output
         elif self.config.prediction_type == "sample":
             pred_original_sample = model_output

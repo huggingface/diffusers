@@ -622,7 +622,10 @@ class LCMScheduler(SchedulerMixin, ConfigMixin):
 
         # 4. Compute the predicted original sample x_0 based on the model parameterization
         if self.config.prediction_type == "epsilon":  # noise-prediction
-            predicted_original_sample = (sample - beta_prod_t.sqrt() * model_output) / alpha_prod_t.sqrt()
+            # With `rescale_betas_zero_snr=True`, the final timestep has `alpha_prod_t == 0`,
+            # which would otherwise divide by zero here and produce inf/NaN.
+            safe_alpha_prod_t = alpha_prod_t.clamp(min=torch.finfo(alpha_prod_t.dtype).eps)
+            predicted_original_sample = (sample - beta_prod_t.sqrt() * model_output) / safe_alpha_prod_t.sqrt()
         elif self.config.prediction_type == "sample":  # x-prediction
             predicted_original_sample = model_output
         elif self.config.prediction_type == "v_prediction":  # v-prediction
