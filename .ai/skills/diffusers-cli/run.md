@@ -297,8 +297,8 @@ AuraFlow, …).
 bucket URLs) — **not** the media file format. Written images are always PNG, videos MP4, audio WAV; only the
 summary printed alongside them changes shape.
 
-The CLI auto-detects when running under an AI coding agent (Claude Code, Cursor, Aider, GH Copilot Agent — via
-`CLAUDECODE`, `CLAUDE_CODE`, `CURSOR_AI`, `AIDER_AI_CONTEXT`, `GH_COPILOT_AGENT`) and switches to **agent
+The CLI auto-detects when running under an AI coding agent (Claude Code, Cursor, Antigravity, Aider, GH Copilot Agent — via
+`CLAUDECODE`, `CLAUDE_CODE`, `CURSOR_AI`, `ANTIGRAVITY_AGENT`, `AIDER_AI_CONTEXT`, `GH_COPILOT_AGENT`) and switches to **agent
 mode** automatically — TSV tables, `key=value` results, compact JSON dicts, no progress bars.
 
 Override explicitly with `--format {auto, human, agent, json, quiet}` placed **before** the subcommand:

@@ -19,7 +19,7 @@ Before writing any code, gather info in this order:
 3. **Standard vs modular** — **default to modular.** [Modular Diffusers](references/modular.md) is the preferred implementation for new pipelines; the standard `DiffusionPipeline` is still supported but no longer the default. We prefer modular especially for models that don't fit a fixed task-based structure (modality baked into the checkpoint) or that are actively evolving.
 4. **Hub checkpoint** — ask where the diffusers weights will be hosted: in a separate repo, or in the same repo as the reference checkpoint (see **Hub checkpoint**).
 
-Ask step 3 as an `AskUserQuestion`, with modular marked as the recommended default. Ask step 4 as one too, with no recommended option.
+Ask step 3 as a multiple-choice question, with modular marked as the recommended default. Ask step 4 the same way, with no recommended option.
 
 Once you have everything, **confirm the plan** with the user before implementing — state exactly what you'll do, e.g. "I'll integrate model X with pipeline Y based on your script, and verify the model matches the reference before considering it done."
 

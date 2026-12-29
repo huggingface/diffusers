@@ -1,6 +1,6 @@
 # PR Review Rules
 
-Review-specific rules for Claude. Focus on correctness — style is handled by ruff.
+Review-specific rules for AI code reviews. Focus on correctness — style is handled by ruff.
 
 Before reviewing, read and apply the guidelines in:
 - [code_style.md](code_style.md) — coding style, copied code

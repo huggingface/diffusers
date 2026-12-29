@@ -59,8 +59,8 @@ missing recent features (e.g. you see `unrecognized arguments: --lora`), reinsta
 
 - **`human`** — plain-text indented output for terminals (default when not running under an agent harness). No ANSI color.
 - **`agent`** — TSV tables and `key=value` lines. Auto-selected when an agent env var is present
-  (`CLAUDECODE`, `CLAUDE_CODE`, `CODEX_SANDBOX`, `CURSOR_AI`, `AIDER_AI_CONTEXT`, `GH_COPILOT_AGENT`,
-  `AI_AGENT`). Token-cheap for LLM agents to read.
+  (`CLAUDECODE`, `CLAUDE_CODE`, `CODEX_SANDBOX`, `CURSOR_AI`, `ANTIGRAVITY_AGENT`, `AIDER_AI_CONTEXT`,
+  `GH_COPILOT_AGENT`, `AI_AGENT`). Token-cheap for LLM agents to read.
 - **`json`** — compact JSON. Use for programmatic parsing (scripts, services) where type fidelity and nested
   structures matter.
 
