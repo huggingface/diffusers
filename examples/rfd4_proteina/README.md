@@ -18,7 +18,8 @@ Training reads structures as annotated CIF files, which are turned into model fe
 inference examples use. It builds on AtomWorks and is not part of Diffusers:
 
 ```bash
-pip install git+https://huggingface.co/nvidia/RFD4-Proteina-prep@c9959efdebd75ac7fe9129fbbf0e291a6e0487d5
+pip install "uv>=0.13.4"
+uv pip install git+https://huggingface.co/nvidia/RFD4-Proteina-prep@9c97430aa84dafde140e890ef6a6aee8cc714734
 ```
 
 Initialize an [🤗 Accelerate](https://github.com/huggingface/accelerate) environment with:
