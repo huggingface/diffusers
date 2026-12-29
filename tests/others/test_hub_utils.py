@@ -61,3 +61,18 @@ class TestGetCheckpointShardFiles:
         index_filename = self._write_index(model_dir, "sub/shard.safetensors")
         with pytest.raises(ValueError):
             _get_checkpoint_shard_files(model_dir, index_filename)
+
+    def test_reads_utf8_index_file(self, tmp_path):
+        model_dir = os.path.join(tmp_path, "model")
+        os.makedirs(model_dir)
+        shard_path = os.path.join(model_dir, "shard.safetensors")
+        with open(shard_path, "wb"):
+            pass
+        index = {"metadata": {"total_size": 1}, "weight_map": {"café.weight": "shard.safetensors"}}
+        index_filename = os.path.join(model_dir, "diffusion_pytorch_model.safetensors.index.json")
+        with open(index_filename, "w", encoding="utf-8") as f:
+            json.dump(index, f, ensure_ascii=False)
+
+        shard_filenames, sharded_metadata = _get_checkpoint_shard_files(model_dir, index_filename)
+        assert shard_filenames == [shard_path]
+        assert sharded_metadata["all_checkpoint_keys"] == ["café.weight"]
