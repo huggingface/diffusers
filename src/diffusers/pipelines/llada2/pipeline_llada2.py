@@ -77,12 +77,6 @@ class LLaDA2Pipeline(DiffusionPipeline):
         "active_block",
     ]
 
-    # Pre-1.0 callback keys, still resolved for one release: old name -> current name.
-    _deprecated_callback_tensor_inputs = {
-        "transfer_index": "committed_mask",
-        "editing_transfer_index": "edited_mask",
-        "sampled_tokens": "pred_original_sample",
-    }
 
     def __init__(
         self,
