@@ -147,6 +147,24 @@ class EnvironmentCommand(BaseDiffusersCLICommand):
                         accelerator = out_str.strip()
                 except FileNotFoundError:
                     pass
+
+            if accelerator == "NA":
+                # ROCm/HIP exposes AMD GPUs through torch.cuda; report them
+                # here so `env` does not show "NA" on ROCm hosts.
+                try:
+                    import torch
+
+                    if getattr(torch.version, "hip", None) is not None and torch.cuda.is_available():
+                        names = [
+                            torch.cuda.get_device_name(i)
+                            for i in range(torch.cuda.device_count())
+                        ]
+                        _, total = torch.cuda.mem_get_info(0)
+                        accelerator = ", ".join(
+                            f"{name} ({total / (1024**3):.1f} GB)" for name in names
+                        )
+                except Exception:
+                    pass
         elif platform.system() == "Darwin":  # Mac OS
             try:
                 sp = subprocess.Popen(
