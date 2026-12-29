@@ -19,6 +19,8 @@ Context parallelism runs inside the attention backend, and only some backends su
 > [!NOTE]
 > [`~ModelMixin.enable_parallelism`] only applies to the model you call it on. If a pipeline has more than one transformer, such as `transformer` and `transformer_2`, call it on each one. Otherwise, the denoising steps that use the other transformers aren't split across GPUs.
 
+The backward of the context-parallel all-gather sums the incoming gradient across the context-parallel ranks, then keeps this rank's slice. Each rank's parameter gradient then matches a single process. A trainer that multiplies the loss by the context-parallel world size, to undo an earlier partial gradient, must drop that factor.
+
 Configure every variant below with [`ContextParallelConfig`].
 
 | Variant | Config | Requirements | Use when |

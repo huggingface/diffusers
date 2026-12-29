@@ -280,8 +280,9 @@ class AllGatherFunction(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_output):
         # The incoming gradient is partial when a later split only backpropagated
-        # one rank's chunk. Sum it before keeping the local chunk, so the mean of
-        # the parameter gradients matches a single process.
+        # one rank's chunk. Sum it before keeping the local chunk, so each rank's
+        # parameter gradient matches a single process. A trainer must not also
+        # multiply the loss by the context-parallel world size.
         grad_output = grad_output.contiguous().clone()
         torch.distributed.all_reduce(grad_output, group=ctx.group)
         grad_chunks = torch.chunk(grad_output, ctx.world_size, dim=ctx.dim)
