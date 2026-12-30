@@ -22,7 +22,7 @@ from tqdm.auto import tqdm
 
 from ...callbacks import MultiPipelineCallbacks, PipelineCallback
 from ...schedulers import BlockRefinementScheduler
-from ...utils import BaseOutput, logging, replace_example_docstring
+from ...utils import BaseOutput, deprecate, logging, replace_example_docstring
 from ..pipeline_utils import DiffusionPipeline
 
 
@@ -295,7 +295,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
         temperature: float = 0.0,
         top_p: float | None = None,
         top_k: int | None = None,
-        sampling_method: str = "auto",
+        sampling_method: str | None = None,
         threshold: float = 0.95,
         editing_threshold: float | None = None,
         max_post_steps: int = 16,
@@ -346,7 +346,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
             top_k (`int`, *optional*):
                 Top-k sampling cutoff.
             sampling_method (`str`, *optional*):
-                Sampling method (`auto`, `greedy`, `multinomial`).
+                Deprecated. Use `temperature=0.0` for greedy sampling and `temperature > 0` for multinomial sampling.
             threshold (`float`, *optional*):
                 Confidence threshold for committing tokens.
             editing_threshold (`float`, *optional*):
@@ -481,8 +481,15 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 threshold=threshold,
                 editing_threshold=editing_threshold,
             )
-        if sampling_method == "greedy":
-            temperature = 0.0
+        if sampling_method is not None:
+            deprecate(
+                "sampling_method",
+                "1.0.0",
+                "Passing `sampling_method` to `LLaDA2Pipeline.__call__` is deprecated; use `temperature=0.0` for "
+                "greedy sampling and `temperature > 0` for multinomial sampling instead.",
+            )
+            if sampling_method == "greedy":
+                temperature = 0.0
         outer_progress_bar_config = getattr(self, "_progress_bar_config", {}).copy()
         block_progress_bar_config = {**outer_progress_bar_config, "position": 0, "desc": "Blocks"}
         for num_block in tqdm(range(prefill_blocks, num_blocks), **block_progress_bar_config):

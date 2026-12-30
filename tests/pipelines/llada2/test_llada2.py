@@ -587,3 +587,10 @@ class TestLLaDA2Deprecations:
         pipe(minimal_topk=4, **self._COMMON)
         # 2 blocks × min(num_inference_steps=4, gen_length=8 // minimal_topk=4) = 4.
         assert pipe.num_timesteps == 4
+
+    def test_sampling_method_warns_and_greedy_overrides_temperature(self):
+        pipe = _make_pipeline().to("cpu")
+        with pytest.warns(FutureWarning, match="sampling_method"):
+            greedy = pipe(sampling_method="greedy", temperature=1.0, **self._COMMON)
+        expected = pipe(temperature=0.0, **self._COMMON)
+        assert torch.equal(greedy.sequences, expected.sequences)
