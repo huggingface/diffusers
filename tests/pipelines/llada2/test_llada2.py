@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from diffusers import BlockRefinementScheduler, LLaDA2Pipeline, UniformRefinementScheduler
+from diffusers import BlockRefinementScheduler, LLaDA2Pipeline
 
 
 class _DummyModelOutput:
@@ -358,19 +358,21 @@ class TestLLaDA2Regression:
 
     def test_eos_at_first_generated_position_triggers_finished(self):
         """Issue #4: EOS exactly at index `prompt_length` must mark the row finished."""
-        cur_x = torch.tensor([[10, 2, 99]])
-        pred_original_sample = torch.tensor([[0, 2]])
-        final_transfer = torch.tensor([[False, True]])
-        finished = LLaDA2Pipeline._update_finished(
-            cur_x=cur_x,
-            pred_original_sample=pred_original_sample,
-            final_transfer=final_transfer,
-            finished=torch.tensor([False]),
+        model = _PeakedModel(vocab_size=32, token=2)
+        pipe = LLaDA2Pipeline(model=model, scheduler=BlockRefinementScheduler()).to("cpu")
+        pipe(
+            input_ids=torch.tensor([[10]], dtype=torch.long),
+            use_chat_template=False,
+            gen_length=8,
+            block_length=4,
+            num_inference_steps=4,
+            threshold=0.5,
+            mask_token_id=31,
             eos_token_id=2,
-            mask_token_id=99,
-            prompt_length=1,
+            eos_early_stop=True,
+            output_type="seq",
         )
-        assert bool(finished[0].item())
+        assert model.calls == 1
 
     def test_finished_rows_are_frozen_for_subsequent_blocks(self):
         """Issue #5: once a row emits EOS, later blocks must not overwrite its committed tokens."""
@@ -585,12 +587,3 @@ class TestLLaDA2Deprecations:
         pipe(minimal_topk=4, **self._COMMON)
         # 2 blocks × min(num_inference_steps=4, gen_length=8 // minimal_topk=4) = 4.
         assert pipe.num_timesteps == 4
-
-    def test_non_block_refinement_scheduler_config_is_not_mutated(self):
-        scheduler = UniformRefinementScheduler()
-        original_config = dict(scheduler.config)
-        pipe = LLaDA2Pipeline(model=_PeakedModel(vocab_size=32, token=9), scheduler=scheduler).to("cpu")
-        call_kwargs = {k: v for k, v in self._COMMON.items() if k != "block_length"}
-        out = pipe(**call_kwargs)
-        assert (out.sequences == 9).all().item()
-        assert dict(pipe.scheduler.config) == original_config

@@ -21,7 +21,7 @@ import torch
 from tqdm.auto import tqdm
 
 from ...callbacks import MultiPipelineCallbacks, PipelineCallback
-from ...schedulers import BlockRefinementScheduler, DiscreteSchedulerOutput, UniformRefinementScheduler
+from ...schedulers import BlockRefinementScheduler, DiscreteSchedulerOutput
 from ...utils import BaseOutput, logging, replace_example_docstring
 from ..discrete_sampling import prepare_sampling_logits
 from ..pipeline_utils import DiffusionPipeline
@@ -239,41 +239,6 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 f"`callback_on_step_end_tensor_inputs` has to be in {self._callback_tensor_inputs}, but found "
                 f"{[k for k in callback_on_step_end_tensor_inputs if k not in self._callback_tensor_inputs]}"
             )
-
-    # --- Denoising-loop control ---
-
-    @staticmethod
-    def _update_finished(
-        cur_x: torch.LongTensor,
-        pred_original_sample: torch.LongTensor,
-        final_transfer: torch.BoolTensor,
-        finished: torch.BoolTensor,
-        eos_token_id: int,
-        mask_token_id: int,
-        prompt_length: int,
-    ) -> torch.BoolTensor:
-        """
-        Mark rows finished once they commit an EOS with no unresolved position before it.
-
-        This is loop control, not scheduling, so it lives here rather than on the scheduler (where it used to sit as
-        `BlockRefinementScheduler.check_eos_finished`) — the pipeline can then drive any discrete scheduler.
-        """
-        for b in range(cur_x.shape[0]):
-            if finished[b]:
-                continue
-            eos_in_commits = (pred_original_sample[b][final_transfer[b]] == eos_token_id).any().item()
-            if not eos_in_commits:
-                continue
-            eos_pos = (cur_x[b] == eos_token_id).nonzero(as_tuple=True)
-            if len(eos_pos[0]) == 0:
-                continue
-            eos_pos = int(eos_pos[0][0].item())
-            # The first generated token sits at index `prompt_length`; allow EOS there.
-            if eos_pos < prompt_length:
-                continue
-            if (cur_x[b, prompt_length:eos_pos] != mask_token_id).all().item():
-                finished[b] = True
-        return finished
 
     @staticmethod
     def _resolve_transfer(
@@ -494,10 +459,12 @@ class LLaDA2Pipeline(DiffusionPipeline):
             and editing_threshold > 0
         )
         step_kwargs = {}
-        if isinstance(self.scheduler, (BlockRefinementScheduler, UniformRefinementScheduler)):
-            step_kwargs.update(threshold=threshold, editing_threshold=editing_threshold)
         if isinstance(self.scheduler, BlockRefinementScheduler):
-            step_kwargs["mask_token_id"] = mask_token_id
+            step_kwargs.update(
+                mask_token_id=mask_token_id,
+                threshold=threshold,
+                editing_threshold=editing_threshold,
+            )
         if sampling_method == "greedy":
             temperature = 0.0
         outer_progress_bar_config = getattr(self, "_progress_bar_config", {}).copy()
@@ -526,8 +493,6 @@ class LLaDA2Pipeline(DiffusionPipeline):
 
             post_steps = 0
             editing = False
-            if isinstance(self.scheduler, UniformRefinementScheduler):
-                step_kwargs["committed"] = ~editable.expand(batch_size, -1)
             for t in range(num_inference_steps + (max_post_steps + 1 if editing_enabled else 0)):
                 block_tokens = block_x[:, -block_length:]
                 active_block = block_tokens == mask_token_id
@@ -542,9 +507,6 @@ class LLaDA2Pipeline(DiffusionPipeline):
                     generator=generator,
                     **step_kwargs,
                 )
-                if "committed" in step_kwargs:
-                    step_kwargs["committed"] = step_kwargs["committed"] | scheduler_output.committed_mask
-
                 edited_mask, final_transfer = self._resolve_transfer(
                     scheduler_output, editable, finished, eos_early_stop
                 )
@@ -554,15 +516,24 @@ class LLaDA2Pipeline(DiffusionPipeline):
                     )
 
                 if eos_early_stop and eos_token_id is not None:
-                    finished = self._update_finished(
-                        cur_x=block_x,
-                        pred_original_sample=scheduler_output.pred_original_sample,
-                        final_transfer=final_transfer,
-                        finished=finished,
-                        eos_token_id=eos_token_id,
-                        mask_token_id=mask_token_id,
-                        prompt_length=prompt_length,
-                    )
+                    for b in range(block_x.shape[0]):
+                        if finished[b]:
+                            continue
+                        if (
+                            not (scheduler_output.pred_original_sample[b][final_transfer[b]] == eos_token_id)
+                            .any()
+                            .item()
+                        ):
+                            continue
+                        eos_pos = (block_x[b] == eos_token_id).nonzero(as_tuple=True)
+                        if len(eos_pos[0]) == 0:
+                            continue
+                        eos_pos = int(eos_pos[0][0].item())
+                        # The first generated token sits at index `prompt_length`; allow EOS there.
+                        if eos_pos < prompt_length:
+                            continue
+                        if (block_x[b, prompt_length:eos_pos] != mask_token_id).all().item():
+                            finished[b] = True
 
                 if callback_on_step_end is not None:
                     callback_tensors = {
