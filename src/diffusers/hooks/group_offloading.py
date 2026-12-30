@@ -17,6 +17,8 @@ import ctypes
 import hashlib
 import itertools
 import os
+import sys
+import threading
 import weakref
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -43,9 +45,6 @@ logger = get_logger(__name__)  # pylint: disable=invalid-name
 _STREAM_PINNED_STAGING: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 # Slices of the staging buffer start at multiples of this, so every dtype can view its slice.
 _STAGING_ALIGNMENT_BYTES = 16
-# (start, end) of a whole file mapping -> [number of modules using it, CPU tensors keeping the mapping alive]
-_HOST_REGISTERED_RANGES: dict[tuple[int, int], list] = {}
-_CUDA_HOST_REGISTER_READ_ONLY = 8
 
 
 def _apply_to_inner_tensors(tensor: torch.Tensor, fn) -> torch.Tensor:
@@ -705,13 +704,12 @@ def apply_group_offloading(
             caching lists that need to maintain their object identity across forward passes. If not provided, will be
             inferred from the module's `_skip_keys` attribute if it exists.
         pin_cpu_memory_in_place (`bool`, defaults to `False`):
-            Only used with `use_stream=True` and `low_cpu_mem_usage=True`. If True, CPU tensors of the module that are
-            views of a memory-mapped file (as loaded from safetensors with `low_cpu_mem_usage=True`) are page-locked
-            where they live with `cudaHostRegister`, so streamed onloading copies them to the device directly instead
-            of first copying them into a pinned buffer on every forward pass. Each file mapping is registered as a
-            whole, so every tensor of that file is pinned, and its pages stay resident and cannot be reclaimed by the
-            OS until the module is garbage collected. No second copy of the weights is allocated. Other CPU tensors,
-            and every tensor on platforms without `/proc/self/maps`, use the pinned staging path.
+            Only supported with `use_stream=True`, `low_cpu_mem_usage=True`, and no `offload_to_disk_path`. On Linux
+            with CUDA or ROCm, page-locks the memory-mapped `.safetensors` files backing the module's CPU weights in
+            place via `cudaHostRegister`. Streamed onloading can then copy directly from those mapped pages to the GPU
+            without copying each block into a pinned staging buffer on every forward pass and without allocating a
+            second copy of the weights in RAM. The mapped pages stay resident in RAM until the module is garbage
+            collected. Tensors not backed by a file mapping (and non-Linux platforms) fall back to pinned staging.
 
     Example:
         ```python
@@ -792,92 +790,12 @@ def _apply_group_offloading(module: torch.nn.Module, config: GroupOffloadingConf
         _pin_cpu_tensors_in_place(module)
 
 
-def _release_host_ranges(ranges: list[tuple[int, int]]) -> None:
-    cudart = torch.cuda.cudart()
-    for key in ranges:
-        entry = _HOST_REGISTERED_RANGES[key]
-        entry[0] -= 1
-        if entry[0] > 0:
-            continue
-        if int(cudart.cudaHostUnregister(key[0])) != 0:
-            logger.warning(f"Could not unregister the page-locked CPU range at {key[0]:#x}.")
-        del _HOST_REGISTERED_RANGES[key]
-
-
-def _file_mappings() -> list[tuple[int, int]]:
-    # Linux only; elsewhere nothing is page-locked in place.
-    try:
-        with open("/proc/self/maps") as f:
-            lines = f.readlines()
-    except OSError:
-        return []
-    mappings = []
-    for line in lines:
-        fields = line.split(maxsplit=5)
-        if len(fields) == 6 and fields[5].startswith("/") and not fields[5].startswith(("/dev/", "/memfd:")):
-            start, end = fields[0].split("-")
-            mappings.append((int(start, 16), int(end, 16)))
-    return sorted(mappings)
-
-
-def _pin_cpu_tensors_in_place(module: torch.nn.Module) -> None:
-    if not torch.cuda.is_available():
-        logger.warning("`pin_cpu_memory_in_place=True` needs a CUDA/ROCm device; falling back to pinned staging.")
-        return
-    # Whole file mappings are registered, never parts of one: CUDA rejects a copy that lies partly inside a
-    # registration, so page-rounded spans would break unregistered neighbours sharing the edge pages.
-    mappings = _file_mappings()
-    starts = [start for start, _ in mappings]
-    tensors_by_mapping: dict[tuple[int, int], list[torch.Tensor]] = {}
-    rejected = set()
-    num_skipped = 0
-    for tensor in itertools.chain(module.parameters(), module.buffers()):
-        if tensor.device.type != "cpu" or tensor.numel() == 0 or is_traceable_wrapper_subclass(tensor):
-            continue
-        storage = tensor.untyped_storage()
-        begin, end = storage.data_ptr(), storage.data_ptr() + storage.nbytes()
-        overlapping = []
-        i = max(bisect.bisect_right(starts, begin) - 1, 0)
-        while i < len(mappings) and mappings[i][0] < end:
-            if begin < mappings[i][1]:
-                overlapping.append(mappings[i])
-            i += 1
-        inside = len(overlapping) == 1 and overlapping[0][0] <= begin and end <= overlapping[0][1]
-        # Pinned through an existing registration: share it. Pinned any other way: leave the mapping alone.
-        if not inside or (tensor.is_pinned() and overlapping[0] not in _HOST_REGISTERED_RANGES):
-            rejected.update(overlapping)
-            num_skipped += 1
-            continue
-        tensors_by_mapping.setdefault(overlapping[0], []).append(tensor.data)
-
-    cudart = torch.cuda.cudart()
-    held = []
-    for mapping, tensors in tensors_by_mapping.items():
-        if mapping in _HOST_REGISTERED_RANGES:
-            _HOST_REGISTERED_RANGES[mapping][0] += 1
-            held.append(mapping)
-        elif mapping not in rejected and _register_host_range(cudart, mapping, tensors):
-            held.append(mapping)
-        else:
-            num_skipped += len(tensors)
-    if num_skipped and not held:
-        logger.warning(
-            "`pin_cpu_memory_in_place=True` has no effect: none of the CPU tensors is a view of a memory-mapped file "
-            "that can be page-locked as a whole (load the model from safetensors with `low_cpu_mem_usage=True`)."
-        )
-    elif num_skipped:
-        logger.info(
-            f"{num_skipped} CPU tensors are not views of a memory-mapped file that can be page-locked as a whole; "
-            "they use pinned staging."
-        )
-    if held:
-        weakref.finalize(module, _release_host_ranges, held)
+_CUDA_HOST_REGISTER_READ_ONLY = 8
 
 
 def _clear_last_cuda_error() -> None:
-    # A failed `cudaHostRegister` leaves its error pending, and PyTorch would raise it at the next kernel launch.
-    # `torch.cuda.cudart()` does not expose `cudaGetLastError`, so call it on the runtime library that is loaded.
-    # RTLD_NOLOAD: opening a runtime PyTorch did not load would clear that copy's error state instead of PyTorch's.
+    # A failed `cudaHostRegister` leaves a sticky error in the runtime that PyTorch would surface later.
+    # `RTLD_NOLOAD` ensures we only clear libraries PyTorch has already loaded into the process.
     mode = ctypes.DEFAULT_MODE | getattr(os, "RTLD_NOLOAD", 0)
     for library, name in (
         ("libcudart.so.13", "cudaGetLastError"),
@@ -892,19 +810,162 @@ def _clear_last_cuda_error() -> None:
             continue
 
 
-def _register_host_range(cudart, mapping: tuple[int, int], keepalive: list[torch.Tensor]) -> bool:
-    start, end = mapping
-    # Read-only first: memory-mapped checkpoints are usually mapped without write permission.
-    for flags in (_CUDA_HOST_REGISTER_READ_ONLY, 0):
-        if int(cudart.cudaHostRegister(start, end - start, flags)) != 0:
-            _clear_last_cuda_error()
+@dataclass
+class _PinnedMmapEntry:
+    refcount: int
+    storage: torch.UntypedStorage
+
+
+class _PinnedMmapRegistry:
+    """Process-wide refcount table for memory-mapped file ranges pinned with `cudaHostRegister`.
+
+    `cudaHostRegister` is process-global in the CUDA/HIP runtime and is not reference-counted: registering the same
+    address range twice fails with `cudaErrorHostMemoryAlreadyRegistered`, and one `cudaHostUnregister` unpins it for
+    the whole process. Tracking active `(start, end)` ranges here lets multiple modules share a mapped checkpoint file
+    safely and keeps one `UntypedStorage` handle alive until the range is unregistered.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: dict[tuple[int, int], _PinnedMmapEntry] = {}
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+    def contains(self, mapping: tuple[int, int]) -> bool:
+        with self._lock:
+            return mapping in self._entries
+
+    def ranges(self) -> list[tuple[int, int]]:
+        with self._lock:
+            return list(self._entries.keys())
+
+    def acquire(self, mapping: tuple[int, int], storage: torch.UntypedStorage) -> bool:
+        with self._lock:
+            entry = self._entries.get(mapping)
+            if entry is not None:
+                entry.refcount += 1
+                return True
+
+            if not (hasattr(torch, "cuda") and torch.cuda.is_available()):
+                return False
+            cudart = torch.cuda.cudart()
+            if cudart is None:
+                return False
+
+            start, end = mapping
+            # Try read-only registration first because safetensors mmaps checkpoint files read-only.
+            for flags in (_CUDA_HOST_REGISTER_READ_ONLY, 0):
+                if int(cudart.cudaHostRegister(start, end - start, flags)) == 0:
+                    self._entries[mapping] = _PinnedMmapEntry(refcount=1, storage=storage)
+                    return True
+                _clear_last_cuda_error()
+
+        logger.warning("Could not page-lock a memory-mapped CPU range in place; using pinned staging instead.")
+        return False
+
+    def release(self, mappings: list[tuple[int, int]]) -> None:
+        with self._lock:
+            to_unregister: list[tuple[int, torch.UntypedStorage]] = []
+            for key in mappings:
+                entry = self._entries.get(key)
+                if entry is None:
+                    continue
+                entry.refcount -= 1
+                if entry.refcount <= 0:
+                    del self._entries[key]
+                    to_unregister.append((key[0], entry.storage))
+
+        if not to_unregister or not (hasattr(torch, "cuda") and torch.cuda.is_available()):
+            return
+        cudart = torch.cuda.cudart()
+        if cudart is None:
+            return
+        for start, _storage in to_unregister:
+            if int(cudart.cudaHostUnregister(start)) != 0:
+                logger.warning(f"Could not unregister the page-locked CPU range at {start:#x}.")
+
+
+_PINNED_MMAP_REGISTRY = _PinnedMmapRegistry()
+
+
+def _pin_cpu_tensors_in_place(module: torch.nn.Module) -> None:
+    if not sys.platform.startswith("linux"):
+        logger.warning("`pin_cpu_memory_in_place=True` is only supported on Linux; falling back to pinned staging.")
+        return
+    if not (hasattr(torch, "cuda") and torch.cuda.is_available()):
+        logger.warning(
+            "`pin_cpu_memory_in_place=True` requires a CUDA or ROCm device; falling back to pinned staging."
+        )
+        return
+
+    # `/proc/self/maps` lists virtual memory mappings of the current Linux process (including inside containers and
+    # WSL2). Whole file mappings are registered rather than individual tensor byte spans because OS page-locking works
+    # at page granularity: page-rounding one tensor's span would partially cover adjacent tensors in the same file, and
+    # CUDA rejects copies from buffers that only partially overlap a registered range.
+    try:
+        with open("/proc/self/maps", encoding="utf-8") as f:
+            map_lines = f.readlines()
+    except OSError:
+        logger.warning("Could not read `/proc/self/maps`; falling back to pinned staging.")
+        return
+
+    mappings: list[tuple[int, int]] = []
+    for line in map_lines:
+        fields = line.split(maxsplit=5)
+        if len(fields) == 6 and fields[5].startswith("/") and not fields[5].startswith(("/dev/", "/memfd:")):
+            start, end = fields[0].split("-")
+            mappings.append((int(start, 16), int(end, 16)))
+    mappings.sort()
+    starts = [start for start, _ in mappings]
+
+    storage_by_mapping: dict[tuple[int, int], torch.UntypedStorage] = {}
+    tensor_counts: dict[tuple[int, int], int] = {}
+    rejected: set[tuple[int, int]] = set()
+    num_skipped = 0
+
+    for tensor in itertools.chain(module.parameters(), module.buffers()):
+        if tensor.device.type != "cpu" or tensor.numel() == 0 or is_traceable_wrapper_subclass(tensor):
+            continue
+        storage = tensor.untyped_storage()
+        begin, end = storage.data_ptr(), storage.data_ptr() + storage.nbytes()
+
+        overlapping = []
+        i = max(bisect.bisect_right(starts, begin) - 1, 0)
+        while i < len(mappings) and mappings[i][0] < end:
+            if begin < mappings[i][1]:
+                overlapping.append(mappings[i])
+            i += 1
+        fully_inside_one = len(overlapping) == 1 and overlapping[0][0] <= begin and end <= overlapping[0][1]
+        if not fully_inside_one or (tensor.is_pinned() and not _PINNED_MMAP_REGISTRY.contains(overlapping[0])):
+            rejected.update(overlapping)
+            num_skipped += 1
+            continue
+
+        mapping = overlapping[0]
+        storage_by_mapping.setdefault(mapping, storage)
+        tensor_counts[mapping] = tensor_counts.get(mapping, 0) + 1
+
+    held: list[tuple[int, int]] = []
+    for mapping, storage in storage_by_mapping.items():
+        if mapping not in rejected and _PINNED_MMAP_REGISTRY.acquire(mapping, storage):
+            held.append(mapping)
         else:
-            # The backing tensors (and so their mmap) live as long as the registration: unmapping a still-registered
-            # range corrupts the runtime's host-memory tracking.
-            _HOST_REGISTERED_RANGES[mapping] = [1, keepalive]
-            return True
-    logger.warning("Could not page-lock a memory-mapped CPU range in place; it will use pinned staging instead.")
-    return False
+            num_skipped += tensor_counts[mapping]
+
+    if num_skipped and not held:
+        logger.warning(
+            "`pin_cpu_memory_in_place=True` had no effect because none of the CPU tensors come from a memory-mapped "
+            "file (load the model from safetensors with `low_cpu_mem_usage=True`)."
+        )
+    elif num_skipped:
+        logger.info(
+            f"{num_skipped} CPU tensors are not backed by a memory-mapped file and will use pinned staging instead."
+        )
+    if held:
+        finalizer = weakref.finalize(module, _PINNED_MMAP_REGISTRY.release, held)
+        finalizer.atexit = False
 
 
 def _apply_group_offloading_block_level(module: torch.nn.Module, config: GroupOffloadingConfig) -> None:

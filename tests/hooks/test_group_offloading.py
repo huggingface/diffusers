@@ -22,7 +22,12 @@ import torch
 
 from diffusers import AutoencoderKL
 from diffusers.hooks import HookRegistry, ModelHook, group_offloading
-from diffusers.hooks.group_offloading import _HOST_REGISTERED_RANGES, _STREAM_PINNED_STAGING
+from diffusers.hooks.group_offloading import (
+    _PINNED_MMAP_REGISTRY,
+    _STREAM_PINNED_STAGING,
+    _PinnedMmapEntry,
+    _PinnedMmapRegistry,
+)
 from diffusers.models import ModelMixin
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from diffusers.utils import logging as diffusers_logging
@@ -898,7 +903,7 @@ class TestGroupOffloadingPinCpuMemoryInPlace:
             "pin_cpu_memory_in_place": True,
         }
         gc.collect()
-        before = len(_HOST_REGISTERED_RANGES)
+        before = len(_PINNED_MMAP_REGISTRY)
         first.enable_group_offload(torch_device, **kwargs)
         second.enable_group_offload(torch_device, **kwargs)
         x = torch.randn(4, 16, device=torch_device)
@@ -913,7 +918,7 @@ class TestGroupOffloadingPinCpuMemoryInPlace:
 
         del second
         gc.collect()
-        assert len(_HOST_REGISTERED_RANGES) == before
+        assert len(_PINNED_MMAP_REGISTRY) == before
 
     def test_pin_in_place_never_partially_covers_a_tensor(self, tmp_path):
         # Odd sizes: the last weight shares a page with "zzz_other", which safetensors stores after it and which
@@ -934,10 +939,11 @@ class TestGroupOffloadingPinCpuMemoryInPlace:
         )
         assert all(param.is_pinned() for param in model.parameters())
 
+        registered_ranges = _PINNED_MMAP_REGISTRY.ranges()
         for tensor in [other, *loaded.values()]:
             begin = tensor.untyped_storage().data_ptr()
             end = begin + tensor.untyped_storage().nbytes()
-            overlapping = [(s, e) for s, e in _HOST_REGISTERED_RANGES if s < end and begin < e]
+            overlapping = [(s, e) for s, e in registered_ranges if s < end and begin < e]
             assert len(overlapping) == 1 and overlapping[0][0] <= begin and end <= overlapping[0][1]
         assert torch.equal(other.to(torch_device).cpu(), other)
 
@@ -947,7 +953,7 @@ class TestGroupOffloadingPinCpuMemoryInPlace:
         model_ref.load_state_dict(model.state_dict())
         model_ref.to(torch_device)
         gc.collect()
-        before = len(_HOST_REGISTERED_RANGES)
+        before = len(_PINNED_MMAP_REGISTRY)
         model.enable_group_offload(
             torch_device,
             offload_type="block_level",
@@ -956,11 +962,38 @@ class TestGroupOffloadingPinCpuMemoryInPlace:
             low_cpu_mem_usage=True,
             pin_cpu_memory_in_place=True,
         )
-        assert len(_HOST_REGISTERED_RANGES) == before
+        assert len(_PINNED_MMAP_REGISTRY) == before
         assert not any(param.is_pinned() for param in model.parameters())
         x = torch.randn(4, 16, device=torch_device)
         with torch.no_grad():
             assert torch.equal(model(x), model_ref(x))
+
+    def test_pin_in_place_non_linux_falls_back_to_staging(self, tmp_path, monkeypatch, caplog):
+        model = DummyModel(16, 32, 16, num_layers=2).eval()
+        ckpt = tmp_path / "dummy.safetensors"
+        safetensors.torch.save_file(model.state_dict(), str(ckpt))
+        model.load_state_dict(safetensors.torch.load_file(str(ckpt), device="cpu"), assign=True)
+
+        model_ref = DummyModel(16, 32, 16, num_layers=2).eval()
+        model_ref.load_state_dict(model.state_dict(), strict=True)
+        model_ref.to(torch_device)
+
+        monkeypatch.setattr(group_offloading.sys, "platform", "darwin")
+        logger = diffusers_logging.get_logger("diffusers.hooks.group_offloading")
+        with caplog.at_level(logging.WARNING, logger=logger.name):
+            model.enable_group_offload(
+                torch_device,
+                offload_type="block_level",
+                num_blocks_per_group=1,
+                use_stream=True,
+                low_cpu_mem_usage=True,
+                pin_cpu_memory_in_place=True,
+            )
+        assert "only supported on Linux" in caplog.text
+        assert not any(param.is_pinned() for param in model.parameters())
+        x = torch.randn(4, 16, device=torch_device)
+        with torch.no_grad():
+            assert torch.allclose(model(x), model_ref(x), atol=1e-5)
 
 
 def test_clear_last_cuda_error_only_touches_loaded_runtimes(monkeypatch):
@@ -982,3 +1015,17 @@ def test_clear_last_cuda_error_only_touches_loaded_runtimes(monkeypatch):
 
     assert modes and all(mode & group_offloading.os.RTLD_NOLOAD for mode in modes)
     assert cleared == [("libcudart.so.12", "cudaGetLastError"), ("libamdhip64.so.7", "hipGetLastError")]
+
+
+def test_pinned_mmap_registry_release_skips_when_cuda_unavailable(monkeypatch):
+    registry = _PinnedMmapRegistry()
+    storage = torch.zeros(4, dtype=torch.float32).untyped_storage()
+    mapping = (0x1000, 0x2000)
+    registry._entries[mapping] = _PinnedMmapEntry(refcount=1, storage=storage)
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(
+        torch.cuda, "cudart", lambda: (_ for _ in ()).throw(AssertionError("cudart should not be called"))
+    )
+    registry.release([mapping])
+    assert len(registry) == 0
