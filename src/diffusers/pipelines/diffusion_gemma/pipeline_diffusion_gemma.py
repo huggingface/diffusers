@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any, Callable
 
 import torch
@@ -28,12 +29,54 @@ from ...schedulers import (
     UniformRefinementScheduler,
 )
 from ...utils import deprecate, logging, replace_example_docstring
-from ..discrete_sampling import prepare_sampling_logits
 from ..pipeline_utils import DiffusionPipeline
 from .pipeline_output import DiffusionGemmaPipelineOutput
 
 
 logger = logging.get_logger(__name__)
+
+
+# Copied from diffusers.pipelines.llada2.pipeline_llada2._top_p_filtering
+def _top_p_filtering(logits: torch.Tensor, top_p: float | None) -> torch.Tensor:
+    """Nucleus (top-p) logit filtering."""
+    if top_p is None or top_p == 1.0:
+        return logits
+    if not (0.0 < top_p <= 1.0):
+        raise ValueError(f"`top_p` must be in (0, 1], got {top_p}.")
+
+    sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=-1)
+    sorted_probs = torch.softmax(sorted_logits, dim=-1)
+    cumulative_probs = sorted_probs.cumsum(dim=-1)
+
+    sorted_indices_to_remove = cumulative_probs > float(top_p)
+    sorted_indices_to_remove[..., 1:] = sorted_indices_to_remove[..., :-1].clone()
+    sorted_indices_to_remove[..., 0] = 0
+
+    sorted_logits = sorted_logits.masked_fill(sorted_indices_to_remove, torch.finfo(sorted_logits.dtype).min)
+    filtered = logits.scatter(-1, sorted_indices, sorted_logits)
+    return filtered
+
+
+# Copied from diffusers.pipelines.llada2.pipeline_llada2._top_k_filtering
+def _top_k_filtering(logits: torch.Tensor, top_k: int | None) -> torch.Tensor:
+    """Top-k logit filtering."""
+    if top_k is None or top_k <= 0:
+        return logits
+    if top_k >= logits.shape[-1]:
+        return logits
+    values, _ = torch.topk(logits, k=top_k, dim=-1)
+    min_keep = values[..., -1, None]
+    return logits.masked_fill(logits < min_keep, torch.finfo(logits.dtype).min)
+
+
+# Copied from diffusers.pipelines.llada2.pipeline_llada2.prepare_sampling_logits
+def prepare_sampling_logits(logits, temperature, top_k=None, top_p=None):
+    if temperature < 0:
+        raise ValueError(f"`temperature` must be >= 0, got {temperature}.")
+    if temperature == 0:
+        return None
+    scaled = logits if temperature == 1 else logits / temperature
+    return _top_p_filtering(_top_k_filtering(scaled, top_k), top_p)
 
 
 EXAMPLE_DOC_STRING = """
@@ -364,9 +407,15 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
                 decoder_attention_mask=decoder_attention_mask,
             )
 
+            step_params = inspect.signature(self.scheduler.step).parameters
             step_kwargs = {}
-            if isinstance(self.scheduler, UniformRefinementScheduler):
-                step_kwargs.update(threshold=threshold, editing_threshold=editing_threshold, committed=None)
+            for name, value in (
+                ("threshold", threshold),
+                ("editing_threshold", editing_threshold),
+                ("committed", None),
+            ):
+                if name in step_params:
+                    step_kwargs[name] = value
 
             # Start from a fully random canvas and denoise it.
             canvas = torch.randint(
@@ -397,11 +446,13 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
                 ).logits.clone()
 
                 step_temperature = temperature
-                if isinstance(self.scheduler, EntropyBoundScheduler):
+                if hasattr(self.scheduler, "temperatures"):
                     if temperature is None:
-                        step_temperature = self.scheduler.get_temperature(t)
+                        step_temperature = self.scheduler.temperatures[t].item()
                     elif temperature == 0:
-                        raise ValueError("`EntropyBoundScheduler` requires a positive sampling temperature.")
+                        raise ValueError(
+                            f"`{type(self.scheduler).__name__}` requires a positive sampling temperature."
+                        )
                 sampling_logits = prepare_sampling_logits(logits, step_temperature or 0.0, top_k, top_p)
                 scheduler_output = self.scheduler.step(
                     logits, t, canvas, sampling_logits=sampling_logits, generator=generator, **step_kwargs

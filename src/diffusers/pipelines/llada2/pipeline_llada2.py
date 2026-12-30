@@ -21,13 +21,52 @@ import torch
 from tqdm.auto import tqdm
 
 from ...callbacks import MultiPipelineCallbacks, PipelineCallback
-from ...schedulers import BlockRefinementScheduler, DiscreteSchedulerOutput
+from ...schedulers import BlockRefinementScheduler
 from ...utils import BaseOutput, logging, replace_example_docstring
-from ..discrete_sampling import prepare_sampling_logits
 from ..pipeline_utils import DiffusionPipeline
 
 
 logger = logging.get_logger(__name__)
+
+
+def _top_p_filtering(logits: torch.Tensor, top_p: float | None) -> torch.Tensor:
+    """Nucleus (top-p) logit filtering."""
+    if top_p is None or top_p == 1.0:
+        return logits
+    if not (0.0 < top_p <= 1.0):
+        raise ValueError(f"`top_p` must be in (0, 1], got {top_p}.")
+
+    sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=-1)
+    sorted_probs = torch.softmax(sorted_logits, dim=-1)
+    cumulative_probs = sorted_probs.cumsum(dim=-1)
+
+    sorted_indices_to_remove = cumulative_probs > float(top_p)
+    sorted_indices_to_remove[..., 1:] = sorted_indices_to_remove[..., :-1].clone()
+    sorted_indices_to_remove[..., 0] = 0
+
+    sorted_logits = sorted_logits.masked_fill(sorted_indices_to_remove, torch.finfo(sorted_logits.dtype).min)
+    filtered = logits.scatter(-1, sorted_indices, sorted_logits)
+    return filtered
+
+
+def _top_k_filtering(logits: torch.Tensor, top_k: int | None) -> torch.Tensor:
+    """Top-k logit filtering."""
+    if top_k is None or top_k <= 0:
+        return logits
+    if top_k >= logits.shape[-1]:
+        return logits
+    values, _ = torch.topk(logits, k=top_k, dim=-1)
+    min_keep = values[..., -1, None]
+    return logits.masked_fill(logits < min_keep, torch.finfo(logits.dtype).min)
+
+
+def prepare_sampling_logits(logits, temperature, top_k=None, top_p=None):
+    if temperature < 0:
+        raise ValueError(f"`temperature` must be >= 0, got {temperature}.")
+    if temperature == 0:
+        return None
+    scaled = logits if temperature == 1 else logits / temperature
+    return _top_p_filtering(_top_k_filtering(scaled, top_k), top_p)
 
 
 EXAMPLE_DOC_STRING = """
@@ -239,29 +278,6 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 f"`callback_on_step_end_tensor_inputs` has to be in {self._callback_tensor_inputs}, but found "
                 f"{[k for k in callback_on_step_end_tensor_inputs if k not in self._callback_tensor_inputs]}"
             )
-
-    @staticmethod
-    def _resolve_transfer(
-        scheduler_output: DiscreteSchedulerOutput,
-        editable: torch.BoolTensor,
-        finished: torch.BoolTensor,
-        eos_early_stop: bool,
-    ) -> tuple[torch.BoolTensor, torch.BoolTensor]:
-        """
-        Turn a scheduler output into the positions this step is allowed to write.
-
-        The scheduler proposes; the pipeline decides. Prompt positions are frozen (`editable`) and rows that already
-        emitted EOS are frozen wholesale, so later blocks cannot extend them.
-        """
-        committed_mask = scheduler_output.committed_mask
-        edited_mask = scheduler_output.edited_mask
-        if edited_mask is None:
-            edited_mask = torch.zeros_like(committed_mask)
-        edited_mask = edited_mask & editable
-        final_transfer = (committed_mask | edited_mask) & editable
-        if eos_early_stop and finished.any():
-            final_transfer = final_transfer & ~finished[:, None]
-        return edited_mask, final_transfer
 
     @torch.no_grad()
     @replace_example_docstring(EXAMPLE_DOC_STRING)
@@ -507,9 +523,14 @@ class LLaDA2Pipeline(DiffusionPipeline):
                     generator=generator,
                     **step_kwargs,
                 )
-                edited_mask, final_transfer = self._resolve_transfer(
-                    scheduler_output, editable, finished, eos_early_stop
-                )
+                committed_mask = scheduler_output.committed_mask
+                edited_mask = scheduler_output.edited_mask
+                if edited_mask is None:
+                    edited_mask = torch.zeros_like(committed_mask)
+                edited_mask = edited_mask & editable
+                final_transfer = (committed_mask | edited_mask) & editable
+                if eos_early_stop and finished.any():
+                    final_transfer = final_transfer & ~finished[:, None]
                 if final_transfer.any():
                     block_x[:, -block_length:] = torch.where(
                         final_transfer, scheduler_output.prev_sample, block_tokens
