@@ -12,6 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import builtins
 import json
 import os
 
@@ -62,7 +63,7 @@ class TestGetCheckpointShardFiles:
         with pytest.raises(ValueError):
             _get_checkpoint_shard_files(model_dir, index_filename)
 
-    def test_reads_utf8_index_file(self, tmp_path):
+    def test_reads_utf8_index_file(self, tmp_path, monkeypatch):
         model_dir = os.path.join(tmp_path, "model")
         os.makedirs(model_dir)
         shard_path = os.path.join(model_dir, "shard.safetensors")
@@ -72,6 +73,18 @@ class TestGetCheckpointShardFiles:
         index_filename = os.path.join(model_dir, "diffusion_pytorch_model.safetensors.index.json")
         with open(index_filename, "w", encoding="utf-8") as f:
             json.dump(index, f, ensure_ascii=False)
+
+        # Force a non-UTF-8 fallback encoding so this regression test fails on UTF-8 CI runners too
+        # if `encoding="utf-8"` is ever removed from `_get_checkpoint_shard_files`.
+        real_open = builtins.open
+
+        def open_with_ascii_default(file, mode="r", *args, **kwargs):
+            is_index = isinstance(file, (str, os.PathLike)) and os.fspath(file) == index_filename
+            if is_index and "b" not in mode and kwargs.get("encoding") is None:
+                kwargs["encoding"] = "ascii"
+            return real_open(file, mode, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", open_with_ascii_default)
 
         shard_filenames, sharded_metadata = _get_checkpoint_shard_files(model_dir, index_filename)
         assert shard_filenames == [shard_path]
