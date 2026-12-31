@@ -468,6 +468,13 @@ class CogVideoXDPMScheduler(SchedulerMixin, ConfigMixin):
 
         # 2. compute alphas, betas
         alpha_prod_t = self.alphas_cumprod[timestep]
+        # With `rescale_betas_zero_snr=True`, the final timestep has `alpha_prod_t == 0`, which
+        # would otherwise produce inf/NaN below (division by zero in the epsilon branch, log(0)
+        # in get_variables). Clamp using `sample`'s dtype eps: the arithmetic below resolves to
+        # `sample`'s (often lower-precision) dtype regardless of `alpha_prod_t`'s own dtype, so
+        # an eps that's only safe in `alpha_prod_t`'s dtype can still underflow to zero there
+        # (e.g. alphas_cumprod stays float64 for "scaled_linear").
+        alpha_prod_t = alpha_prod_t.clamp(min=torch.finfo(sample.dtype).eps)
         alpha_prod_t_prev = self.alphas_cumprod[prev_timestep] if prev_timestep >= 0 else self.final_alpha_cumprod
         alpha_prod_t_back = self.alphas_cumprod[timestep_back] if timestep_back is not None else None
 

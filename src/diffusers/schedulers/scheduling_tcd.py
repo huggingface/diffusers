@@ -657,7 +657,7 @@ class TCDScheduler(SchedulerMixin, ConfigMixin):
         if self.config.prediction_type == "epsilon":  # noise-prediction
             # With `rescale_betas_zero_snr=True`, the final timestep has `alpha_prod_t == 0`,
             # which would otherwise divide by zero here and produce inf/NaN.
-            safe_alpha_prod_t = alpha_prod_t.clamp(min=torch.finfo(alpha_prod_t.dtype).eps)
+            safe_alpha_prod_t = alpha_prod_t.clamp(min=torch.finfo(sample.dtype).eps)
             pred_original_sample = (sample - beta_prod_t.sqrt() * model_output) / safe_alpha_prod_t.sqrt()
             pred_epsilon = model_output
             pred_noised_sample = alpha_prod_s.sqrt() * pred_original_sample + beta_prod_s.sqrt() * pred_epsilon
