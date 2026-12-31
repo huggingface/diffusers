@@ -70,31 +70,28 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
     def set_timesteps(self, num_inference_steps: int, device: str | torch.device | None = None) -> None:
         if num_inference_steps <= 0:
             raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
+        # `num_inference_steps` is the number of model calls. Each corrector sweep costs one call, so the first
+        # `corrected_steps` predictor steps are each followed by `corrector_steps` sweeps, and the rest by none.
+        corrector_steps = self.config.corrector_steps
+        corrected_steps = (num_inference_steps - 1) // (1 + corrector_steps)
+        predictor_steps = num_inference_steps - corrected_steps * corrector_steps
+
+        # One entry per model call. A predictor call moves from `alphas[i]` to `alphas[i + 1]`,
+        # a corrector call stays at the same level.
+        alphas = [0.0]
+        is_corrector = []
+        for i in range(predictor_steps):
+            alphas.append((i + 1) / predictor_steps)
+            is_corrector.append(False)
+            if i < corrected_steps:
+                alphas.extend([(i + 1) / predictor_steps] * corrector_steps)
+                is_corrector.extend([True] * corrector_steps)
+
         self.num_inference_steps = num_inference_steps
-        self.timesteps = torch.arange(num_inference_steps, device=device)
-
-    # Copied from diffusers.schedulers.scheduling_block_refinement.BlockRefinementScheduler._validate_step_index
-    def _validate_step_index(self, step_index, allow_overrun=False):
-        if isinstance(step_index, torch.Tensor):
-            step_index = step_index.item()
-        if (
-            type(step_index) is not int
-            or step_index < 0
-            or (not allow_overrun and step_index >= self.num_inference_steps)
-        ):
-            raise ValueError(f"Invalid `step_index` {step_index} for {self.num_inference_steps} steps.")
-        return step_index
-
-    @staticmethod
-    # Copied from diffusers.schedulers.scheduling_block_refinement.BlockRefinementScheduler._sample_tokens
-    def _sample_tokens(model_output, sampling_logits, generator):
-        if sampling_logits is None:
-            tokens = model_output.argmax(dim=-1)
-        else:
-            probs = sampling_logits.flatten(0, 1).float().softmax(dim=-1)
-            tokens = torch.multinomial(probs, 1, generator=generator).view(model_output.shape[:-1])
-        confidence = model_output.float().softmax(dim=-1).gather(-1, tokens.unsqueeze(-1)).squeeze(-1)
-        return tokens, confidence
+        # The noise level of the canvas going into each call (`alpha(t) = 1 - t`).
+        self.timesteps = torch.tensor([1 - alpha for alpha in alphas[:-1]], device=device)
+        self.alphas = alphas
+        self.is_corrector = is_corrector
 
     @staticmethod
     def _to_loo_logits(logits: torch.Tensor, tokens: torch.LongTensor, alpha: float) -> torch.Tensor:
@@ -145,13 +142,20 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
                 Use `prev_sample` as the input to the next step. If `return_dict=False`, the first tuple element
                 contains the updated token IDs.
         """
-        step_index = self._validate_step_index(step_index)
-        sampled_tokens, sampled_probs = self._sample_tokens(model_output, sampling_logits, generator)
+        if isinstance(step_index, torch.Tensor):
+            step_index = step_index.item()
+        if self.is_corrector[step_index]:
+            # Same noise level: re-draw the worst-fitting positions.
+            return self._step_correct(model_output, step_index, sample, generator=generator, return_dict=return_dict)
+        if sampling_logits is None:
+            sampled_tokens = model_output.argmax(dim=-1)
+        else:
+            probs = sampling_logits.flatten(0, 1).float().softmax(dim=-1)
+            sampled_tokens = torch.multinomial(probs, 1, generator=generator).view(model_output.shape[:-1])
+        sampled_probs = model_output.float().softmax(dim=-1).gather(-1, sampled_tokens.unsqueeze(-1)).squeeze(-1)
 
         vocab_size = model_output.shape[-1]
-        num_steps = self.num_inference_steps
-        alpha_t = step_index / num_steps
-        alpha_s = (step_index + 1) / num_steps
+        alpha_t, alpha_s = self.alphas[step_index], self.alphas[step_index + 1]
         survival = alpha_t / alpha_s
 
         same = (sample == sampled_tokens).float()
@@ -212,7 +216,7 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         keys = keys + (-torch.log(-torch.log(u)))
         return torch.topk(keys, k=k_eff, dim=-1).indices
 
-    def step_correct(
+    def _step_correct(
         self,
         model_output: torch.Tensor,
         step_index: int | torch.Tensor,
@@ -234,7 +238,7 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
             model_output (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
                 Raw logits from the model recomputed on the current (post-predictor) `sample`.
             step_index (`int`):
-                Zero-based index of the predictor step that just finished.
+                Zero-based index into the flattened schedule.
             sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
                 Current block token IDs to refine.
             generator (`torch.Generator`, *optional*):
@@ -242,8 +246,9 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
             return_dict (`bool`):
                 Whether to return a [`DiscreteSchedulerOutput`] or a plain tuple.
         """
-        # The corrector acts at the cleaner time `s` reached by the predictor, i.e. one grid point on.
-        alpha_s = (self._validate_step_index(step_index) + 1) / self.num_inference_steps
+        if isinstance(step_index, torch.Tensor):
+            step_index = step_index.item()
+        alpha_s = self.alphas[step_index + 1]
         vocab_size = model_output.shape[-1]
 
         # Match the reference corrector, which forms the conditional in float64 (the LOO correction reaches ~log(K)).
@@ -276,12 +281,12 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         committed_mask[rows, positions] = True
 
         if not return_dict:
-            return prev_sample, prev_sample, sampled_probs, model_output, committed_mask, None
+            return prev_sample, prev_sample, sampled_probs, None, committed_mask, None
         return DiscreteSchedulerOutput(
             prev_sample=prev_sample,
             pred_original_sample=prev_sample,
             sampled_probs=sampled_probs,
-            pred_logits=model_output,
+            pred_logits=None,
             committed_mask=committed_mask,
         )
 

@@ -16,7 +16,7 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(16)
         self.assertEqual(scheduler.num_inference_steps, 16)
         self.assertEqual(len(scheduler.timesteps), 16)
-        self.assertTrue(torch.equal(scheduler.timesteps, torch.arange(16)))
+        torch.testing.assert_close(scheduler.timesteps, 1 - torch.arange(16) / 16)
 
     def test_set_timesteps_invalid(self):
         scheduler = self.get_scheduler()
@@ -30,7 +30,7 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(n)
         sample = torch.randint(0, 100, (2, 16))
         logits = torch.zeros(2, 16, 100)
-        out = scheduler.step(logits, step_index=scheduler.timesteps[n - 1], sample=sample)
+        out = scheduler.step(logits, step_index=n - 1, sample=sample)
         self.assertTrue(torch.equal(out.prev_sample, out.pred_original_sample))
         # alpha_s = 1 leaves the clean route as the only one with mass, so every position commits.
         self.assertTrue(bool(out.committed_mask.all()))
@@ -53,7 +53,7 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (3, 16))
         logits = torch.randn(3, 16, 100)
-        out = scheduler.step(logits, step_index=scheduler.timesteps[2], sample=sample)
+        out = scheduler.step(logits, step_index=2, sample=sample)
         self.assertEqual(out.prev_sample.shape, sample.shape)
         self.assertEqual(out.pred_original_sample.shape, sample.shape)
         self.assertEqual(out.sampled_probs.shape, sample.shape)
@@ -65,7 +65,7 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (1, 16))
         logits = torch.randn(1, 16, 100)
-        out = scheduler.step(logits, step_index=scheduler.timesteps[2], sample=sample, return_dict=False)
+        out = scheduler.step(logits, step_index=2, sample=sample, return_dict=False)
         self.assertIsInstance(out, tuple)
         # Fixed arity, always including the trailing `edited_mask` even when it is None (matches AmusedScheduler).
         self.assertEqual(len(out), 6)
@@ -81,18 +81,27 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         moved = diff.abs() > 0
         self.assertTrue(torch.equal(moved.sum(dim=-1), torch.ones(2, 16, dtype=torch.long)))
 
+    def test_set_timesteps_with_corrector(self):
+        scheduler = self.get_scheduler(corrector_steps=2)
+        scheduler.set_timesteps(7)
+        self.assertEqual(len(scheduler.timesteps), 7)
+        self.assertEqual(scheduler.is_corrector, [False, True, True, False, True, True, False])
+        expected_alphas = [0.0, 1 / 3, 1 / 3, 1 / 3, 2 / 3, 2 / 3, 2 / 3, 1.0]
+        torch.testing.assert_close(torch.tensor(scheduler.alphas), torch.tensor(expected_alphas))
+
     def test_step_correct_output_shapes(self):
         scheduler = self.get_scheduler(corrector_steps=1, corrector_k=4)
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (3, 16))
         logits = torch.randn(3, 16, 100)
-        out = scheduler.step_correct(logits, step_index=scheduler.timesteps[2], sample=sample)
+        out = scheduler._step_correct(logits, step_index=2, sample=sample)
         self.assertEqual(out.prev_sample.shape, sample.shape)
         self.assertEqual(out.prev_sample.dtype, sample.dtype)
         # A sweep reports at full sequence length, not `(batch, corrector_k)`.
         self.assertEqual(out.pred_original_sample.shape, sample.shape)
         self.assertEqual(out.sampled_probs.shape, sample.shape)
         self.assertEqual(out.committed_mask.shape, sample.shape)
+        self.assertIsNone(out.pred_logits)
 
     def test_step_correct_resamples_at_most_k(self):
         # A corrector sweep holds all but `corrector_k` positions per row fixed.
@@ -101,7 +110,7 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (4, 16))
         logits = torch.randn(4, 16, 100)
-        out = scheduler.step_correct(logits, step_index=scheduler.timesteps[2], sample=sample)
+        out = scheduler._step_correct(logits, step_index=2, sample=sample)
         changed = (out.prev_sample != sample).sum(dim=-1)
         self.assertTrue(torch.all(changed <= k))
         self.assertTrue(torch.all(out.committed_mask.sum(dim=-1) == k))
@@ -111,9 +120,10 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (1, 16))
         logits = torch.randn(1, 16, 100)
-        out = scheduler.step_correct(logits, step_index=scheduler.timesteps[2], sample=sample, return_dict=False)
+        out = scheduler._step_correct(logits, step_index=2, sample=sample, return_dict=False)
         self.assertIsInstance(out, tuple)
         self.assertEqual(len(out), 6)
+        self.assertIsNone(out[3])
         self.assertIsNone(out[-1])
 
     def test_corrector_is_independent_of_previous_predictor_calls(self):
@@ -121,14 +131,13 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         scheduler.set_timesteps(8)
         sample = torch.randint(0, 100, (2, 16))
         logits = torch.randn(2, 16, 100)
-        timestep = scheduler.timesteps[2]
 
-        fresh = scheduler.step_correct(
-            logits, step_index=timestep, sample=sample, generator=torch.Generator().manual_seed(0)
+        fresh = scheduler._step_correct(
+            logits, step_index=2, sample=sample, generator=torch.Generator().manual_seed(0)
         )
         scheduler.step(logits, 5, sample)
-        advanced = scheduler.step_correct(
-            logits, step_index=timestep, sample=sample, generator=torch.Generator().manual_seed(0)
+        advanced = scheduler._step_correct(
+            logits, step_index=2, sample=sample, generator=torch.Generator().manual_seed(0)
         )
         self.assertTrue(torch.equal(fresh.prev_sample, advanced.prev_sample))
 
@@ -141,8 +150,8 @@ class DiscreteDDIMSchedulerTest(unittest.TestCase):
         logits = torch.full((2, 8, 16), -20.0)
         logits[:, :, 7] = 20.0
 
-        out = scheduler.step_correct(
-            logits, step_index=scheduler.timesteps[-1], sample=sample, generator=torch.Generator().manual_seed(0)
+        out = scheduler._step_correct(
+            logits, step_index=len(scheduler.timesteps) - 1, sample=sample, generator=torch.Generator().manual_seed(0)
         )
         self.assertTrue(torch.equal(out.committed_mask.sum(dim=-1), torch.full((2,), 2, dtype=torch.long)))
         self.assertTrue(bool((out.prev_sample[out.committed_mask] == 7).all()))

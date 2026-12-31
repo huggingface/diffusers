@@ -14,17 +14,15 @@ class UniformRefinementSchedulerTest(unittest.TestCase):
     def test_set_timesteps(self):
         scheduler = self.get_scheduler(16)
         self.assertEqual(len(scheduler.timesteps), 16)
-        self.assertTrue(torch.equal(scheduler.timesteps, torch.arange(16)))
+        torch.testing.assert_close(scheduler.timesteps, 1 - torch.arange(16) / 16)
 
     def test_cumulative_quota_progression(self):
         scheduler = self.get_scheduler()
         sample = torch.randint(0, 64, (1, 256))
         logits = torch.zeros(1, 256, 64)
-        out0 = scheduler.step(logits, step_index=scheduler.timesteps[0], sample=sample)
+        out0 = scheduler.step(logits, step_index=0, sample=sample)
         self.assertEqual(out0.committed_mask.sum().item(), 6)
-        out1 = scheduler.step(
-            logits, step_index=scheduler.timesteps[1], sample=out0.prev_sample, committed=out0.committed_mask
-        )
+        out1 = scheduler.step(logits, step_index=1, sample=out0.prev_sample, committed=out0.committed_mask)
         self.assertEqual((out0.committed_mask | out1.committed_mask).sum().item(), 11)
         self.assertEqual(out1.committed_mask.sum().item(), 5)
 
@@ -32,7 +30,7 @@ class UniformRefinementSchedulerTest(unittest.TestCase):
         scheduler = self.get_scheduler()
         sample = torch.randint(0, 64, (1, 256))
         logits = torch.zeros(1, 256, 64)
-        out = scheduler.step(logits, step_index=scheduler.timesteps[47], sample=sample)
+        out = scheduler.step(logits, step_index=47, sample=sample)
         self.assertTrue(out.committed_mask.all())
 
     def test_threshold_commits_beyond_quota(self):
@@ -50,9 +48,7 @@ class UniformRefinementSchedulerTest(unittest.TestCase):
         committed = torch.ones_like(sample, dtype=torch.bool)  # pretend all committed
         logits = torch.zeros(1, 256, 64)
         logits[0, 0, 1] = 1e6  # confidently predicts token 1 at position 0 (differs from current token 0)
-        out = scheduler.step(
-            logits, step_index=scheduler.timesteps[24], sample=sample, committed=committed, editing_threshold=0.5
-        )
+        out = scheduler.step(logits, step_index=24, sample=sample, committed=committed, editing_threshold=0.5)
         self.assertEqual(out.prev_sample[0, 0].item(), 1)
         self.assertTrue((out.prev_sample[0, 1:] == 0).all())
         self.assertEqual(out.edited_mask.sum().item(), 1)
@@ -89,7 +85,7 @@ class UniformRefinementSchedulerTest(unittest.TestCase):
             logits[0, :, 5] = 20.0
             out = scheduler.step(
                 logits,
-                scheduler.timesteps[24],
+                24,
                 sample,
                 committed=torch.ones_like(sample, dtype=torch.bool),
                 editing_threshold=editing_threshold,
@@ -100,11 +96,11 @@ class UniformRefinementSchedulerTest(unittest.TestCase):
         # Silently re-initializing the committed state would hide a caller error.
         scheduler = self.get_scheduler()
         logits = torch.zeros(1, 8, 32)
-        first = scheduler.step(logits, scheduler.timesteps[0], torch.arange(8).view(1, 8))
+        first = scheduler.step(logits, 0, torch.arange(8).view(1, 8))
         with self.assertRaisesRegex(ValueError, "same shape"):
             scheduler.step(
                 torch.zeros(1, 4, 32),
-                scheduler.timesteps[1],
+                1,
                 torch.arange(4).view(1, 4),
                 committed=first.committed_mask,
             )
@@ -113,6 +109,6 @@ class UniformRefinementSchedulerTest(unittest.TestCase):
         scheduler = self.get_scheduler()
         sample = torch.randint(0, 100, (1, 16))
         logits = torch.randn(1, 16, 100)
-        out = scheduler.step(logits, step_index=scheduler.timesteps[0], sample=sample, return_dict=False)
+        out = scheduler.step(logits, step_index=0, sample=sample, return_dict=False)
         self.assertIsInstance(out, tuple)
         self.assertEqual(len(out), 6)

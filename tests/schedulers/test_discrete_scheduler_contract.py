@@ -52,17 +52,17 @@ class TestDiscreteSchedulerContract:
 
     def test_explicit_indices(self, scheduler_cls, step_kwargs, make_sample):
         scheduler = self._scheduler(scheduler_cls)
-        assert torch.equal(scheduler.timesteps, torch.arange(NUM_STEPS))
+        expected_timesteps = 1 - torch.arange(NUM_STEPS) / NUM_STEPS
+        torch.testing.assert_close(scheduler.timesteps, expected_timesteps)
         with pytest.raises(ValueError):
             scheduler.set_timesteps(0)
-        for invalid in (-1, 0.5):
-            with pytest.raises(ValueError, match="step_index"):
-                scheduler.step(_logits(), invalid, make_sample(), **step_kwargs)
 
         def run(index):
-            return scheduler.step(
-                _logits(), index, make_sample(), generator=torch.Generator().manual_seed(0), **step_kwargs
-            )
+            logits = _logits()
+            kwargs = dict(step_kwargs)
+            if isinstance(scheduler, EntropyBoundScheduler):
+                kwargs["sampling_logits"] = logits / scheduler.temperatures[index]
+            return scheduler.step(logits, index, make_sample(), generator=torch.Generator().manual_seed(0), **kwargs)
 
         first = run(0)
         run(2)
@@ -74,8 +74,10 @@ class TestDiscreteSchedulerContract:
         scheduler = self._scheduler(scheduler_cls)
         sample = make_sample()
         logits = _logits()
+        if isinstance(scheduler, EntropyBoundScheduler):
+            step_kwargs = {**step_kwargs, "sampling_logits": logits / scheduler.temperatures[0]}
 
-        output = scheduler.step(logits, scheduler.timesteps[0], sample, **step_kwargs)
+        output = scheduler.step(logits, 0, sample, **step_kwargs)
 
         assert isinstance(output, DiscreteSchedulerOutput)
         for field in ("prev_sample", "pred_original_sample"):
@@ -97,20 +99,20 @@ class TestDiscreteSchedulerContract:
         scheduler = self._scheduler(scheduler_cls)
         sample = make_sample()
         logits = _logits()
+        if isinstance(scheduler, EntropyBoundScheduler):
+            step_kwargs = {**step_kwargs, "sampling_logits": logits / scheduler.temperatures[0]}
 
         # Seeded per call: these schedulers draw, so only a fixed generator makes the two comparable.
         as_tuple = scheduler.step(
             logits,
-            scheduler.timesteps[0],
+            0,
             sample,
             **step_kwargs,
             generator=torch.Generator().manual_seed(0),
             return_dict=False,
         )
         scheduler.set_timesteps(NUM_STEPS)
-        as_output = scheduler.step(
-            logits, scheduler.timesteps[0], sample, **step_kwargs, generator=torch.Generator().manual_seed(0)
-        )
+        as_output = scheduler.step(logits, 0, sample, **step_kwargs, generator=torch.Generator().manual_seed(0))
 
         assert isinstance(as_tuple, tuple)
         assert len(as_tuple) == 6
@@ -129,7 +131,7 @@ class TestDiscreteSchedulerContract:
 
         output = scheduler.step(
             logits,
-            scheduler.timesteps[0],
+            0,
             make_sample(),
             sampling_logits=logits / 0.3,
             generator=torch.Generator().manual_seed(0),
@@ -153,6 +155,8 @@ class TestDiscreteSchedulerContract:
                 kwargs = dict(step_kwargs)
                 if isinstance(scheduler, UniformRefinementScheduler):
                     kwargs["committed"] = committed
+                elif isinstance(scheduler, EntropyBoundScheduler):
+                    kwargs["sampling_logits"] = logits / scheduler.temperatures[index]
                 output = scheduler.step(logits, index, sample, generator=generator, **kwargs)
                 if isinstance(scheduler, (BlockRefinementScheduler, UniformRefinementScheduler)):
                     assert not (committed & output.committed_mask).any()
@@ -171,15 +175,3 @@ class TestDiscreteSchedulerContract:
         for index, pair in enumerate(zip(*streams, strict=True)):
             for actual, reference in zip(pair, expected, strict=True):
                 torch.testing.assert_close(actual, reference[index])
-
-
-@pytest.mark.parametrize("scheduler_cls, step_kwargs, make_sample", UNIFORM_SCHEDULERS)
-def test_stepping_past_the_schedule_raises(scheduler_cls, step_kwargs, make_sample):
-    """Uniform schedulers advance through a finite schedule and must raise rather than silently overrunning."""
-    scheduler = scheduler_cls()
-    scheduler.set_timesteps(2)
-    sample = make_sample()
-    for index, timestep in enumerate(scheduler.timesteps):
-        sample = scheduler.step(_logits(index), timestep, sample).prev_sample
-    with pytest.raises(ValueError, match="step_index"):
-        scheduler.step(_logits(), 2, sample)
