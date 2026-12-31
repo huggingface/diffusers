@@ -236,11 +236,11 @@ def main():
     print("-" * 50)
 
     # Generate
+    temperature = 0.0 if args.sampling_method == "greedy" else args.temperature
     output = pipe(
-        temperature=args.temperature,
+        temperature=temperature,
         top_p=args.top_p,
         top_k=args.top_k,
-        sampling_method=args.sampling_method,
         threshold=args.threshold,
         editing_threshold=args.editing_threshold,
         prompt=args.prompt,

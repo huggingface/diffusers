@@ -106,7 +106,7 @@ Every one of them returns a [`DiscreteSchedulerOutput`]:
 
 ### Migrating a custom denoising loop
 
-- Rename the `timestep` keyword to `step_index` in `step` and `step_correct`. Start at zero for each block.
+- Rename the `timestep` keyword to `step_index` in `step`. Start at zero for each block.
 - Pass `temperature`, `top_k`, and `top_p` to the pipeline. If you call `step` directly, pass the raw logits as
   `model_output` and the scaled or filtered logits as `sampling_logits`. This keeps confidence scores independent
   of the sampling settings.

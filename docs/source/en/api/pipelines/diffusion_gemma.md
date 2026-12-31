@@ -96,8 +96,8 @@ print(output.texts[0])
 
 Pass `temperature`, `top_k`, and `top_p` to the pipeline to control sampling for a single generation.
 Uniform refinement and discrete DDIM use greedy token predictions by default. Set a positive `temperature`
-to sample with top-k or top-p filtering. For [`EntropyBoundScheduler`], omit `temperature` to use the
-annealing schedule or pass a positive value to use a fixed temperature.
+to sample with top-k or top-p filtering. For [`EntropyBoundScheduler`], configure `t_max` and `t_min` on the
+scheduler (passing `temperature` to the pipeline raises a `ValueError`).
 
 Only [`UniformRefinementScheduler`] uses `threshold` and `editing_threshold`. For example, lower `threshold`
 to commit more tokens early in the denoising process.

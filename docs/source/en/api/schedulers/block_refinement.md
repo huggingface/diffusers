@@ -31,7 +31,7 @@ Pass a masking probability in `[0, 1]` to [`~BlockRefinementScheduler.add_noise`
 The method returns the noisy token IDs and a boolean mask of the positions it replaced.
 
 ```py
-noisy_ids, mask = scheduler.add_noise(input_ids, timesteps=0.3, mask_token_id=tokenizer.mask_token_id)
+noisy_ids, mask = scheduler.add_noise(input_ids, noise_level=0.3, mask_token_id=tokenizer.mask_token_id)
 ```
 
 If you're updating a training loop, the second argument is now the masking probability. Apply prompt and
