@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -279,6 +280,17 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 f"{[k for k in callback_on_step_end_tensor_inputs if k not in self._callback_tensor_inputs]}"
             )
 
+    def prepare_extra_step_kwargs(self, generator, mask_token_id, threshold, editing_threshold):
+        # Pass only what this scheduler's `step` accepts.
+        accepted = set(inspect.signature(self.scheduler.step).parameters)
+        extra_step_kwargs = {
+            "generator": generator,
+            "mask_token_id": mask_token_id,
+            "threshold": threshold,
+            "editing_threshold": editing_threshold,
+        }
+        return {k: v for k, v in extra_step_kwargs.items() if k in accepted}
+
     @torch.no_grad()
     @replace_example_docstring(EXAMPLE_DOC_STRING)
     def __call__(
@@ -469,18 +481,8 @@ class LLaDA2Pipeline(DiffusionPipeline):
 
         # 5. Block-wise refinement loop
         self.scheduler.set_timesteps(num_inference_steps, device=device)
-        editing_enabled = (
-            isinstance(self.scheduler, BlockRefinementScheduler)
-            and editing_threshold is not None
-            and editing_threshold > 0
-        )
-        step_kwargs = {}
-        if isinstance(self.scheduler, BlockRefinementScheduler):
-            step_kwargs.update(
-                mask_token_id=mask_token_id,
-                threshold=threshold,
-                editing_threshold=editing_threshold,
-            )
+        extra_step_kwargs = self.prepare_extra_step_kwargs(generator, mask_token_id, threshold, editing_threshold)
+        editing_enabled = editing_threshold is not None and editing_threshold > 0
         if sampling_method is not None:
             deprecate(
                 "sampling_method",
@@ -527,8 +529,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
                     t,
                     block_tokens,
                     sampling_logits=prepare_sampling_logits(block_logits, temperature, top_k, top_p),
-                    generator=generator,
-                    **step_kwargs,
+                    **extra_step_kwargs,
                 )
                 committed_mask = scheduler_output.committed_mask
                 edited_mask = scheduler_output.edited_mask
