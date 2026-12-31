@@ -270,8 +270,8 @@ class DiffusionGemmaPipeline(DiffusionPipeline):
                 Number of denoising steps per canvas.
             temperature (`float`, *optional*):
                 Use a positive value for multinomial sampling. Uniform refinement and discrete DDIM default to greedy
-                predictions. For [`EntropyBoundScheduler`], omit this argument to use the annealing schedule or pass a
-                positive value to override it.
+                predictions. [`EntropyBoundScheduler`] uses its own annealing schedule; configure `t_max` / `t_min` on
+                the scheduler instead, as passing `temperature` raises `ValueError`.
             top_k (`int`, *optional*):
                 Keep the highest scoring tokens up to this count.
             top_p (`float`, *optional*):

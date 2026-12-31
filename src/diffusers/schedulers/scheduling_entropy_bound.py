@@ -94,8 +94,8 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
             sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
                 Current token IDs.
             sampling_logits (`torch.Tensor`, *optional*):
-                Logits used for both sampling and entropy estimation. If omitted, the scheduler applies its temperature
-                schedule to `model_output`.
+                Required logits used for both sampling and entropy estimation. Scale `model_output` with
+                `scheduler.temperatures[step_index]` before calling `step`; omitting this raises `ValueError`.
             generator (`torch.Generator`, *optional*):
                 Random number generator for reproducible sampling.
             return_dict (`bool`, *optional*, defaults to `True`):

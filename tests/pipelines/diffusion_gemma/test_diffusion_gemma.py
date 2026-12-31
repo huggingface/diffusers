@@ -84,9 +84,7 @@ class TestDiffusionGemmaPipelineInput:
         assert "block_length" not in pipe.scheduler.config
         # The converted scheduler steps cleanly without needing a mask_token_id.
         pipe.scheduler.set_timesteps(2)
-        out = pipe.scheduler.step(
-            torch.randn(1, 8, 32), pipe.scheduler.timesteps[0], torch.zeros(1, 8, dtype=torch.long)
-        )
+        out = pipe.scheduler.step(torch.randn(1, 8, 32), 0, torch.zeros(1, 8, dtype=torch.long))
         assert out.prev_sample.shape == (1, 8)
 
 

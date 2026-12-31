@@ -35,8 +35,8 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
 
     An optional predictor-corrector mode follows "Uniform Diffusion Models Revisited: Leave-One-Out Denoiser and
     Absorbing State Reformulation" via the leave-one-out (LOO) denoiser (https://huggingface.co/papers/2605.22765).
-    When `corrector_steps > 0`, the pipeline runs that many Gibbs corrector sweeps after each predictor step (see
-    [`~DiscreteDDIMScheduler.step_correct`]), resampling the least-confident positions from the one-coordinate
+    When `corrector_steps > 0`, `set_timesteps` schedules that many Gibbs corrector sweeps after the early predictor
+    steps and `step` dispatches them automatically, resampling the least-confident positions from the one-coordinate
     conditional `Cat(alpha_s * x0_loo + (1 - alpha_s) / K)` while holding the rest fixed, which leaves the marginal
     `p_s` invariant and improves generation at no training cost.
 
@@ -120,7 +120,7 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         return_dict: bool = True,
     ) -> DiscreteSchedulerOutput | tuple:
         """
-        Sample the discrete posterior for one predictor step.
+        Run one denoising step from the flattened predictor-corrector schedule.
 
         Args:
             model_output (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
@@ -130,8 +130,8 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
             sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
                 Current token IDs.
             sampling_logits (`torch.Tensor`, *optional*):
-                Logits used to sample candidate tokens. If omitted, the scheduler selects the most likely token at each
-                position.
+                Logits used to sample candidate tokens on predictor steps. If omitted, the scheduler selects the most
+                likely token at each position. Ignored on corrector steps.
             generator (`torch.Generator`, *optional*):
                 Random number generator for reproducible sampling.
             return_dict (`bool`, *optional*, defaults to `True`):
