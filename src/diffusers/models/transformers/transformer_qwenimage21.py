@@ -130,7 +130,7 @@ def apply_rotary_emb_qwen(
         return out
     else:
         x_rotated = torch.view_as_complex(x.float().reshape(*x.shape[:-1], -1, 2))
-        freqs_cis = freqs_cis.unsqueeze(1)
+        freqs_cis = freqs_cis.unsqueeze(-2)
         x_out = torch.view_as_real(x_rotated * freqs_cis).flatten(3)
 
         return x_out.type_as(x)
@@ -681,39 +681,69 @@ class QwenImage21Rope(nn.Module):
         return torch.polar(torch.ones_like(freqs), freqs)
 
     def forward(
-        self, img_shapes: list[tuple[int, int, int]], image_pad_mask: torch.Tensor, device: torch.device
+        self,
+        img_shapes: list[tuple[int, int, int]],
+        image_pad_mask: torch.Tensor,
+        device: torch.device,
+        text_valid: torch.Tensor | None = None,
     ) -> torch.Tensor:
         self.freqs = [freq.to(device) for freq in self.freqs]
 
-        frame_index, height_index, width_index = [], [], []
-        image_height_index, image_width_index = [], []
-        cursor, position = 0, 0
         total_len = image_pad_mask.shape[-1]
         is_image_token = image_pad_mask.tolist()
 
+        # Image spatial indices are shared across all samples.
+        image_height_index, image_width_index = [], []
         for _, height, width in img_shapes:
-            block_start = is_image_token.index(True, cursor)
-            text_len = block_start - cursor
-            frame_index.extend(range(position, position + text_len))
-            position += text_len
-
-            cursor = block_start + height * width
-            frame_index.extend([position] * (height * width))
-            position += max(height, width)
-
             image_height_index.extend([h for h in range(-(height - height // 2), height // 2) for _ in range(width)])
             image_width_index.extend([w for _ in range(height) for w in range(-(width - width // 2), width // 2)])
+        image_height_idx_t = torch.tensor(image_height_index, dtype=torch.long, device=device)
+        image_width_idx_t = torch.tensor(image_width_index, dtype=torch.long, device=device)
 
-        if cursor < total_len:
-            frame_index.extend(range(position, position + total_len - cursor))
+        def _frame_positions(is_text_valid_list=None):
+            frame_index = []
+            cursor, position = 0, 0
+            for _, height, width in img_shapes:
+                block_start = is_image_token.index(True, cursor)
+                if is_text_valid_list is not None:
+                    for i in range(cursor, block_start):
+                        frame_index.append(position)
+                        if is_text_valid_list[i]:
+                            position += 1
+                else:
+                    text_len = block_start - cursor
+                    frame_index.extend(range(position, position + text_len))
+                    position += text_len
+                cursor = block_start + height * width
+                frame_index.extend([position] * (height * width))
+                position += max(height, width)
+            if cursor < total_len:
+                if is_text_valid_list is not None:
+                    for i in range(cursor, total_len):
+                        frame_index.append(position)
+                        if is_text_valid_list[i]:
+                            position += 1
+                else:
+                    frame_index.extend(range(position, position + total_len - cursor))
+            return torch.tensor(frame_index, dtype=torch.long, device=device)
 
-        frame_index = torch.tensor(frame_index, dtype=torch.long, device=device)
-        height_index = frame_index.clone()
-        width_index = frame_index.clone()
-        height_index[image_pad_mask] = torch.tensor(image_height_index, dtype=torch.long, device=device)
-        width_index[image_pad_mask] = torch.tensor(image_width_index, dtype=torch.long, device=device)
+        def _build_emb(frame_index):
+            height_index = frame_index.clone()
+            width_index = frame_index.clone()
+            height_index[image_pad_mask] = image_height_idx_t
+            width_index[image_pad_mask] = image_width_idx_t
+            return torch.cat(
+                [self.freqs[0][frame_index], self.freqs[1][height_index], self.freqs[2][width_index]], dim=-1
+            )
 
-        return torch.cat([self.freqs[0][frame_index], self.freqs[1][height_index], self.freqs[2][width_index]], dim=-1)
+        if text_valid is None:
+            return _build_emb(_frame_positions())
+
+        # Per-sample positions: only valid text tokens advance the frame counter.
+        per_sample = []
+        for b in range(text_valid.shape[0]):
+            per_sample.append(_build_emb(_frame_positions(text_valid[b].tolist())))
+        return torch.stack(per_sample)
 
 
 class QwenImage21Transformer2DModel(
@@ -941,7 +971,23 @@ class QwenImage21Transformer2DModel(
         joint_hidden_states = joint_hidden_states.repeat_interleave(repeats, dim=1)
         joint_hidden_states[:, image_pad_mask] = hidden_states
 
-        rotary_emb = self.pos_embed(img_shapes[0], image_pad_mask, device=hidden_states.device)
+        # Right-padded prompt positions must never be attended to, on any path. Text positions of the joint sequence
+        # line up, in order, with the non-image positions of the vision-language sequence — the two are interleaved,
+        # so the mask cannot be sliced off as a prefix.
+        joint_key_valid = None
+        if encoder_hidden_states_mask is not None:
+            joint_key_valid = torch.ones(
+                batch_size, image_pad_mask.shape[0], dtype=torch.bool, device=hidden_states.device
+            )
+            text_positions = (~image_pad_mask).nonzero(as_tuple=True)[0]
+            vlm_text_positions = ~img_mask[0][: encoder_hidden_states_mask.shape[1]]
+            joint_key_valid[:, text_positions] = encoder_hidden_states_mask.bool()[:, vlm_text_positions]
+
+        # When prompts have different lengths, padded text tokens must not advance the frame position.
+        # Pass per-sample text validity so each sample's target image starts at the correct position.
+        rotary_emb = self.pos_embed(
+            img_shapes[0], image_pad_mask, device=hidden_states.device, text_valid=joint_key_valid
+        )
         image_ids, target_token_mask = self.build_token_metadata(image_pad_mask, img_shapes[0])
 
         timestep = timestep.to(hidden_states.dtype)
@@ -955,18 +1001,6 @@ class QwenImage21Transformer2DModel(
         temb = self.time_text_embed(timestep, hidden_states)
         modulation = self.modulation(temb)
 
-        # Right-padded prompt positions must never be attended to, on any path. Text positions of the joint sequence
-        # line up, in order, with the non-image positions of the vision-language sequence — the two are interleaved,
-        # so the mask cannot be sliced off as a prefix.
-        joint_key_valid = None
-        if encoder_hidden_states_mask is not None:
-            joint_key_valid = torch.ones(
-                batch_size, image_pad_mask.shape[0], dtype=torch.bool, device=hidden_states.device
-            )
-            text_positions = (~image_pad_mask).nonzero(as_tuple=True)[0]
-            vlm_text_positions = ~img_mask[0][: encoder_hidden_states_mask.shape[1]]
-            joint_key_valid[:, text_positions] = encoder_hidden_states_mask.bool()[:, vlm_text_positions]
-
         prefix_len = int((~target_token_mask).sum())
 
         if kv_cache_mode == "cached":
@@ -974,7 +1008,7 @@ class QwenImage21Transformer2DModel(
             # attention for target rows (they see the entire prefix + their own block), so only the padding mask is
             # needed.
             joint_hidden_states = joint_hidden_states[:, prefix_len:]
-            rotary_emb = rotary_emb[prefix_len:]
+            rotary_emb = rotary_emb[..., prefix_len:, :]
             modulation_mask = modulation_mask[prefix_len:]
             attention_mask = None if joint_key_valid is None else joint_key_valid[:, None, None, :]
             cache_write_slice = None
