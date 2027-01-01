@@ -26,6 +26,7 @@ from ...testing_utils import (
     require_transformers_version_greater,
 )
 from ..testing_utils import BasePipelineTesterConfig, MemoryTesterMixin, PipelineTesterMixin
+from ..testing_utils.common import BasePipelineOutputMixin
 
 
 if is_transformers_version(">=", "5.0.0.dev0"):
@@ -231,3 +232,151 @@ class TestGlmImagePipeline(GlmImagePipelineTesterConfig, PipelineTesterMixin):
 @require_torch_accelerator
 class TestGlmImagePipelineMemory(GlmImagePipelineTesterConfig, MemoryTesterMixin):
     """Memory optimization tests (CPU offload, group offload, layerwise casting) for the GLM-Image pipeline."""
+
+
+@require_transformers_version_greater("4.57.4")
+class TestGlmImagePipelinePriorGenerators(GlmImagePipelineTesterConfig, BasePipelineOutputMixin):
+    """CPU regression tests for per-image generator handling in prior token sampling."""
+
+    def _generate_prior(self, pipe, prompt, generator, num_images_per_prompt=1):
+        kwargs = {}
+        if num_images_per_prompt != 1:
+            kwargs["num_images_per_prompt"] = num_images_per_prompt
+        return pipe.generate_prior_tokens(
+            prompt=prompt,
+            image=None,
+            height=32,
+            width=32,
+            device=torch.device("cpu"),
+            generator=generator,
+            **kwargs,
+        )[0]
+
+    def test_generate_prior_tokens_batch_matches_single(self):
+        pipe = self.get_pipeline()
+        prompt = self.get_dummy_inputs()["prompt"]
+
+        single = self._generate_prior(pipe, prompt, torch.Generator("cpu").manual_seed(0))
+        batched = self._generate_prior(pipe, [prompt, prompt], torch.Generator("cpu").manual_seed(0))
+
+        assert batched.shape[0] == 2
+        assert torch.equal(batched[0], single[0])
+        assert torch.equal(batched[1], single[0])
+
+    def test_generate_prior_tokens_single_generator_multiple_images(self):
+        pipe = self.get_pipeline()
+        prompt = self.get_dummy_inputs()["prompt"]
+        generator = self.get_generator(0)
+        state = generator.get_state()
+        rng_state = torch.get_rng_state()
+
+        batched = self._generate_prior(pipe, prompt, generator, num_images_per_prompt=3)
+
+        assert not torch.equal(batched[0], batched[1])
+        assert torch.equal(generator.get_state(), state)
+        assert torch.equal(torch.get_rng_state(), rng_state)
+        assert torch.equal(batched[0], self._generate_prior(pipe, prompt, self.get_generator(0))[0])
+        repeated = self._generate_prior(pipe, prompt, self.get_generator(0), num_images_per_prompt=3)
+        assert torch.equal(batched, repeated)
+
+        torch.rand(1, generator=generator)
+        advanced = self._generate_prior(pipe, prompt, generator, num_images_per_prompt=3)
+        assert not torch.equal(advanced[1:], batched[1:])
+
+    def test_inference_single_generator_matches_precomputed_priors(self):
+        pipe = self.get_pipeline()
+        inputs = self.get_dummy_inputs()
+        inputs["num_images_per_prompt"] = 2
+        priors = self._generate_prior(pipe, inputs["prompt"], self.get_generator(0), num_images_per_prompt=2)
+
+        generated = pipe(**inputs).images
+        state = inputs["generator"].get_state()
+        inputs["generator"] = self.get_generator(0)
+        expected = pipe(**inputs, prior_token_ids=priors).images
+
+        assert torch.equal(inputs["generator"].get_state(), state)
+        assert_tensors_close(generated, expected, atol=1e-3, rtol=1e-3)
+
+    def test_generate_prior_tokens_per_image_generators(self):
+        pipe = self.get_pipeline()
+        prompt = self.get_dummy_inputs()["prompt"]
+        other_prompt = "A photo of a dog"
+
+        batched = self._generate_prior(
+            pipe,
+            [prompt, other_prompt],
+            [torch.Generator("cpu").manual_seed(seed) for seed in range(4)],
+            num_images_per_prompt=2,
+        )
+
+        assert batched.shape[0] == 4
+        expected_inputs = [(prompt, 0), (prompt, 1), (other_prompt, 2), (other_prompt, 3)]
+        for image_idx, (row_prompt, seed) in enumerate(expected_inputs):
+            expected = self._generate_prior(pipe, row_prompt, torch.Generator("cpu").manual_seed(seed))
+            assert torch.equal(batched[image_idx], expected[0])
+        assert not torch.equal(batched[0], batched[1])
+
+    def test_generate_prior_tokens_generator_list_length_must_match(self):
+        pipe = self.get_pipeline()
+        prompt = self.get_dummy_inputs()["prompt"]
+        generators = [torch.Generator("cpu").manual_seed(0), torch.Generator("cpu").manual_seed(1)]
+
+        with pytest.raises(ValueError, match="list of generators"):
+            self._generate_prior(pipe, prompt, generators)
+
+        with pytest.raises(ValueError, match="list of generators"):
+            self._generate_prior(
+                pipe,
+                [prompt, prompt],
+                [torch.Generator("cpu").manual_seed(0)],
+                num_images_per_prompt=2,
+            )
+
+    def test_inference_batch_single_identical_cpu(self):
+        pipe = self.get_pipeline()
+        inputs = self.get_dummy_inputs()
+        inputs["generator"] = torch.Generator("cpu").manual_seed(0)
+        single = pipe(**inputs).images[0]
+        single_seed1 = pipe(**{**inputs, "generator": torch.Generator("cpu").manual_seed(1)}).images[0]
+
+        batched_inputs = dict(inputs)
+        batched_inputs["prompt"] = [inputs["prompt"], inputs["prompt"]]
+        batched_inputs["generator"] = [
+            torch.Generator("cpu").manual_seed(0),
+            torch.Generator("cpu").manual_seed(1),
+        ]
+        batched = pipe(**batched_inputs).images
+
+        assert batched.shape[0] == 2
+        assert_tensors_close(batched[0], single, atol=1e-3, rtol=1e-3, msg="Batched output differs from single.")
+        assert_tensors_close(batched[1], single_seed1, atol=1e-3, rtol=1e-3, msg="Batched output differs from single.")
+
+    def test_inference_num_images_per_prompt_matches_single(self):
+        pipe = self.get_pipeline()
+        inputs = self.get_dummy_inputs()
+        inputs["generator"] = torch.Generator("cpu").manual_seed(0)
+        single = pipe(**inputs).images[0]
+        single_seed1 = pipe(**{**inputs, "generator": torch.Generator("cpu").manual_seed(1)}).images[0]
+
+        generated = pipe(
+            **{
+                **inputs,
+                "num_images_per_prompt": 2,
+                "generator": [
+                    torch.Generator("cpu").manual_seed(0),
+                    torch.Generator("cpu").manual_seed(1),
+                ],
+            }
+        ).images
+
+        assert generated.shape[0] == 2
+        assert_tensors_close(
+            generated[0], single, atol=1e-3, rtol=1e-3, msg="num_images_per_prompt output differs from single."
+        )
+        assert_tensors_close(
+            generated[1],
+            single_seed1,
+            atol=1e-3,
+            rtol=1e-3,
+            msg="num_images_per_prompt output differs from single.",
+        )
