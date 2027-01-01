@@ -3764,7 +3764,10 @@ def _native_flex_attention(
         )
     elif torch.is_tensor(attn_mask):
         if attn_mask.ndim == 2:
-            attn_mask = attn_mask.view(attn_mask.size(0), 1, attn_mask.size(1), 1)
+            if attn_mask.shape == (batch_size, seq_len_kv):
+                attn_mask = attn_mask.view(batch_size, 1, 1, seq_len_kv)
+            elif attn_mask.shape == (seq_len_q, seq_len_kv):
+                attn_mask = attn_mask.view(1, 1, seq_len_q, seq_len_kv)
 
         attn_mask = attn_mask.expand(batch_size, num_heads, seq_len_q, seq_len_kv)
 
@@ -3880,6 +3883,22 @@ def _maybe_pack_kv_for_rocm_sdpa(key: torch.Tensor, value: torch.Tensor) -> tupl
     return key.contiguous(), value.contiguous()
 
 
+def _reshape_2d_key_padding_mask(
+    attn_mask: torch.Tensor | None,
+    query: torch.Tensor,
+    key: torch.Tensor,
+) -> torch.Tensor | None:
+    # Reshape 2D [batch_size, seq_len_k] key-padding masks to [batch_size, 1, 1, seq_len_k] for SDPA.
+    if (
+        attn_mask is not None
+        and attn_mask.ndim == 2
+        and attn_mask.shape[0] == query.shape[0]
+        and attn_mask.shape[1] == key.shape[1]
+    ):
+        return attn_mask.unsqueeze(1).unsqueeze(1)
+    return attn_mask
+
+
 @_AttentionBackendRegistry.register(
     AttentionBackendName.NATIVE,
     constraints=[_check_device, _check_shape],
@@ -3900,17 +3919,7 @@ def _native_attention(
     if return_lse:
         raise ValueError("Native attention backend does not support setting `return_lse=True`.")
 
-    # Reshape 2D mask to 4D for SDPA
-    # SDPA accepts both boolean masks (torch.bool) and additive masks (float)
-    if (
-        attn_mask is not None
-        and attn_mask.ndim == 2
-        and attn_mask.shape[0] == query.shape[0]
-        and attn_mask.shape[1] == key.shape[1]
-    ):
-        # Just reshape [batch_size, seq_len_k] -> [batch_size, 1, 1, seq_len_k]
-        # SDPA handles both boolean and additive masks correctly
-        attn_mask = attn_mask.unsqueeze(1).unsqueeze(1)
+    attn_mask = _reshape_2d_key_padding_mask(attn_mask, query, key)
 
     if _parallel_config is None:
         query, key, value = (x.permute(0, 2, 1, 3) for x in (query, key, value))
@@ -3963,6 +3972,7 @@ def _native_cudnn_attention(
     _parallel_config: "ParallelConfig" | None = None,
 ) -> torch.Tensor:
     lse = None
+    attn_mask = _reshape_2d_key_padding_mask(attn_mask, query, key)
     if _parallel_config is None and not return_lse:
         query, key, value = (x.permute(0, 2, 1, 3).contiguous() for x in (query, key, value))
         with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.CUDNN_ATTENTION):
@@ -4016,6 +4026,7 @@ def _native_efficient_attention(
 ) -> torch.Tensor:
     if return_lse:
         raise ValueError("Native efficient attention backend does not support setting `return_lse=True`.")
+    attn_mask = _reshape_2d_key_padding_mask(attn_mask, query, key)
     query, key, value = (x.permute(0, 2, 1, 3) for x in (query, key, value))
     with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.EFFICIENT_ATTENTION):
         out = torch.nn.functional.scaled_dot_product_attention(
@@ -4106,6 +4117,7 @@ def _native_math_attention(
 ) -> torch.Tensor:
     if return_lse:
         raise ValueError("Native math attention backend does not support setting `return_lse=True`.")
+    attn_mask = _reshape_2d_key_padding_mask(attn_mask, query, key)
     query, key, value = (x.permute(0, 2, 1, 3) for x in (query, key, value))
     with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.MATH):
         out = torch.nn.functional.scaled_dot_product_attention(
