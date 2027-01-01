@@ -650,22 +650,27 @@ class MotifVideoPipeline(DiffusionPipeline):
         packed_latent_num_frames = latent_num_frames // self.transformer_temporal_patch_size
         video_sequence_length = packed_latent_num_frames * packed_latent_height * packed_latent_width
 
-        sigmas = np.linspace(1.0, 1 / num_inference_steps, num_inference_steps)
+        scheduler_parameters = inspect.signature(self.scheduler.set_timesteps).parameters
+        sigmas = None
+        if timesteps is None and "sigmas" in scheduler_parameters:
+            sigmas = np.linspace(1.0, 1 / num_inference_steps, num_inference_steps)
 
-        mu = calculate_shift(
-            video_sequence_length,
-            self.scheduler.config.get("base_image_seq_len", 256),
-            self.scheduler.config.get("max_image_seq_len", 4096),
-            self.scheduler.config.get("base_shift", 0.5),
-            self.scheduler.config.get("max_shift", 1.15),
-        )
+        extra_set_timesteps_kwargs = {}
+        if "mu" in scheduler_parameters:
+            extra_set_timesteps_kwargs["mu"] = calculate_shift(
+                video_sequence_length,
+                self.scheduler.config.get("base_image_seq_len", 256),
+                self.scheduler.config.get("max_image_seq_len", 4096),
+                self.scheduler.config.get("base_shift", 0.5),
+                self.scheduler.config.get("max_shift", 1.15),
+            )
         timesteps, num_inference_steps = retrieve_timesteps(
             self.scheduler,
             num_inference_steps,
             device,
             timesteps,
             sigmas=sigmas,
-            mu=mu,
+            **extra_set_timesteps_kwargs,
         )
 
         # Prepare conditioning tensors (T2V mode: no first-frame conditioning)
