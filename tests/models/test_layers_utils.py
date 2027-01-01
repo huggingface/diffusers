@@ -22,6 +22,7 @@ from torch import nn
 
 from diffusers.models.attention import GEGLU, AdaLayerNorm, ApproximateGELU
 from diffusers.models.embeddings import get_timestep_embedding
+from diffusers.models.normalization import RMSNorm
 from diffusers.models.resnet import Downsample2D, ResnetBlock2D, Upsample2D
 from diffusers.models.transformers.transformer_2d import Transformer2DModel
 
@@ -532,3 +533,17 @@ class Transformer2DModelTests(unittest.TestCase):
         assert spatial_transformer_block.transformer_blocks[0].attn1.to_q.bias is not None
         assert spatial_transformer_block.transformer_blocks[0].attn1.to_k.bias is not None
         assert spatial_transformer_block.transformer_blocks[0].attn1.to_v.bias is not None
+
+
+class RMSNormTests(unittest.TestCase):
+    def test_rms_norm_without_affine_matches_reference(self):
+        # Compare against the explicit fp32 formula; half-precision outputs may differ by one rounding step.
+        for dtype, atol in ((torch.float32, 1e-5), (torch.float16, 2e-3), (torch.bfloat16, 2e-2)):
+            torch.manual_seed(0)
+            hidden_states = (torch.randn(2, 16, 64) * 3).to(dtype)
+            norm = RMSNorm(64, eps=1e-6, elementwise_affine=False)
+            output = norm(hidden_states)
+
+            reference = hidden_states.float() * torch.rsqrt(hidden_states.float().pow(2).mean(-1, keepdim=True) + 1e-6)
+            assert output.dtype == dtype
+            assert torch.allclose(output.float(), reference, atol=atol, rtol=0)
