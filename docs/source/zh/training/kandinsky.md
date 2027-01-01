@@ -267,8 +267,9 @@ prior_pipeline = DiffusionPipeline.from_pretrained(output_dir, dtype=torch.float
 prior_components = {"prior_" + k: v for k,v in prior_pipeline.components.items()}
 pipeline = AutoPipelineForText2Image.from_pretrained("kandinsky-community/kandinsky-2-2-decoder", **prior_components, dtype=torch.float16)
 
-pipe.enable_model_cpu_offload()
+pipeline.enable_model_cpu_offload()
 prompt="A robot naruto, 4k photo"
+negative_prompt="low quality, bad quality"
 image = pipeline(prompt=prompt, negative_prompt=negative_prompt).images[0]
 ```
 
