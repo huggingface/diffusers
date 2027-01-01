@@ -887,14 +887,25 @@ class EulerDiscreteScheduler(SchedulerMixin, ConfigMixin):
             schedule_timesteps = self.timesteps.to(sample.device)
             timesteps = timesteps.to(sample.device)
 
-        step_indices = [self.index_for_timestep(t, schedule_timesteps) for t in timesteps]
+        alpha_indices = [self.index_for_timestep(t, schedule_timesteps) for t in timesteps]
+        if self.config.timestep_type != "continuous" or self.config.prediction_type != "v_prediction":
+            # Only discrete training timesteps directly index alphas_cumprod.
+            training_indices = timesteps.long()
+            is_training_timestep = (
+                (timesteps == training_indices)
+                & (training_indices >= 0)
+                & (training_indices < len(self.alphas_cumprod))
+            )
+            alpha_indices = torch.where(
+                is_training_timestep, training_indices, training_indices.new_tensor(alpha_indices)
+            )
         alphas_cumprod = self.alphas_cumprod.to(sample)
-        sqrt_alpha_prod = alphas_cumprod[step_indices] ** 0.5
+        sqrt_alpha_prod = alphas_cumprod[alpha_indices] ** 0.5
         sqrt_alpha_prod = sqrt_alpha_prod.flatten()
         while len(sqrt_alpha_prod.shape) < len(sample.shape):
             sqrt_alpha_prod = sqrt_alpha_prod.unsqueeze(-1)
 
-        sqrt_one_minus_alpha_prod = (1 - alphas_cumprod[step_indices]) ** 0.5
+        sqrt_one_minus_alpha_prod = (1 - alphas_cumprod[alpha_indices]) ** 0.5
         sqrt_one_minus_alpha_prod = sqrt_one_minus_alpha_prod.flatten()
         while len(sqrt_one_minus_alpha_prod.shape) < len(sample.shape):
             sqrt_one_minus_alpha_prod = sqrt_one_minus_alpha_prod.unsqueeze(-1)
