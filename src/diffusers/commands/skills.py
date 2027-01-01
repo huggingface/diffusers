@@ -15,7 +15,8 @@
 
 Skill bundles live under `.ai/skills/<name>/` in the diffusers repo and follow the Agent Skills standard: a directory
 containing `SKILL.md` (plus optional resources), including the `references/` copies of the guides it cites. Claude Code
-gets a plugin bundle under `.claude/skills/`; Codex and Cursor get `.agents/skills/<name>/`.
+gets a plugin bundle under `.claude/skills/`; Codex, Cursor, and Antigravity get `.agents/skills/<name>/` per project
+(Antigravity uses `~/.gemini/config/skills/<name>/` for `--global` installs).
 """
 
 from __future__ import annotations
@@ -47,22 +48,33 @@ _REGISTRY_REF = "main"
 # the guides named this way, so a skill only has to cite one to get it.
 _CITATION = re.compile(r"(?<![./\w])references/([\w-]+\.md)")
 
-# Native skill-discovery paths per agent. Claude Code reads only `.claude/skills/`; Codex and
-# Cursor read `.agents/skills/` (Cursor also honors `.claude/skills/` via compat, but installing
-# to `.agents/skills/` is the portable choice for both).
+# Native skill-discovery paths per agent: `(project_dir, global_dir)` relative to cwd / `~`.
+# Claude Code reads only `.claude/skills/`; Codex and Cursor read `.agents/skills/` (Cursor also
+# honors `.claude/skills/` via compat, but installing to `.agents/skills/` is the portable choice).
+# Antigravity reads `.agents/skills/` per project and `~/.gemini/config/skills/` globally.
 _CLAUDE_SKILLS_DIR = Path(".claude") / "skills"
 _AGENTS_SKILLS_DIR = Path(".agents") / "skills"
+_ANTIGRAVITY_GLOBAL_SKILLS_DIR = Path(".gemini") / "config" / "skills"
 
-# Env vars set by each agent when it launches the CLI. Values are the install path to use.
-_AGENT_ENV_TO_DIR: dict[str, Path] = {
-    "CLAUDECODE": _CLAUDE_SKILLS_DIR,
-    "CLAUDE_CODE": _CLAUDE_SKILLS_DIR,
-    "CODEX_SANDBOX": _AGENTS_SKILLS_DIR,
-    "CURSOR_AI": _AGENTS_SKILLS_DIR,
+_TARGET_DIRS: dict[str, tuple[Path, Path]] = {
+    "claude": (_CLAUDE_SKILLS_DIR, _CLAUDE_SKILLS_DIR),
+    "codex": (_AGENTS_SKILLS_DIR, _AGENTS_SKILLS_DIR),
+    "cursor": (_AGENTS_SKILLS_DIR, _AGENTS_SKILLS_DIR),
+    "antigravity": (_AGENTS_SKILLS_DIR, _ANTIGRAVITY_GLOBAL_SKILLS_DIR),
 }
-# When no agent env var is set, install to every native path so whichever agent the user
+
+# Env vars set by each agent when it launches the CLI, mapped to a target in `_TARGET_DIRS`.
+_AGENT_ENV_TO_TARGET: dict[str, str] = {
+    "CLAUDECODE": "claude",
+    "CLAUDE_CODE": "claude",
+    "CODEX_SANDBOX": "codex",
+    "CURSOR_AI": "cursor",
+    "ANTIGRAVITY_AGENT": "antigravity",
+}
+# When no agent env var is set, install to every default native path so whichever agent the user
 # later switches to picks the skill up.
 _ALL_INSTALL_DIRS: tuple[Path, ...] = (_CLAUDE_SKILLS_DIR, _AGENTS_SKILLS_DIR)
+_ALL_DISCOVERY_DIRS: tuple[Path, ...] = (_CLAUDE_SKILLS_DIR, _AGENTS_SKILLS_DIR, _ANTIGRAVITY_GLOBAL_SKILLS_DIR)
 
 # Empty marker dropped inside each installed skill dir so `update` can distinguish our
 # installs from user-placed skills at the same paths.
@@ -165,21 +177,23 @@ def _download_skill_bundle(name: str) -> dict[str, bytes]:
 # ---------------------------------------------------------------------------
 
 
-def _detect_install_dirs() -> tuple[Path, ...]:
+def _detect_install_dirs(install_global: bool = False) -> tuple[Path, ...]:
     """Pick where to install based on the launching agent.
 
-    If we detect a specific agent from its env var, install only there. If nothing is detected, install to every native
-    path so any agent picks the skill up later.
+    If we detect a specific agent from its env var, install only there. Otherwise install to the default paths
+    (`.claude/skills/` and `.agents/skills/`); Antigravity's global `~/.gemini/config/skills/` path is only targeted
+    when `ANTIGRAVITY_AGENT` or `--antigravity` is set.
     """
-    for env_var, skills_dir in _AGENT_ENV_TO_DIR.items():
+    for env_var, target in _AGENT_ENV_TO_TARGET.items():
         if os.environ.get(env_var):
-            return (skills_dir,)
+            project_dir, global_dir = _TARGET_DIRS[target]
+            return (global_dir if install_global else project_dir,)
     return _ALL_INSTALL_DIRS
 
 
 def _skill_dir(root: Path, skills_dir: Path, name: str) -> Path:
     """Where a single skill lands, which differs by target: a plugin bundle for Claude Code, a bare
-    directory for Codex and Cursor."""
+    directory for Codex, Cursor, and Antigravity."""
     if skills_dir == _CLAUDE_SKILLS_DIR:
         return root / skills_dir / _PLUGIN_NAME / "skills" / name
     return root / skills_dir / name
@@ -243,7 +257,7 @@ def _has_local_changes(skill_dir: Path, bundle: dict[str, bytes]) -> bool:
 def _discover_installed(root: Path) -> list[tuple[Path, str]]:
     """Return `(skills_dir, name)` pairs for every managed install under `root`."""
     found: list[tuple[Path, str]] = []
-    for skills_dir in _ALL_INSTALL_DIRS:
+    for skills_dir in _ALL_DISCOVERY_DIRS:
         skills_root = root / skills_dir
         if skills_dir == _CLAUDE_SKILLS_DIR:
             skills_root = skills_root / _PLUGIN_NAME / "skills"
@@ -282,24 +296,31 @@ class SkillsCommand(BaseDiffusersCLICommand):
         target = add.add_mutually_exclusive_group()
         target.add_argument(
             "--claude",
-            dest="install_dirs",
+            dest="agent_target",
             action="store_const",
-            const=(_CLAUDE_SKILLS_DIR,),
+            const="claude",
             help="Install for Claude Code only, instead of detecting the agent from the environment.",
         )
         target.add_argument(
             "--codex",
-            dest="install_dirs",
+            dest="agent_target",
             action="store_const",
-            const=(_AGENTS_SKILLS_DIR,),
+            const="codex",
             help="Install for Codex only.",
         )
         target.add_argument(
             "--cursor",
-            dest="install_dirs",
+            dest="agent_target",
             action="store_const",
-            const=(_AGENTS_SKILLS_DIR,),
+            const="cursor",
             help="Install for Cursor only.",
+        )
+        target.add_argument(
+            "--antigravity",
+            dest="agent_target",
+            action="store_const",
+            const="antigravity",
+            help="Install for Antigravity only.",
         )
         add.add_argument(
             "--global",
@@ -359,7 +380,11 @@ class SkillsCommand(BaseDiffusersCLICommand):
             raise SystemExit("Pass a skill name (e.g. diffusers-cli) or --all to install every skill.")
 
         root = Path.home() if self.args.install_global else Path.cwd()
-        install_dirs = self.args.install_dirs or _detect_install_dirs()
+        if self.args.agent_target is not None:
+            project_dir, global_dir = _TARGET_DIRS[self.args.agent_target]
+            install_dirs = (global_dir if self.args.install_global else project_dir,)
+        else:
+            install_dirs = _detect_install_dirs(install_global=self.args.install_global)
         names = self._resolve_names()
 
         installed: list[str] = []

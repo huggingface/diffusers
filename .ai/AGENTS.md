@@ -19,7 +19,7 @@ Install them with:
 
 ```bash
 diffusers skills add <skill name>          # install one, or --all for every skill
-                                              # --claude / --codex / --cursor to pick one target
+                                              # --claude / --codex / --cursor / --antigravity to pick one target
 ```
 
 `diffusers skills update` refreshes what you installed.
