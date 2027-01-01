@@ -21,7 +21,8 @@ import pytest
 import torch
 from huggingface_hub import snapshot_download
 
-from diffusers import AutoModel, ControlNetModel, ModularPipeline, UNet2DConditionModel
+from diffusers import AutoModel, ControlNetModel, DDIMScheduler, ModularPipeline, UNet2DConditionModel
+from diffusers.modular_pipelines import InputParam, ModularPipelineBlocks, SequentialPipelineBlocks
 from diffusers.modular_pipelines.modular_pipeline_utils import ComponentSpec
 
 
@@ -120,6 +121,81 @@ class TestLoadComponentsSkipBehavior:
 
         # Verify test_component was not loaded
         assert not hasattr(pipe, "test_component") or pipe.test_component is None
+
+
+class SchedulerLoadBlock(ModularPipelineBlocks):
+    def __init__(self, scheduler_path):
+        super().__init__()
+        self.scheduler_path = scheduler_path
+
+    @property
+    def expected_components(self):
+        return [ComponentSpec("scheduler", DDIMScheduler, pretrained_model_name_or_path=self.scheduler_path)]
+
+    @property
+    def inputs(self):
+        return [InputParam("use_scheduler", type_hint=bool, default=True)]
+
+    def __call__(self, components, state):
+        if self.get_block_state(state).use_scheduler:
+            state.set("num_train_timesteps", components.scheduler.config.num_train_timesteps)
+        else:
+            state.set("num_train_timesteps", 0)
+        return components, state
+
+
+class TestComponentLoadErrors:
+    @pytest.mark.parametrize("sequential", [False, True])
+    @pytest.mark.parametrize("recover", ["load", "register", "update"])
+    def test_failed_component_load_is_reported(self, tmp_path, sequential, recover):
+        block = SchedulerLoadBlock(str(tmp_path))
+        if sequential:
+            block = SequentialPipelineBlocks.from_blocks_dict({"scheduler_step": block})
+        pipeline = block.init_pipeline()
+        pipeline.load_components()
+
+        assert pipeline.scheduler is None
+        assert pipeline(use_scheduler=False, output="num_train_timesteps") == 0
+        with pytest.raises(AttributeError, match="NoneType") as exc_info:
+            pipeline()
+        assert exc_info.value.name == "config"
+        assert any(
+            "Possibly related component load failure for 'scheduler'" in note and "scheduler_config.json" in note
+            for note in exc_info.value.__notes__
+        )
+
+        scheduler = DDIMScheduler(num_train_timesteps=7)
+        if recover == "load":
+            scheduler.save_pretrained(tmp_path)
+            pipeline.load_components()
+        elif recover == "register":
+            pipeline.register_components(scheduler=scheduler)
+        else:
+            pipeline.update_components(scheduler=scheduler)
+        assert pipeline(output="num_train_timesteps") == 7
+
+        pipeline.unload_components("scheduler")
+        with pytest.raises(AttributeError, match="NoneType") as exc_info:
+            pipeline()
+        assert not getattr(exc_info.value, "__notes__", [])
+
+    def test_missing_input_error_is_not_replaced(self, tmp_path):
+        class ImageBlock(SchedulerLoadBlock):
+            @property
+            def inputs(self):
+                return [InputParam("image", type_hint=torch.Tensor)]
+
+            def __call__(self, components, state):
+                state.set("shape", self.get_block_state(state).image.shape)
+                return components, state
+
+        pipeline = ImageBlock(str(tmp_path)).init_pipeline()
+        pipeline.load_components()
+
+        with pytest.raises(AttributeError, match="NoneType") as exc_info:
+            pipeline(image=None)
+        assert exc_info.value.name == "shape"
+        assert exc_info.value.__cause__ is None
 
 
 class TestCustomModelSavePretrained:
