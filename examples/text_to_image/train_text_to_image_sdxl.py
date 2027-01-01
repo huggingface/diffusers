@@ -1162,14 +1162,14 @@ def main(args):
                 lr_scheduler.step()
                 optimizer.zero_grad()
 
-            # Checks if the accelerator has performed an optimization step behind the scenes
-            if accelerator.sync_gradients:
+            # Checks if the accelerator has performed an optimization step behind the scenes.
+            # Skip EMA and step bookkeeping when the optimizer step was skipped due to gradient overflow.
+            if accelerator.sync_gradients and not accelerator.optimizer_step_was_skipped:
                 if args.use_ema:
                     ema_unet.step(unet.parameters())
                 progress_bar.update(1)
                 global_step += 1
                 accelerator.log({"train_loss": train_loss}, step=global_step)
-                train_loss = 0.0
 
                 # DeepSpeed requires saving weights on every device; saving weights only on the main process would cause issues.
                 if accelerator.distributed_type == DistributedType.DEEPSPEED or accelerator.is_main_process:
@@ -1197,6 +1197,9 @@ def main(args):
                         save_path = os.path.join(args.output_dir, f"checkpoint-{global_step}")
                         accelerator.save_state(save_path)
                         logger.info(f"Saved state to {save_path}")
+
+            if accelerator.sync_gradients:
+                train_loss = 0.0
 
             logs = {"step_loss": loss.detach().item(), "lr": lr_scheduler.get_last_lr()[0]}
             progress_bar.set_postfix(**logs)
