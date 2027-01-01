@@ -183,8 +183,33 @@ class SingleFileTesterMixin:
         model_single_file = self.model_class.from_single_file(
             self.get_dummy_single_file_state_dict(), device="meta", dtype=dtype
         )
+        fp32_modules = self.model_class._keep_in_fp32_modules or []
         for name, param in model_single_file.named_parameters():
-            assert param.dtype == dtype, f"Parameter {name} should be {dtype} but got {param.dtype}"
+            expected_dtype = torch.float32 if any(module in name.split(".") for module in fp32_modules) else dtype
+            assert param.dtype == expected_dtype, f"Parameter {name} should be {expected_dtype} but got {param.dtype}"
+
+    @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16], ids=["bf16", "fp16"])
+    def test_single_file_loading_non_persistent_buffers(self, dtype):
+        model_single_file = self.model_class.from_single_file(
+            self.get_dummy_single_file_state_dict(), device="meta", dtype=dtype
+        )
+        with torch.device("meta"):
+            model = self.model_class.from_config(model_single_file.config)
+
+        persistent_keys = model.state_dict().keys()
+        buffers = {name: buffer for name, buffer in model.named_buffers() if name not in persistent_keys}
+        if not buffers:
+            pytest.skip(f"{self.model_class.__name__} has no non-persistent buffers.")
+
+        buffers_single_file = dict(model_single_file.named_buffers())
+        for name, buffer in buffers.items():
+            buffer_single_file = buffers_single_file[name]
+            assert buffer_single_file.shape == buffer.shape, (
+                f"Buffer {name} should have shape {buffer.shape} but got {buffer_single_file.shape}"
+            )
+            assert buffer_single_file.dtype == buffer.dtype, (
+                f"Buffer {name} should be {buffer.dtype} but got {buffer_single_file.dtype}"
+            )
 
     @nightly
     def test_single_file_model_parameters(self):

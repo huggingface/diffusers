@@ -50,7 +50,7 @@ args = parser.parse_args()
 dtype = torch.bfloat16 if args.dtype == "bf16" else torch.float32
 
 
-# copied from https://github.com/Tencent-Hunyuan/HunyuanImage-2.1/hyimage/models/hunyuan/modules/hunyuanimage_dit.py#L21
+# copied from https://github.com/Tencent-Hunyuan/HunyuanImage-2.1/blob/main/hyimage/models/hunyuan/modules/hunyuanimage_dit.py#L21
 def convert_hunyuan_dict_for_tensor_parallel(state_dict):
     """
     Convert a Hunyuan model state dict to be compatible with tensor parallel architectures.

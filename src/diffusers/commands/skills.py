@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""`diffusers-cli skills` — install Agent Skills bundles.
+"""`diffusers skills` — install Agent Skills bundles.
 
 Skill bundles live under `.ai/skills/<name>/` in the diffusers repo and follow the Agent Skills standard: a directory
 containing `SKILL.md` (plus optional resources), including the `references/` copies of the guides it cites. Claude Code
@@ -28,8 +28,8 @@ import textwrap
 from argparse import ArgumentParser, Namespace, _SubParsersAction
 from pathlib import Path
 
-import httpx
 from huggingface_hub.cli._output import out
+from huggingface_hub.utils import httpx
 
 from ..utils import logging
 from ..utils.constants import DIFFUSERS_REQUEST_TIMEOUT
@@ -261,7 +261,7 @@ class SkillsCommand(BaseDiffusersCLICommand):
         parser: ArgumentParser = subparsers.add_parser(
             "skills",
             help="Manage Agent Skills for AI assistants.",
-            usage="\n  diffusers-cli skills <add|list|update|preview> [options]",
+            usage="\n  diffusers skills <add|list|update|preview> [options]",
         )
         parser._optionals.title = "Options"
         actions = parser.add_subparsers(dest="skills_action", required=True, metavar="<action>")

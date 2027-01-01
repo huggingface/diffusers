@@ -72,11 +72,11 @@ from ..testing_utils import (
     floats_tensor,
     get_python_version,
     get_tests_dir,
+    is_lora,
     is_torch_compile,
     load_numpy,
     nightly,
     require_compel,
-    require_onnxruntime,
     require_peft_backend,
     require_peft_version_greater,
     require_torch_2,
@@ -327,35 +327,6 @@ class TestDownload:
         # make sure that by default no openvino weights are downloaded
         assert all((f.endswith(".json") or f.endswith(".bin") or f.endswith(".txt")) for f in files)
         assert not any("openvino_" in f for f in files)
-
-    def test_download_no_onnx_by_default(self, tmp_path):
-        tmpdirname = DiffusionPipeline.download(
-            "hf-internal-testing/tiny-stable-diffusion-xl-pipe",
-            cache_dir=tmp_path,
-            use_safetensors=False,
-        )
-
-        all_root_files = [t[-1] for t in os.walk(os.path.join(tmpdirname))]
-        files = [item for sublist in all_root_files for item in sublist]
-
-        # make sure that by default no onnx weights are downloaded for non-ONNX pipelines
-        assert all((f.endswith(".json") or f.endswith(".bin") or f.endswith(".txt")) for f in files)
-        assert not any((f.endswith(".onnx") or f.endswith(".pb")) for f in files)
-
-    @require_onnxruntime
-    def test_download_onnx_by_default_for_onnx_pipelines(self, tmp_path):
-        tmpdirname = DiffusionPipeline.download(
-            "hf-internal-testing/tiny-random-OnnxStableDiffusionPipeline",
-            cache_dir=tmp_path,
-        )
-
-        all_root_files = [t[-1] for t in os.walk(os.path.join(tmpdirname))]
-        files = [item for sublist in all_root_files for item in sublist]
-
-        # make sure that by default onnx weights are downloaded for ONNX pipelines
-        assert any((f.endswith(".json") or f.endswith(".bin") or f.endswith(".txt")) for f in files)
-        assert any((f.endswith(".onnx")) for f in files)
-        assert any((f.endswith(".pb")) for f in files)
 
     @pytest.mark.xfail(
         condition=is_transformers_version(">", "4.56.2"),
@@ -1239,6 +1210,30 @@ class TestCustomPipeline:
         assert images[0].shape == (1, 32, 32, 3)
         # compare to https://github.com/huggingface/diffusers/blob/main/tests/fixtures/custom_pipeline/pipeline.py#L102
         assert output_str == "This is a local test"
+
+    def test_library_name_from_model_index_is_not_imported(self, tmp_path, monkeypatch):
+        # The library name of a component is read from `model_index.json`, which ships with the repository, so it
+        # must never reach `importlib.import_module`: importing a module runs it, no `trust_remote_code` involved.
+        repo = tmp_path / "pipeline_repo"
+        (repo / "unet").mkdir(parents=True)
+        (repo / "payload.py").write_text("raise AssertionError('the module named in model_index.json was imported')")
+        (repo / "model_index.json").write_text(
+            json.dumps(
+                {
+                    "_class_name": "StableDiffusionPipeline",
+                    "_diffusers_version": "0.0.0",
+                    "unet": ["pipeline_repo.payload", "UNet2DConditionModel"],
+                }
+            )
+        )
+        (repo / "unet" / "config.json").write_text(json.dumps({"_class_name": "UNet2DConditionModel"}))
+        # the repository is importable, which is what a `git clone` into the working directory gives you
+        monkeypatch.syspath_prepend(str(tmp_path))
+
+        with pytest.raises(ValueError) as cm:
+            DiffusionPipeline.from_pretrained(repo)
+        assert "has not been imported" in str(cm.value)
+        assert "pipeline_repo.payload" not in sys.modules
 
     def test_custom_model_and_pipeline(self, tmp_path):
         pipe = CustomPipeline(
@@ -2287,6 +2282,7 @@ class TestPipelineNightly:
         assert np.abs(ddpm_images - ddim_images).max() < 1e-1
 
 
+@is_lora
 @slow
 @require_torch_2
 @require_torch_accelerator

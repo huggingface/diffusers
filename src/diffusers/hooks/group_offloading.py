@@ -14,6 +14,7 @@
 
 import hashlib
 import os
+import weakref
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -21,8 +22,10 @@ from typing import Set
 
 import safetensors.torch
 import torch
+from torch.utils._python_dispatch import is_traceable_wrapper_subclass
 
-from ..utils import get_logger, is_accelerate_available, is_torchao_available
+from ..utils import get_logger, is_accelerate_available
+from ..utils.torch_utils import TorchDeviceBackend
 from ._common import _GO_LC_SUPPORTED_PYTORCH_LAYERS
 from .hooks import HookRegistry, ModelHook
 
@@ -34,53 +37,69 @@ if is_accelerate_available():
 
 logger = get_logger(__name__)  # pylint: disable=invalid-name
 
-
-def _is_torchao_tensor(tensor: torch.Tensor) -> bool:
-    if not is_torchao_available():
-        return False
-    from torchao.utils import TorchAOBaseTensor
-
-    return isinstance(tensor, TorchAOBaseTensor)
+_STREAM_PINNED_STAGING: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# Slices of the staging buffer start at multiples of this, so every dtype can view its slice.
+_STAGING_ALIGNMENT_BYTES = 16
 
 
-def _get_torchao_inner_tensor_names(tensor: torch.Tensor) -> list[str]:
-    """Get names of all internal tensor data attributes from a TorchAO tensor."""
-    cls = type(tensor)
-    names = list(getattr(cls, "tensor_data_names", []))
-    for attr_name in getattr(cls, "optional_tensor_data_names", []):
-        if getattr(tensor, attr_name, None) is not None:
-            names.append(attr_name)
-    return names
+def _apply_to_inner_tensors(tensor: torch.Tensor, fn) -> torch.Tensor:
+    """Rebuild a wrapper subclass tensor with `fn` applied to each of its inner tensors.
+
+    Wrapper subclasses differ in which tensor methods they implement and how: `.cpu()` can return the same object,
+    `.pin_memory()` can dequantize, `.to()` can drop `non_blocking`, and the inner tensors can be stored on a nested
+    object rather than as attributes. Going through `__tensor_flatten__`/`__tensor_unflatten__` only relies on the
+    protocol that every wrapper subclass implements, and always returns a new wrapper so `tensor` is not mutated.
+    """
+    inner_tensor_names, ctx = tensor.__tensor_flatten__()
+    inner_tensors = {}
+    for attr_name in inner_tensor_names:
+        inner_tensor = getattr(tensor, attr_name)
+        if is_traceable_wrapper_subclass(inner_tensor):
+            inner_tensors[attr_name] = _apply_to_inner_tensors(inner_tensor, fn)
+        else:
+            inner_tensors[attr_name] = fn(inner_tensor)
+    return type(tensor).__tensor_unflatten__(inner_tensors, ctx, tensor.shape, tensor.stride())
 
 
-def _swap_torchao_tensor(param: torch.Tensor, source: torch.Tensor) -> None:
-    """Move a TorchAO parameter to the device of `source` via `swap_tensors`.
+def _swap_wrapper_tensor(param: torch.Tensor, source: torch.Tensor) -> None:
+    """Replace the contents of a wrapper subclass parameter with those of `source` via `swap_tensors`.
 
     `param.data = source` does not work for `_make_wrapper_subclass` tensors because the `.data` setter only replaces
-    the outer wrapper storage while leaving the subclass's internal attributes (e.g. `.qdata`, `.scale`) on the
+    the outer wrapper storage while leaving the subclass's inner tensors (e.g. TorchAO's `.qdata`, `.scale`) on the
     original device. `swap_tensors` swaps the full tensor contents in-place, preserving the parameter's identity so
     that any dict keyed by `id(param)` remains valid.
+
+    `source` ends up holding the previous contents of `param`, so it must be a tensor that is not used afterwards.
 
     Refer to https://github.com/huggingface/diffusers/pull/13276#discussion_r2944471548 for the full discussion.
     """
     torch.utils.swap_tensors(param, source)
 
 
-def _restore_torchao_tensor(param: torch.Tensor, source: torch.Tensor) -> None:
-    """Restore internal tensor data of a TorchAO parameter from `source` without mutating `source`.
-
-    Unlike `_swap_torchao_tensor` this copies attribute references one-by-one via `setattr` so that `source` is **not**
-    modified. Use this when `source` is a cached tensor that must remain unchanged (e.g. a pinned CPU copy in
-    `cpu_param_dict`).
-    """
-    for attr_name in _get_torchao_inner_tensor_names(source):
-        setattr(param, attr_name, getattr(source, attr_name))
+def _pin_memory(tensor: torch.Tensor) -> torch.Tensor:
+    if is_traceable_wrapper_subclass(tensor):
+        return _apply_to_inner_tensors(tensor, _pin_memory)
+    return tensor if tensor.is_pinned() else tensor.pin_memory()
 
 
-def _record_stream_torchao_tensor(param: torch.Tensor, stream) -> None:
-    """Record stream for all internal tensors of a TorchAO parameter."""
-    for attr_name in _get_torchao_inner_tensor_names(param):
-        getattr(param, attr_name).record_stream(stream)
+def _can_stage(tensor: torch.Tensor) -> bool:
+    return not is_traceable_wrapper_subclass(tensor) and not tensor.is_pinned() and tensor.is_contiguous()
+
+
+def _staging_nbytes(tensor: torch.Tensor) -> int:
+    nbytes = tensor.numel() * tensor.element_size()
+    return -(-nbytes // _STAGING_ALIGNMENT_BYTES) * _STAGING_ALIGNMENT_BYTES
+
+
+def _record_stream_wrapper_tensor(param: torch.Tensor, stream) -> None:
+    """Record stream for all inner tensors of a wrapper subclass parameter."""
+    inner_tensor_names, _ = param.__tensor_flatten__()
+    for attr_name in inner_tensor_names:
+        inner_tensor = getattr(param, attr_name)
+        if is_traceable_wrapper_subclass(inner_tensor):
+            _record_stream_wrapper_tensor(inner_tensor, stream)
+        else:
+            inner_tensor.record_stream(stream)
 
 
 # fmt: off
@@ -142,6 +161,9 @@ class ModuleGroup:
         self.record_stream = record_stream
         self.onload_self = onload_self
         self.low_cpu_mem_usage = low_cpu_mem_usage
+        # Streamed groups copy from CPU tensors kept here; low_cpu_mem_usage groups keep them to restore the
+        # original (e.g. memory-mapped) storage on offload instead of copying the weights back.
+        self.keep_cpu_copies = stream is not None or low_cpu_mem_usage
 
         self.offload_to_disk_path = offload_to_disk_path
         self._is_offloaded_to_disk = False
@@ -163,25 +185,27 @@ class ModuleGroup:
             self.tensor_to_key = {tensor: f"tensor_{i}" for i, tensor in enumerate(all_tensors)}
             self.key_to_tensor = {v: k for k, v in self.tensor_to_key.items()}
             self.cpu_param_dict = {}
+            # Buffers can be read without calling the forward of the module that owns them (e.g. a pipeline reading a
+            # VAE's batch norm running statistics), so they may never be onloaded. Keep their values on the offload
+            # device instead of the uninitialized tensors that offloaded parameters get.
+            buffers = [buffer for module in self.modules for buffer in module.buffers()] + self.buffers
+            self.cpu_buffer_dict = {buffer: buffer.data.to(self.offload_device) for buffer in buffers}
         else:
             self.cpu_param_dict = self._init_cpu_param_dict()
 
-        self._torch_accelerator_module = (
-            getattr(torch, torch.accelerator.current_accelerator().type)
-            if hasattr(torch, "accelerator")
-            else torch.cuda
-        )
+        self._torch_accelerator_module = TorchDeviceBackend(self.onload_device)
 
     @staticmethod
     def _to_cpu(tensor, low_cpu_mem_usage):
-        # For TorchAO tensors, `.data` returns an incomplete wrapper without internal attributes
-        # (e.g. `.qdata`, `.scale`), so we must call `.cpu()` on the tensor directly.
-        t = tensor.cpu() if _is_torchao_tensor(tensor) else tensor.data.cpu()
-        return t if low_cpu_mem_usage else t.pin_memory()
+        if is_traceable_wrapper_subclass(tensor):
+            t = _apply_to_inner_tensors(tensor, lambda inner_tensor: inner_tensor.data.cpu())
+        else:
+            t = tensor.data.cpu()
+        return t if low_cpu_mem_usage else _pin_memory(t)
 
     def _init_cpu_param_dict(self):
         cpu_param_dict = {}
-        if self.stream is None:
+        if not self.keep_cpu_copies:
             return cpu_param_dict
 
         for module in self.modules:
@@ -201,23 +225,48 @@ class ModuleGroup:
     @contextmanager
     def _pinned_memory_tensors(self):
         try:
-            pinned_dict = {
-                param: tensor.pin_memory() if not tensor.is_pinned() else tensor
-                for param, tensor in self.cpu_param_dict.items()
-            }
+            if self.stream is not None and self.low_cpu_mem_usage:
+                staging_bytes = sum(
+                    _staging_nbytes(tensor) for tensor in self.cpu_param_dict.values() if _can_stage(tensor)
+                )
+                staging = None
+                if staging_bytes > 0:
+                    # One buffer per stream is enough: `_onload_from_memory` synchronizes the stream before
+                    # refilling it, so the previous transfer out of it has finished.
+                    staging = _STREAM_PINNED_STAGING.get(self.stream)
+                    if staging is None or staging.numel() < staging_bytes:
+                        # A byte buffer: tensors of different dtypes share it, each viewing its own slice.
+                        staging = torch.empty(staging_bytes, dtype=torch.uint8, pin_memory=True)
+                        _STREAM_PINNED_STAGING[self.stream] = staging
+
+                offset = 0
+                pinned_dict = {}
+                for param, tensor in self.cpu_param_dict.items():
+                    if staging is not None and _can_stage(tensor):
+                        nbytes = tensor.numel() * tensor.element_size()
+                        view = staging[offset : offset + nbytes].view(tensor.dtype).reshape(tensor.shape)
+                        view.copy_(tensor)
+                        pinned_dict[param] = view
+                        offset += _staging_nbytes(tensor)
+                    else:
+                        pinned_dict[param] = _pin_memory(tensor)
+            else:
+                pinned_dict = {param: _pin_memory(tensor) for param, tensor in self.cpu_param_dict.items()}
             yield pinned_dict
         finally:
             pinned_dict = None
 
     def _transfer_tensor_to_device(self, tensor, source_tensor, default_stream):
-        moved = source_tensor.to(self.onload_device, non_blocking=self.non_blocking)
-        if _is_torchao_tensor(tensor):
-            _swap_torchao_tensor(tensor, moved)
+        if is_traceable_wrapper_subclass(tensor):
+            moved = _apply_to_inner_tensors(
+                source_tensor, lambda inner_tensor: inner_tensor.to(self.onload_device, non_blocking=self.non_blocking)
+            )
+            _swap_wrapper_tensor(tensor, moved)
         else:
-            tensor.data = moved
+            tensor.data = source_tensor.to(self.onload_device, non_blocking=self.non_blocking)
         if self.record_stream:
-            if _is_torchao_tensor(tensor):
-                _record_stream_torchao_tensor(tensor, default_stream)
+            if is_traceable_wrapper_subclass(tensor):
+                _record_stream_wrapper_tensor(tensor, default_stream)
             else:
                 tensor.data.record_stream(default_stream)
 
@@ -238,18 +287,18 @@ class ModuleGroup:
             source = pinned_memory[buffer] if pinned_memory else buffer.data
             self._transfer_tensor_to_device(buffer, source, default_stream)
 
-    def _check_disk_offload_torchao(self):
+    def _check_disk_offload_wrapper_tensors(self):
         all_tensors = list(self.tensor_to_key.keys())
-        has_torchao = any(_is_torchao_tensor(t) for t in all_tensors)
-        if has_torchao:
+        wrapper_tensor_types = {type(t).__name__ for t in all_tensors if is_traceable_wrapper_subclass(t)}
+        if wrapper_tensor_types:
             raise ValueError(
-                "Disk offloading is not supported for TorchAO quantized tensors because safetensors "
-                "cannot serialize TorchAO subclass tensors. Use memory offloading instead by not "
+                f"Disk offloading is not supported for wrapper subclass tensors ({sorted(wrapper_tensor_types)}) "
+                "because safetensors cannot serialize them. Use memory offloading instead by not "
                 "setting `offload_to_disk_path`."
             )
 
     def _onload_from_disk(self):
-        self._check_disk_offload_torchao()
+        self._check_disk_offload_wrapper_tensors()
 
         if self.stream is not None:
             # Wait for previous Host->Device transfer to complete
@@ -292,7 +341,12 @@ class ModuleGroup:
                 self._process_tensors_from_modules(None)
 
     def _offload_to_disk(self):
-        self._check_disk_offload_torchao()
+        self._check_disk_offload_wrapper_tensors()
+
+        # Releasing the onloaded tensors below frees their device memory, which the compute stream may still be
+        # reading. `record_stream` already prevents the allocator from reusing it too early.
+        if self.stream is not None and not self.record_stream:
+            self._torch_accelerator_module.current_stream().synchronize()
 
         # TODO: we can potentially optimize this code path by checking if the _all_ the desired
         # safetensor files exist on the disk and if so, skip this step entirely, reducing IO
@@ -307,44 +361,47 @@ class ModuleGroup:
         # The group is now considered offloaded to disk for the rest of the session.
         self._is_offloaded_to_disk = True
 
-        # We do this to free up the RAM which is still holding the up tensor data.
+        # Free the RAM held by the parameters; they are reloaded from disk on onload. Buffers keep their values.
         for tensor_obj in self.tensor_to_key.keys():
-            tensor_obj.data = torch.empty_like(tensor_obj.data, device=self.offload_device)
+            if tensor_obj in self.cpu_buffer_dict:
+                tensor_obj.data = self.cpu_buffer_dict[tensor_obj]
+            else:
+                tensor_obj.data = torch.empty_like(tensor_obj.data, device=self.offload_device)
 
     def _offload_to_memory(self):
-        if self.stream is not None:
-            if not self.record_stream:
+        if self.keep_cpu_copies:
+            if self.stream is not None and not self.record_stream:
                 self._torch_accelerator_module.current_stream().synchronize()
 
             for group_module in self.modules:
                 for param in group_module.parameters():
-                    if _is_torchao_tensor(param):
-                        _restore_torchao_tensor(param, self.cpu_param_dict[param])
+                    if is_traceable_wrapper_subclass(param):
+                        _swap_wrapper_tensor(param, _apply_to_inner_tensors(self.cpu_param_dict[param], lambda t: t))
                     else:
                         param.data = self.cpu_param_dict[param]
             for param in self.parameters:
-                if _is_torchao_tensor(param):
-                    _restore_torchao_tensor(param, self.cpu_param_dict[param])
+                if is_traceable_wrapper_subclass(param):
+                    _swap_wrapper_tensor(param, _apply_to_inner_tensors(self.cpu_param_dict[param], lambda t: t))
                 else:
                     param.data = self.cpu_param_dict[param]
             for buffer in self.buffers:
-                if _is_torchao_tensor(buffer):
-                    _restore_torchao_tensor(buffer, self.cpu_param_dict[buffer])
+                if is_traceable_wrapper_subclass(buffer):
+                    _swap_wrapper_tensor(buffer, _apply_to_inner_tensors(self.cpu_param_dict[buffer], lambda t: t))
                 else:
                     buffer.data = self.cpu_param_dict[buffer]
         else:
             for group_module in self.modules:
                 group_module.to(self.offload_device, non_blocking=False)
             for param in self.parameters:
-                if _is_torchao_tensor(param):
-                    moved = param.to(self.offload_device, non_blocking=False)
-                    _swap_torchao_tensor(param, moved)
+                if is_traceable_wrapper_subclass(param):
+                    moved = _apply_to_inner_tensors(param, lambda t: t.to(self.offload_device, non_blocking=False))
+                    _swap_wrapper_tensor(param, moved)
                 else:
                     param.data = param.data.to(self.offload_device, non_blocking=False)
             for buffer in self.buffers:
-                if _is_torchao_tensor(buffer):
-                    moved = buffer.to(self.offload_device, non_blocking=False)
-                    _swap_torchao_tensor(buffer, moved)
+                if is_traceable_wrapper_subclass(buffer):
+                    moved = _apply_to_inner_tensors(buffer, lambda t: t.to(self.offload_device, non_blocking=False))
+                    _swap_wrapper_tensor(buffer, moved)
                 else:
                     buffer.data = buffer.data.to(self.offload_device, non_blocking=False)
 
@@ -666,12 +723,13 @@ def apply_group_offloading(
 
     stream = None
     if use_stream:
-        if torch.cuda.is_available():
-            stream = torch.cuda.Stream()
-        elif hasattr(torch, "xpu") and torch.xpu.is_available():
-            stream = torch.Stream()
-        else:
-            raise ValueError("Using streams for data transfer requires a CUDA device, or an Intel XPU device.")
+        backend = TorchDeviceBackend(onload_device)
+        if onload_device.type == "cpu" or not hasattr(backend, "Stream"):
+            raise ValueError(
+                "Using streams for data transfer requires an onload device whose backend implements streams, "
+                f"got `{onload_device.type}`. Pass `use_stream=False`."
+            )
+        stream = backend.Stream()
 
     if not use_stream and record_stream:
         raise ValueError("`record_stream` cannot be True when `use_stream=False`.")
@@ -734,8 +792,15 @@ def _apply_group_offloading_block_level(module: torch.nn.Module, config: GroupOf
     matched_module_groups = []
 
     for name, submodule in module.named_children():
+        is_module_list = isinstance(submodule, torch.nn.ModuleList)
+        if name in block_modules and is_module_list:
+            logger.warning(
+                f"'{name}' in `block_modules` is a `{submodule.__class__.__name__}`, which is already offloaded in "
+                "groups of `num_blocks_per_group` blocks. Ignoring it."
+            )
+
         # Check if this is an explicitly defined block module
-        if name in block_modules:
+        if name in block_modules and not is_module_list:
             # Track submodule using a prefix to avoid filename collisions during disk offload.
             # Without this, submodules sharing the same model class would be assigned identical
             # filenames (derived from the class name).
@@ -803,6 +868,7 @@ def _apply_group_offloading_block_level(module: torch.nn.Module, config: GroupOf
             non_blocking=False,
             stream=None,
             record_stream=False,
+            low_cpu_mem_usage=config.low_cpu_mem_usage,
             onload_self=True,
             group_id=f"{config.module_prefix}{module.__class__.__name__}_unmatched_group",
         )
