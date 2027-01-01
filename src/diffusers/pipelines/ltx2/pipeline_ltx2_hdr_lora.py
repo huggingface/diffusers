@@ -1593,11 +1593,15 @@ class LTX2HDRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
             else:
                 noise = randn_tensor(latents.shape, generator=generator, device=device, dtype=latents.dtype)
                 if not isinstance(decode_timestep, list):
-                    decode_timestep = [decode_timestep] * batch_size
+                    decode_timestep = [decode_timestep] * latents.shape[0]
+                elif len(decode_timestep) == batch_size and num_videos_per_prompt > 1:
+                    decode_timestep = [value for value in decode_timestep for _ in range(num_videos_per_prompt)]
                 if decode_noise_scale is None:
                     decode_noise_scale = decode_timestep
                 elif not isinstance(decode_noise_scale, list):
-                    decode_noise_scale = [decode_noise_scale] * batch_size
+                    decode_noise_scale = [decode_noise_scale] * latents.shape[0]
+                elif len(decode_noise_scale) == batch_size and num_videos_per_prompt > 1:
+                    decode_noise_scale = [value for value in decode_noise_scale for _ in range(num_videos_per_prompt)]
 
                 timestep = torch.tensor(decode_timestep, device=device, dtype=latents.dtype)
                 decode_noise_scale = torch.tensor(decode_noise_scale, device=device, dtype=latents.dtype)[
