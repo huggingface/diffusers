@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 from dataclasses import dataclass
 from typing import List, Optional, Tuple, Union
 
@@ -61,6 +62,17 @@ class FlowMapEulerDiscreteScheduler(SchedulerMixin, ConfigMixin):
             Multiplicative timestep shift applied to the inference schedule. ``shift=1.0`` is the identity; values
             greater than 1.0 push the schedule toward more denoising at later steps (e.g., ``shift=5`` matches the
             Wan2.1 default).
+        final_step_size_scale (`float`, defaults to 1.0):
+            Relative length of the final raw-time interval compared to earlier intervals. Values smaller than 1.0
+            shorten the final step (used by AnyFlow 2.0 distilled models, e.g. ``0.3`` for Wan2.1, ``0.5`` for
+            MiniMax-H3 T2VA, ``0.6`` for MiniMax-H3 Ref2VA). Must be positive and finite; requires
+            ``shift_terminal=None`` when different from 1.0.
+        shift_terminal (`float`, *optional*, defaults to `None`):
+            If set in ``[0, 1)``, stretches the shifted schedule so its final non-zero sigma lands at
+            ``shift_terminal``.
+        invert_sigmas (`bool`, defaults to `False`):
+            If `True`, flips the sigma schedule to ``1 - sigma`` (ascending from ``0`` to ``1``, matching MiniMax-H3's
+            time convention where ``0`` is pure noise and ``1`` is clean).
     """
 
     _compatibles = []
@@ -71,7 +83,16 @@ class FlowMapEulerDiscreteScheduler(SchedulerMixin, ConfigMixin):
         self,
         num_train_timesteps: int = 1000,
         shift: float = 1.0,
+        final_step_size_scale: float = 1.0,
+        shift_terminal: Optional[float] = None,
+        invert_sigmas: bool = False,
     ):
+        if not math.isfinite(final_step_size_scale) or final_step_size_scale <= 0:
+            raise ValueError(f"`final_step_size_scale` must be finite and positive, got {final_step_size_scale}.")
+        if final_step_size_scale != 1.0 and shift_terminal is not None:
+            raise ValueError("`final_step_size_scale != 1.0` requires `shift_terminal=None`.")
+        if shift_terminal is not None and not (0.0 <= shift_terminal < 1.0):
+            raise ValueError(f"`shift_terminal` must be in [0, 1), got {shift_terminal}.")
         # `_step_index` and `_begin_index` mirror `FlowMatchEulerDiscreteScheduler`'s state machine:
         # `_step_index` advances on every `step()` so callbacks and composable schedulers can read it;
         # `_begin_index` is honoured on the very first `step()` after `set_timesteps` to support
@@ -107,11 +128,14 @@ class FlowMapEulerDiscreteScheduler(SchedulerMixin, ConfigMixin):
         noise: Optional[torch.FloatTensor] = None,
     ) -> torch.FloatTensor:
         """Linearly interpolate ``sample`` toward ``noise`` according to the normalized ``timestep``."""
-        timestep = timestep.to(device=sample.device, dtype=sample.dtype)
+        timestep = torch.as_tensor(timestep, device=sample.device, dtype=sample.dtype)
 
         timestep = timestep / self.config.num_train_timesteps
         timestep = timestep.view(*timestep.shape, *([1] * (noise.ndim - timestep.ndim)))
-        sample = timestep * noise + (1.0 - timestep) * sample
+        if self.config.invert_sigmas:
+            sample = timestep * sample + (1.0 - timestep) * noise
+        else:
+            sample = timestep * noise + (1.0 - timestep) * sample
         return sample
 
     def apply_shift(self, sigmas: torch.Tensor) -> torch.Tensor:
@@ -119,6 +143,11 @@ class FlowMapEulerDiscreteScheduler(SchedulerMixin, ConfigMixin):
         if self.config.shift == 1.0:
             return sigmas
         return self.config.shift * sigmas / (1 + (self.config.shift - 1) * sigmas)
+
+    def _stretch_shift_to_terminal(self, sigmas: torch.Tensor) -> torch.Tensor:
+        one_minus_z = 1.0 - sigmas
+        scale_factor = one_minus_z[-1] / (1.0 - self.config.shift_terminal)
+        return 1.0 - (one_minus_z / scale_factor)
 
     def set_timesteps(
         self,
@@ -175,15 +204,30 @@ class FlowMapEulerDiscreteScheduler(SchedulerMixin, ConfigMixin):
         # Build the working sigma sequence (length N) before appending the terminal 0.
         if sigmas is not None:
             working_sigmas = torch.tensor(sigmas, dtype=torch.float64)
+            working_sigmas = self.apply_shift(working_sigmas)
         elif timesteps is not None:
             working_sigmas = torch.tensor(timesteps, dtype=torch.float64) / self.config.num_train_timesteps
+            working_sigmas = self.apply_shift(working_sigmas)
+        elif self.config.shift_terminal is not None:
+            working_sigmas = (
+                torch.linspace(float(self.config.num_train_timesteps), 1.0, num_inference_steps, dtype=torch.float64)
+                / self.config.num_train_timesteps
+            )
+            working_sigmas = self._stretch_shift_to_terminal(self.apply_shift(working_sigmas))
         else:
-            working_sigmas = torch.linspace(1.0, 0.0, num_inference_steps + 1, dtype=torch.float64)[:-1]
+            if self.config.final_step_size_scale != 1.0:
+                working_sigmas = 1.0 - torch.arange(num_inference_steps, dtype=torch.float64) / (
+                    num_inference_steps - 1 + self.config.final_step_size_scale
+                )
+            else:
+                working_sigmas = torch.linspace(1.0, 0.0, num_inference_steps + 1, dtype=torch.float64)[:-1]
+            working_sigmas = self.apply_shift(working_sigmas)
 
-        working_sigmas = self.apply_shift(working_sigmas)
         # Append the terminal 0 sigma as the r-endpoint of the last step. `new_zeros(1)` inherits both
         # device and dtype from `working_sigmas` so `torch.cat` stays device-consistent on CUDA.
         full_sigmas = torch.cat([working_sigmas, working_sigmas.new_zeros(1)])
+        if self.config.invert_sigmas:
+            full_sigmas = 1.0 - full_sigmas
 
         self.num_inference_steps = num_inference_steps
         self.sigmas = full_sigmas.to(device=device, dtype=out_dtype)

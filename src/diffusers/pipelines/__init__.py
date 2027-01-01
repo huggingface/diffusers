@@ -171,6 +171,15 @@ else:
         "AnyFlowPipeline",
         "AnyFlowFARPipeline",
     ]
+    _import_structure["anyflow2"] = [
+        "Flux1AnyFlow2Pipeline",
+        "Flux3AnyFlow2Pipeline",
+        "WanAnyFlow2Pipeline",
+        "MiniMaxH3AnyFlow2Blocks",
+        "MiniMaxH3AnyFlow2T2VAPipeline",
+        "MiniMaxH3AnyFlow2Ref2VABlocks",
+        "MiniMaxH3AnyFlow2Ref2VAPipeline",
+    ]
     _import_structure["bria"] = ["BriaPipeline"]
     _import_structure["bria_fibo"] = ["BriaFiboPipeline", "BriaFiboEditPipeline"]
     _import_structure["bria_fibo2"] = ["BriaFibo2Pipeline"]
@@ -592,6 +601,15 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
         from .anyflow import (
             AnyFlowFARPipeline,
             AnyFlowPipeline,
+        )
+        from .anyflow2 import (
+            Flux1AnyFlow2Pipeline,
+            Flux3AnyFlow2Pipeline,
+            MiniMaxH3AnyFlow2Blocks,
+            MiniMaxH3AnyFlow2Ref2VABlocks,
+            MiniMaxH3AnyFlow2Ref2VAPipeline,
+            MiniMaxH3AnyFlow2T2VAPipeline,
+            WanAnyFlow2Pipeline,
         )
         from .audioldm2 import (
             AudioLDM2Pipeline,
