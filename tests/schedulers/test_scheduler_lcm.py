@@ -243,6 +243,17 @@ class LCMSchedulerTest(SchedulerCommonTest):
         assert abs(result_sum.item() - 197.7616) < 1e-3
         assert abs(result_mean.item() - 0.2575) < 1e-3
 
+    def test_full_loop_with_zero_snr_rescale_stays_finite(self):
+        # `rescale_betas_zero_snr=True` makes `alpha_prod_t == 0` at the final
+        # timestep; dividing by its square root used to produce inf/NaN for
+        # the default `clip_sample=False` (see #15727).
+        sample = self.full_loop(
+            rescale_betas_zero_snr=True,
+            timestep_spacing="trailing",
+            clip_sample=False,
+        )
+        assert torch.isfinite(sample).all()
+
     def test_custom_timesteps(self):
         scheduler_class = self.scheduler_classes[0]
         scheduler_config = self.get_scheduler_config()
