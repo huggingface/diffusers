@@ -104,6 +104,49 @@ class WanPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestWanPipeline(WanPipelineTesterConfig, PipelineTesterMixin):
+    def test_guidance_uses_float32_predictions(self):
+        vae = AutoencoderKLWan(base_dim=3, z_dim=16, dim_mult=[1, 1, 1, 1], num_res_blocks=1)
+        transformer = WanTransformer3DModel(
+            patch_size=(1, 2, 2),
+            num_attention_heads=2,
+            attention_head_dim=12,
+            in_channels=16,
+            out_channels=16,
+            text_dim=32,
+            ffn_dim=32,
+            num_layers=1,
+        ).to(dtype=torch.bfloat16)
+        shape = (1, 16, 1, 2, 2)
+        conditional = torch.full(shape, 0.9375, dtype=torch.bfloat16)
+        unconditional = torch.full(shape, 0.1, dtype=torch.bfloat16)
+        prompt_embeds = torch.zeros(1, 2, 32, dtype=torch.bfloat16)
+        guidance_scale = 5.0
+        prediction = unconditional.float() + guidance_scale * (conditional.float() - unconditional.float())
+
+        for expand_timesteps in (False, True):
+            scheduler = FlowMatchEulerDiscreteScheduler()
+            pipe = WanPipeline(None, None, vae, scheduler, transformer, expand_timesteps=expand_timesteps)
+            latents = torch.zeros(shape, dtype=torch.float32)
+
+            with mock.patch.object(transformer, "forward", side_effect=[(conditional,), (unconditional,)]):
+                observed = pipe(
+                    prompt_embeds=prompt_embeds,
+                    negative_prompt_embeds=prompt_embeds,
+                    height=16,
+                    width=16,
+                    num_frames=1,
+                    num_inference_steps=1,
+                    guidance_scale=guidance_scale,
+                    latents=latents.clone(),
+                    output_type="latent",
+                ).frames
+
+            reference_scheduler = FlowMatchEulerDiscreteScheduler.from_config(scheduler.config)
+            reference_scheduler.set_timesteps(1)
+            expected = reference_scheduler.step(prediction, reference_scheduler.timesteps[0], latents).prev_sample
+            assert observed.dtype == torch.float32
+            torch.testing.assert_close(observed, expected, rtol=0, atol=0)
+
     def test_transformer_cache_contexts_receive_exact_scheduler_info(self):
         pipe = self.get_pipeline().to(torch_device)
         observed = []
