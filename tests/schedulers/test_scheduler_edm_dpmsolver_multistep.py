@@ -1,3 +1,4 @@
+import math
 import tempfile
 import unittest
 
@@ -191,6 +192,43 @@ class EDMDPMSolverMultistepSchedulerTest(SchedulerCommonTest):
                         assert not torch.isnan(sample).any(), (
                             f"Samples have nan numbers, {order}, {solver_type}, {prediction_type}, {algorithm_type}"
                         )
+
+    def test_third_order_sde_full_loop(self):
+        scheduler = EDMDPMSolverMultistepScheduler(solver_order=3, algorithm_type="sde-dpmsolver++")
+        scheduler.set_timesteps(20)
+        generator = torch.Generator().manual_seed(0)
+        target = torch.zeros(4, 3, 32, 32)
+        sample = torch.randn(target.shape, generator=generator) * scheduler.init_noise_sigma
+
+        for i, t in enumerate(scheduler.timesteps):
+            # Invert the preconditioning so that the predicted x0 is always `target`.
+            zeros = torch.zeros_like(sample)
+            skip = scheduler.precondition_outputs(sample, zeros, scheduler.sigmas[i])
+            out_scale = scheduler.precondition_outputs(zeros, torch.ones_like(sample), scheduler.sigmas[i])
+            sample = scheduler.step((target - skip) / out_scale, t, sample, generator=generator).prev_sample
+
+            # With a perfect x0 prediction, the remaining noise must match the noise level of the schedule.
+            sigma_next = scheduler.sigmas[i + 1]
+            if sigma_next > 0:
+                self.assertAlmostEqual((sample.std() / sigma_next).item(), 1.0, delta=0.05)
+
+        assert torch.allclose(sample, target, atol=1e-4)
+
+    def test_third_order_sde_integrates_quadratic(self):
+        # With zero noise, the update must be exact for x0 predictions that are quadratic in lambda.
+        for h, r0, r1 in [(0.2, 1.0, 1.0), (0.5, 0.5, 1.5)]:
+            scheduler = EDMDPMSolverMultistepScheduler(solver_order=3, algorithm_type="sde-dpmsolver++")
+            lambdas = torch.tensor([-(r0 + r1) * h, -r0 * h, 0.0, h], dtype=torch.float64)
+            scheduler.sigmas = torch.exp(-lambdas)
+            scheduler._step_index = 2
+            model_outputs = [torch.stack([torch.ones_like(v), v, v**2]) for v in lambdas[:3]]
+            zeros = torch.zeros(3, dtype=torch.float64)
+            actual = scheduler.multistep_dpm_solver_third_order_update(model_outputs, sample=zeros, noise=zeros)
+
+            # Integral of 2 * exp(-2 * (h - u)) * u**k over [0, h] for k = 0, 1, 2.
+            e = 1 - math.exp(-2 * h)
+            expected = torch.tensor([e, h - e / 2, h**2 - h + e / 2], dtype=torch.float64)
+            assert torch.allclose(actual, expected, atol=1e-10)
 
     def test_lower_order_final(self):
         self.check_over_configs(lower_order_final=True)
