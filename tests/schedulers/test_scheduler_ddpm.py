@@ -33,6 +33,15 @@ class DDPMSchedulerTest(SchedulerCommonTest):
         for schedule in ["linear", "squaredcos_cap_v2"]:
             self.check_over_configs(beta_schedule=schedule)
 
+    def test_laplace_beta_schedule_matches_alpha_bar(self):
+        scheduler = DDPMScheduler(beta_schedule="laplace", num_train_timesteps=1000)
+
+        alpha_bar = scheduler.alphas_cumprod[499].item()
+        snr = alpha_bar / (1 - alpha_bar)
+
+        assert abs(alpha_bar - 0.5) < 1e-3
+        assert abs(snr - 1.0) < 1e-2
+
     def test_variance_type(self):
         for variance in ["fixed_small", "fixed_large", "other"]:
             self.check_over_configs(variance_type=variance)
