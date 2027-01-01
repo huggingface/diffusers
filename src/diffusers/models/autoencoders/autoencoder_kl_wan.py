@@ -168,6 +168,21 @@ class WanCausalConv3d(nn.Conv3d):
         self.padding = (0, 0, 0)
 
     def forward(self, x, cache_x=None) -> torch.Tensor:
+        if (
+            x.shape[2] == 1
+            and cache_x is None
+            and self.stride == (1, 1, 1)
+            and self.dilation == (1, 1, 1)
+            and self._padding[4] == self.kernel_size[0] - 1
+            and self.padding_mode == "zeros"
+        ):
+            return F.conv2d(
+                x.squeeze(2),
+                self.weight[:, :, -1],
+                self.bias,
+                padding=(self._padding[2], self._padding[0]),
+                groups=self.groups,
+            ).unsqueeze(2)
         padding = list(self._padding)
         if cache_x is not None and self._padding[4] > 0:
             cache_x = cache_x.to(x.device)
