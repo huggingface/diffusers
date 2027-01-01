@@ -24,6 +24,7 @@ import torch.nn.functional as F
 from ...configuration_utils import ConfigMixin, register_to_config
 from ...loaders import FromOriginalModelMixin, PeftAdapterMixin
 from ...utils import apply_lora_scale, logging
+from ...utils.constants import use_real_rope
 from ...utils.torch_utils import lru_cache_unless_export, maybe_allow_in_graph
 from .._modeling_parallel import ContextParallelInput, ContextParallelOutput
 from ..attention import AttentionMixin, FeedForward
@@ -114,6 +115,19 @@ def apply_rotary_emb_qwen(
         tuple[torch.Tensor, torch.Tensor]: tuple of modified query tensor and key tensor with rotary embeddings.
     """
     if use_real:
+        if isinstance(freqs_cis, torch.Tensor):
+            cos, sin = freqs_cis.unflatten(-1, (-1, 2)).unbind(-1)  # [S, D//2]
+            cos = cos.unsqueeze(1).to(x.device)
+            sin = sin.unsqueeze(1).to(x.device)
+            x_real, x_imag = x.reshape(*x.shape[:-1], -1, 2).unbind(-1)  # [B, S, H, D//2]
+
+            # cast `cos`/`sin` to at least float32 so that input is promoted to float32 inside the multiplication
+            compute_dtype = torch.promote_types(torch.float32, cos.dtype)
+            cos, sin = cos.to(compute_dtype), sin.to(compute_dtype)
+            out_real = x_real * cos - x_imag * sin
+            out_imag = x_real * sin + x_imag * cos
+            return torch.stack([out_real, out_imag], dim=-1).flatten(3).to(x.dtype)
+
         cos, sin = freqs_cis  # [S, D]
         cos = cos[None, None]
         sin = sin[None, None]
@@ -204,42 +218,52 @@ class QwenEmbedRope(nn.Module):
         super().__init__()
         self.theta = theta
         self.axes_dim = axes_dim
-        pos_index = torch.arange(4096)
-        neg_index = torch.arange(4096).flip(0) * -1 - 1
-        self.pos_freqs = torch.cat(
-            [
-                self.rope_params(pos_index, self.axes_dim[0], self.theta),
-                self.rope_params(pos_index, self.axes_dim[1], self.theta),
-                self.rope_params(pos_index, self.axes_dim[2], self.theta),
-            ],
-            dim=1,
-        )
-        self.neg_freqs = torch.cat(
-            [
-                self.rope_params(neg_index, self.axes_dim[0], self.theta),
-                self.rope_params(neg_index, self.axes_dim[1], self.theta),
-                self.rope_params(neg_index, self.axes_dim[2], self.theta),
-            ],
-            dim=1,
-        )
+        self.pos_freqs, self.neg_freqs = self._build_freqs(use_real=use_real_rope())
 
         # DO NOT USING REGISTER BUFFER HERE, IT WILL CAUSE COMPLEX NUMBERS LOSE ITS IMAGINARY PART
         self.scale_rope = scale_rope
 
-    def rope_params(self, index, dim, theta=10000):
+    def _build_freqs(self, use_real: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
+        pos_index = torch.arange(4096)
+        neg_index = torch.arange(4096).flip(0) * -1 - 1
+        pos_freqs = torch.cat(
+            [
+                self.rope_params(pos_index, self.axes_dim[0], self.theta, use_real=use_real),
+                self.rope_params(pos_index, self.axes_dim[1], self.theta, use_real=use_real),
+                self.rope_params(pos_index, self.axes_dim[2], self.theta, use_real=use_real),
+            ],
+            dim=1,
+        )
+        neg_freqs = torch.cat(
+            [
+                self.rope_params(neg_index, self.axes_dim[0], self.theta, use_real=use_real),
+                self.rope_params(neg_index, self.axes_dim[1], self.theta, use_real=use_real),
+                self.rope_params(neg_index, self.axes_dim[2], self.theta, use_real=use_real),
+            ],
+            dim=1,
+        )
+        return pos_freqs, neg_freqs
+
+    def rope_params(self, index, dim, theta=10000, use_real=False):
         """
         Args:
             index: [0, 1, 2, 3] 1D Tensor representing the position index of the token
         """
         assert dim % 2 == 0
         freqs = torch.outer(index, 1.0 / torch.pow(theta, torch.arange(0, dim, 2).to(torch.float32).div(dim)))
+        if use_real:
+            return torch.stack([torch.cos(freqs), torch.sin(freqs)], dim=-1).flatten(-2)
         freqs = torch.polar(torch.ones_like(freqs), freqs)
         return freqs
 
     @lru_cache_unless_export(maxsize=None)
-    def _get_device_freqs(self, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+    def _get_device_freqs(self, device: torch.device, use_real: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
         """Return pos_freqs and neg_freqs on the given device."""
-        return self.pos_freqs.to(device), self.neg_freqs.to(device)
+        if self.pos_freqs.is_complex() == use_real:
+            pos_freqs, neg_freqs = self._build_freqs(use_real=use_real)
+        else:
+            pos_freqs, neg_freqs = self.pos_freqs, self.neg_freqs
+        return (pos_freqs.to(device), neg_freqs.to(device)) if device is not None else (pos_freqs, neg_freqs)
 
     def forward(
         self,
@@ -277,12 +301,13 @@ class QwenEmbedRope(nn.Module):
         if not isinstance(video_fhw, list):
             video_fhw = [video_fhw]
 
+        real_rope = use_real_rope()
         vid_freqs = []
         max_vid_index = 0
         for idx, fhw in enumerate(video_fhw):
             frame, height, width = fhw
             # RoPE frequencies are cached via a lru_cache decorator on _compute_video_freqs
-            video_freq = self._compute_video_freqs(frame, height, width, idx, device)
+            video_freq = self._compute_video_freqs(frame, height, width, idx, device, use_real=real_rope)
             vid_freqs.append(video_freq)
 
             if self.scale_rope:
@@ -292,7 +317,7 @@ class QwenEmbedRope(nn.Module):
 
         max_txt_seq_len_int = int(max_txt_seq_len)
         # Use cached device-transferred freqs to avoid CPU→GPU sync every forward call
-        pos_freqs_device, _ = self._get_device_freqs(device)
+        pos_freqs_device, _ = self._get_device_freqs(device, use_real=real_rope)
         txt_freqs = pos_freqs_device[max_vid_index : max_vid_index + max_txt_seq_len_int, ...]
         vid_freqs = torch.cat(vid_freqs, dim=0)
 
@@ -300,15 +325,20 @@ class QwenEmbedRope(nn.Module):
 
     @lru_cache_unless_export(maxsize=128)
     def _compute_video_freqs(
-        self, frame: int, height: int, width: int, idx: int = 0, device: torch.device = None
+        self,
+        frame: int,
+        height: int,
+        width: int,
+        idx: int = 0,
+        device: torch.device = None,
+        use_real: bool = False,
     ) -> torch.Tensor:
         seq_lens = frame * height * width
-        pos_freqs, neg_freqs = (
-            self._get_device_freqs(device) if device is not None else (self.pos_freqs, self.neg_freqs)
-        )
+        pos_freqs, neg_freqs = self._get_device_freqs(device, use_real=use_real)
 
-        freqs_pos = pos_freqs.split([x // 2 for x in self.axes_dim], dim=1)
-        freqs_neg = neg_freqs.split([x // 2 for x in self.axes_dim], dim=1)
+        split_sizes = [x if use_real else x // 2 for x in self.axes_dim]
+        freqs_pos = pos_freqs.split(split_sizes, dim=1)
+        freqs_neg = neg_freqs.split(split_sizes, dim=1)
 
         freqs_frame = freqs_pos[0][idx : idx + frame].view(frame, 1, 1, -1).expand(frame, height, width, -1)
         if self.scale_rope:
@@ -329,41 +359,51 @@ class QwenEmbedLayer3DRope(nn.Module):
         super().__init__()
         self.theta = theta
         self.axes_dim = axes_dim
-        pos_index = torch.arange(4096)
-        neg_index = torch.arange(4096).flip(0) * -1 - 1
-        self.pos_freqs = torch.cat(
-            [
-                self.rope_params(pos_index, self.axes_dim[0], self.theta),
-                self.rope_params(pos_index, self.axes_dim[1], self.theta),
-                self.rope_params(pos_index, self.axes_dim[2], self.theta),
-            ],
-            dim=1,
-        )
-        self.neg_freqs = torch.cat(
-            [
-                self.rope_params(neg_index, self.axes_dim[0], self.theta),
-                self.rope_params(neg_index, self.axes_dim[1], self.theta),
-                self.rope_params(neg_index, self.axes_dim[2], self.theta),
-            ],
-            dim=1,
-        )
+        self.pos_freqs, self.neg_freqs = self._build_freqs(use_real=use_real_rope())
 
         self.scale_rope = scale_rope
 
-    def rope_params(self, index, dim, theta=10000):
+    def _build_freqs(self, use_real: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
+        pos_index = torch.arange(4096)
+        neg_index = torch.arange(4096).flip(0) * -1 - 1
+        pos_freqs = torch.cat(
+            [
+                self.rope_params(pos_index, self.axes_dim[0], self.theta, use_real=use_real),
+                self.rope_params(pos_index, self.axes_dim[1], self.theta, use_real=use_real),
+                self.rope_params(pos_index, self.axes_dim[2], self.theta, use_real=use_real),
+            ],
+            dim=1,
+        )
+        neg_freqs = torch.cat(
+            [
+                self.rope_params(neg_index, self.axes_dim[0], self.theta, use_real=use_real),
+                self.rope_params(neg_index, self.axes_dim[1], self.theta, use_real=use_real),
+                self.rope_params(neg_index, self.axes_dim[2], self.theta, use_real=use_real),
+            ],
+            dim=1,
+        )
+        return pos_freqs, neg_freqs
+
+    def rope_params(self, index, dim, theta=10000, use_real=False):
         """
         Args:
             index: [0, 1, 2, 3] 1D Tensor representing the position index of the token
         """
         assert dim % 2 == 0
         freqs = torch.outer(index, 1.0 / torch.pow(theta, torch.arange(0, dim, 2).to(torch.float32).div(dim)))
+        if use_real:
+            return torch.stack([torch.cos(freqs), torch.sin(freqs)], dim=-1).flatten(-2)
         freqs = torch.polar(torch.ones_like(freqs), freqs)
         return freqs
 
     @lru_cache_unless_export(maxsize=None)
-    def _get_device_freqs(self, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+    def _get_device_freqs(self, device: torch.device, use_real: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
         """Return pos_freqs and neg_freqs on the given device."""
-        return self.pos_freqs.to(device), self.neg_freqs.to(device)
+        if self.pos_freqs.is_complex() == use_real:
+            pos_freqs, neg_freqs = self._build_freqs(use_real=use_real)
+        else:
+            pos_freqs, neg_freqs = self.pos_freqs, self.neg_freqs
+        return (pos_freqs.to(device), neg_freqs.to(device)) if device is not None else (pos_freqs, neg_freqs)
 
     def forward(
         self,
@@ -400,16 +440,17 @@ class QwenEmbedLayer3DRope(nn.Module):
         if not isinstance(video_fhw, list):
             video_fhw = [video_fhw]
 
+        real_rope = use_real_rope()
         vid_freqs = []
         max_vid_index = 0
         layer_num = len(video_fhw) - 1
         for idx, fhw in enumerate(video_fhw):
             frame, height, width = fhw
             if idx != layer_num:
-                video_freq = self._compute_video_freqs(frame, height, width, idx, device)
+                video_freq = self._compute_video_freqs(frame, height, width, idx, device, use_real=real_rope)
             else:
                 ### For the condition image, we set the layer index to -1
-                video_freq = self._compute_condition_freqs(frame, height, width, device)
+                video_freq = self._compute_condition_freqs(frame, height, width, device, use_real=real_rope)
             vid_freqs.append(video_freq)
 
             if self.scale_rope:
@@ -420,21 +461,20 @@ class QwenEmbedLayer3DRope(nn.Module):
         max_vid_index = max(max_vid_index, layer_num)
         max_txt_seq_len_int = int(max_txt_seq_len)
         # Use cached device-transferred freqs to avoid CPU→GPU sync every forward call
-        pos_freqs_device, _ = self._get_device_freqs(device)
+        pos_freqs_device, _ = self._get_device_freqs(device, use_real=real_rope)
         txt_freqs = pos_freqs_device[max_vid_index : max_vid_index + max_txt_seq_len_int, ...]
         vid_freqs = torch.cat(vid_freqs, dim=0)
 
         return vid_freqs, txt_freqs
 
     @lru_cache_unless_export(maxsize=None)
-    def _compute_video_freqs(self, frame, height, width, idx=0, device: torch.device = None):
+    def _compute_video_freqs(self, frame, height, width, idx=0, device: torch.device = None, use_real: bool = False):
         seq_lens = frame * height * width
-        pos_freqs, neg_freqs = (
-            self._get_device_freqs(device) if device is not None else (self.pos_freqs, self.neg_freqs)
-        )
+        pos_freqs, neg_freqs = self._get_device_freqs(device, use_real=use_real)
 
-        freqs_pos = pos_freqs.split([x // 2 for x in self.axes_dim], dim=1)
-        freqs_neg = neg_freqs.split([x // 2 for x in self.axes_dim], dim=1)
+        split_sizes = [x if use_real else x // 2 for x in self.axes_dim]
+        freqs_pos = pos_freqs.split(split_sizes, dim=1)
+        freqs_neg = neg_freqs.split(split_sizes, dim=1)
 
         freqs_frame = freqs_pos[0][idx : idx + frame].view(frame, 1, 1, -1).expand(frame, height, width, -1)
         if self.scale_rope:
@@ -450,14 +490,13 @@ class QwenEmbedLayer3DRope(nn.Module):
         return freqs.clone().contiguous()
 
     @lru_cache_unless_export(maxsize=None)
-    def _compute_condition_freqs(self, frame, height, width, device: torch.device = None):
+    def _compute_condition_freqs(self, frame, height, width, device: torch.device = None, use_real: bool = False):
         seq_lens = frame * height * width
-        pos_freqs, neg_freqs = (
-            self._get_device_freqs(device) if device is not None else (self.pos_freqs, self.neg_freqs)
-        )
+        pos_freqs, neg_freqs = self._get_device_freqs(device, use_real=use_real)
 
-        freqs_pos = pos_freqs.split([x // 2 for x in self.axes_dim], dim=1)
-        freqs_neg = neg_freqs.split([x // 2 for x in self.axes_dim], dim=1)
+        split_sizes = [x if use_real else x // 2 for x in self.axes_dim]
+        freqs_pos = pos_freqs.split(split_sizes, dim=1)
+        freqs_neg = neg_freqs.split(split_sizes, dim=1)
 
         freqs_frame = freqs_neg[0][-1:].view(frame, 1, 1, -1).expand(frame, height, width, -1)
         if self.scale_rope:
@@ -549,10 +588,12 @@ class QwenDoubleStreamAttnProcessor2_0:
         # Apply RoPE
         if image_rotary_emb is not None:
             img_freqs, txt_freqs = image_rotary_emb
-            img_query = apply_rotary_emb_qwen(img_query, img_freqs, use_real=False)
-            img_key = apply_rotary_emb_qwen(img_key, img_freqs, use_real=False)
-            txt_query = apply_rotary_emb_qwen(txt_query, txt_freqs, use_real=False)
-            txt_key = apply_rotary_emb_qwen(txt_key, txt_freqs, use_real=False)
+            use_real_img = not img_freqs.is_complex()
+            use_real_txt = not txt_freqs.is_complex()
+            img_query = apply_rotary_emb_qwen(img_query, img_freqs, use_real=use_real_img)
+            img_key = apply_rotary_emb_qwen(img_key, img_freqs, use_real=use_real_img)
+            txt_query = apply_rotary_emb_qwen(txt_query, txt_freqs, use_real=use_real_txt)
+            txt_key = apply_rotary_emb_qwen(txt_key, txt_freqs, use_real=use_real_txt)
 
         # Concatenate for joint attention
         # Order: [text, image]

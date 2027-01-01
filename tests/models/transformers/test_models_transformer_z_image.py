@@ -14,6 +14,7 @@
 
 import gc
 import os
+import warnings
 
 import pytest
 import torch
@@ -150,6 +151,51 @@ class TestZImageTransformer(ZImageTransformerTesterConfig, ModelTesterMixin):
     )
     def test_model_parallelism(self, base_model_output, tmp_path, atol=1e-5, rtol=0):
         pass
+
+    @torch.no_grad()
+    def test_real_rope_env_var(self, monkeypatch):
+        init_dict = self.get_init_dict()
+        inputs = self.get_dummy_inputs()
+        pos_ids = torch.zeros((4, len(init_dict["axes_dims"])), dtype=torch.int32, device=torch_device)
+
+        monkeypatch.delenv("DIFFUSERS_USE_REAL_ROPE", raising=False)
+        torch.manual_seed(0)
+        model = self.model_class(**init_dict).to(torch_device).eval()
+        assert model.rope_embedder(pos_ids).is_complex()
+        out_complex = _concat_list_output(model(**inputs, return_dict=False)[0])
+
+        monkeypatch.setenv("DIFFUSERS_USE_REAL_ROPE", "1")
+        assert not model.rope_embedder(pos_ids).is_complex()
+        out_real = _concat_list_output(model(**inputs, return_dict=False)[0])
+        torch.testing.assert_close(out_real, out_complex, atol=1e-5, rtol=1e-5)
+
+        torch.manual_seed(0)
+        model_fresh = self.model_class(**init_dict).to(torch_device).eval()
+        assert not model_fresh.rope_embedder(pos_ids).is_complex()
+        out_real_fresh = _concat_list_output(model_fresh(**inputs, return_dict=False)[0])
+        torch.testing.assert_close(out_real_fresh, out_complex, atol=1e-5, rtol=1e-5)
+
+    @pytest.mark.skipif(not hasattr(torch, "compile"), reason="torch.compile is unavailable")
+    @torch.no_grad()
+    def test_real_rope_torch_compile_no_complex_warning(self, monkeypatch):
+        monkeypatch.setenv("DIFFUSERS_USE_REAL_ROPE", "1")
+        torch._dynamo.reset()
+
+        model = self.model_class(**self.get_init_dict()).to(torch_device).eval()
+        inputs = self.get_dummy_inputs()
+        out_eager = _concat_list_output(model(**inputs, return_dict=False)[0])
+
+        compiled = torch.compile(model)
+        with (
+            torch._inductor.utils.fresh_inductor_cache(),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            out_compiled = _concat_list_output(compiled(**inputs, return_dict=False)[0])
+
+        complex_warnings = [str(w.message) for w in caught if "complex" in str(w.message).lower()]
+        assert not complex_warnings, f"Unexpected complex-op warnings under torch.compile: {complex_warnings}"
+        torch.testing.assert_close(out_compiled, out_eager, atol=1e-4, rtol=1e-4)
 
 
 class TestZImageTransformerMemory(ZImageTransformerTesterConfig, MemoryTesterMixin):
