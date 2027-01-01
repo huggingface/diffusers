@@ -403,7 +403,7 @@ def _get_checkpoint_shard_files(
     if not os.path.isfile(index_filename):
         raise ValueError(f"Can't find a checkpoint index ({index_filename}) in {pretrained_model_name_or_path}.")
 
-    with open(index_filename, "r") as f:
+    with open(index_filename, "r", encoding="utf-8") as f:
         index = json.loads(f.read())
 
     original_shard_filenames = sorted(set(index["weight_map"].values()))
