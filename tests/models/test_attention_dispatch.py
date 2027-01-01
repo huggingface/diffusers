@@ -197,6 +197,54 @@ class TestContextParallelAttentionBackward:
 
 
 @is_attention
+class TestTemplatedUlyssesAttnMask:
+    """Unit tests for 4-D `attn_mask` head sharding in `TemplatedUlyssesAttention`."""
+
+    @pytest.mark.parametrize("mask_heads,expected_heads", [(4, 2), (1, 1)], ids=["per_head", "broadcast"])
+    def test_ulysses_4d_attn_mask_head_sharding(self, monkeypatch, mask_heads, expected_heads):
+        monkeypatch.setattr(attention_dispatch, "_all_to_all_single", lambda x, group: x)
+        monkeypatch.setattr(
+            dist, "all_gather", lambda out_list, tensor, group=None: [dst.copy_(tensor) for dst in out_list]
+        )
+
+        cp_config = ContextParallelConfig(ulysses_degree=2)
+        cp_config._ulysses_mesh = types.SimpleNamespace(get_group=lambda: None)
+        cp_config._ulysses_local_rank = 1
+        parallel_config = ParallelConfig(context_parallel_config=cp_config)
+
+        q = torch.zeros(1, 4, 4, 8)  # (B, S_Q_LOCAL, H, D)
+        k = v = torch.zeros(1, 4, 4, 8)  # (B, S_KV_LOCAL, H, D)
+        mask = torch.arange(mask_heads, dtype=torch.float32).view(1, mask_heads, 1, 1).expand(1, mask_heads, 1, 4)
+
+        seen_masks = []
+
+        def fake_forward_op(ctx, query, key, value, attn_mask, *args, **kwargs):
+            seen_masks.append(attn_mask)
+            return torch.zeros_like(query)
+
+        attention_dispatch.TemplatedUlyssesAttention.forward(
+            types.SimpleNamespace(),
+            q,
+            k,
+            v,
+            mask,
+            0.0,
+            False,
+            None,
+            False,
+            False,
+            fake_forward_op,
+            None,
+            parallel_config,
+        )
+
+        assert len(seen_masks) == 1
+        assert seen_masks[0].shape == (1, expected_heads, 1, 8)
+        expected_vals = torch.tensor([2.0, 3.0]) if mask_heads == 4 else torch.tensor([0.0])
+        assert torch.equal(seen_masks[0][0, :, 0, 0], expected_vals)
+
+
+@is_attention
 class TestAttentionModuleSetAttentionBackend:
     @pytest.mark.skipif(not is_kernels_available(), reason="`kernels` is not available.")
     def test_hub_kernel_is_loaded(self, monkeypatch):

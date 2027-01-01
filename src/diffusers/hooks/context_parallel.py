@@ -58,6 +58,9 @@ class ModuleForwardMetadata:
             index = self.cached_parameter_indices.get(identifier, None)
             if index is None:
                 raise ValueError(f"Parameter '{identifier}' not found in cached indices.")
+            if index >= len(args):
+                # Not passed positionally or as a kwarg; the forward will use its default value.
+                return None, False, index
             return args[index], False, index
 
         if self._cls is None:
@@ -73,7 +76,8 @@ class ModuleForwardMetadata:
         index = self.cached_parameter_indices[identifier]
 
         if index >= len(args):
-            raise ValueError(f"Expected {index} arguments but got {len(args)}.")
+            # Not passed positionally or as a kwarg; the forward will use its default value.
+            return None, False, index
 
         return args[index], False, index
 
@@ -149,6 +153,7 @@ class ContextParallelSplitHook(ModelHook):
         self.metadata = metadata
         self.parallel_config = parallel_config
         self.module_forward_metadata = None
+        self._warned_dim_mismatches: set[tuple[int, int]] = set()
 
     def initialize_hook(self, module):
         cls = unwrap_module(module).__class__
@@ -222,9 +227,12 @@ class ContextParallelSplitHook(ModelHook):
 
     def _prepare_cp_input(self, x: torch.Tensor, cp_input: ContextParallelInput) -> torch.Tensor:
         if cp_input.expected_dims is not None and x.dim() != cp_input.expected_dims:
-            logger.warning_once(
-                f"Expected input tensor to have {cp_input.expected_dims} dimensions, but got {x.dim()} dimensions, split will not be applied."
-            )
+            mismatch_key = (cp_input.expected_dims, x.dim())
+            if mismatch_key not in self._warned_dim_mismatches:
+                self._warned_dim_mismatches.add(mismatch_key)
+                logger.warning(
+                    f"Expected input tensor to have {cp_input.expected_dims} dimensions, but got {x.dim()} dimensions, split will not be applied."
+                )
             return x
         else:
             if self.parallel_config.ulysses_anything or self.parallel_config.ring_anything:
