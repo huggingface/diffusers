@@ -26,19 +26,23 @@ import torch
 from ..hooks.group_offloading import _maybe_remove_and_reapply_group_offloading
 from ..utils import (
     MIN_PEFT_VERSION,
-    USE_PEFT_BACKEND,
     check_peft_version,
     convert_sai_sd_control_lora_state_dict_to_peft,
     convert_unet_state_dict_to_peft,
     delete_adapter_layers,
     get_adapter_name,
-    is_peft_available,
     logging,
+    require_peft_backend,
     set_adapter_layers,
     set_weights_and_activate_adapters,
 )
-from ..utils.peft_utils import _create_lora_config, _maybe_warn_for_unhandled_keys
-from .lora_base import _fetch_state_dict, _func_optionally_disable_offloading
+from ..utils.peft_utils import (
+    _create_lokr_config,
+    _create_lora_config,
+    _maybe_fuse_qkv_projections_for_lokr,
+    _maybe_warn_for_unhandled_keys,
+)
+from .lora_base import _fetch_state_dict, _func_optionally_disable_offloading, _get_lora_adapter_metadata
 from .unet_loader_utils import _maybe_expand_lora_scales
 
 
@@ -76,6 +80,7 @@ class PeftAdapterMixin:
     def _optionally_disable_offloading(cls, _pipeline):
         return _func_optionally_disable_offloading(_pipeline=_pipeline)
 
+    @require_peft_backend
     def load_lora_adapter(
         self, pretrained_model_name_or_path_or_dict, prefix="transformer", hotswap: bool = False, **kwargs
     ):
@@ -153,39 +158,25 @@ class PeftAdapterMixin:
         from peft.tuners.tuners_utils import BaseTunerLayer
 
         from ..hooks.group_offloading import _maybe_remove_and_reapply_group_offloading
+        from ..hooks.tensor_parallel import _raise_if_tensor_parallel
 
-        cache_dir = kwargs.pop("cache_dir", None)
-        force_download = kwargs.pop("force_download", False)
-        proxies = kwargs.pop("proxies", None)
-        local_files_only = kwargs.pop("local_files_only", None)
-        token = kwargs.pop("token", None)
-        revision = kwargs.pop("revision", None)
-        subfolder = kwargs.pop("subfolder", None)
-        weight_name = kwargs.pop("weight_name", None)
-        use_safetensors = kwargs.pop("use_safetensors", None)
+        # `_tp_plan` covers the base `Linear` layers only, so the injected adapter weights would stay unsharded
+        # and the sharded base layer would be added to a full-sized adapter output.
+        _raise_if_tensor_parallel(
+            self,
+            "have a LoRA adapter loaded",
+            "The adapter layers are not covered by the model's `_tp_plan`. Load the adapter before sharding the "
+            "model.",
+        )
+
         adapter_name = kwargs.pop("adapter_name", None)
         network_alphas = kwargs.pop("network_alphas", None)
         _pipeline = kwargs.pop("_pipeline", None)
         low_cpu_mem_usage = kwargs.pop("low_cpu_mem_usage", False)
         metadata = kwargs.pop("metadata", None)
-        allow_pickle = False
 
-        user_agent = {"file_type": "attn_procs_weights", "framework": "pytorch"}
-        state_dict, metadata = _fetch_state_dict(
-            pretrained_model_name_or_path_or_dict=pretrained_model_name_or_path_or_dict,
-            weight_name=weight_name,
-            use_safetensors=use_safetensors,
-            local_files_only=local_files_only,
-            cache_dir=cache_dir,
-            force_download=force_download,
-            proxies=proxies,
-            token=token,
-            revision=revision,
-            subfolder=subfolder,
-            user_agent=user_agent,
-            allow_pickle=allow_pickle,
-            metadata=metadata,
-        )
+        state_dict = _fetch_state_dict(pretrained_model_name_or_path_or_dict, kwargs)
+        metadata = metadata or _get_lora_adapter_metadata(state_dict)
         if network_alphas is not None and prefix is None:
             raise ValueError("`network_alphas` cannot be None when `prefix` is None.")
         if network_alphas and metadata:
@@ -207,56 +198,65 @@ class PeftAdapterMixin:
                     "Please choose an existing adapter name or set `hotswap=False` to prevent hotswapping."
                 )
 
-            # check with first key if is not in peft format
-            first_key = next(iter(state_dict.keys()))
-            if "lora_A" not in first_key:
-                state_dict = convert_unet_state_dict_to_peft(state_dict)
-
-            # Control LoRA from SAI is different from BFL Control LoRA
-            # https://huggingface.co/stabilityai/control-lora
-            # https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors
-            is_sai_sd_control_lora = "lora_controlnet" in state_dict
-            if is_sai_sd_control_lora:
-                state_dict = convert_sai_sd_control_lora_state_dict_to_peft(state_dict)
-
-            rank = {}
-            for key, val in state_dict.items():
-                # Cannot figure out rank from lora layers that don't have at least 2 dimensions.
-                # Bias layers in LoRA only have a single dimension
-                if "lora_B" in key and val.ndim > 1:
-                    # Check out https://github.com/huggingface/peft/pull/2419 for the `^` symbol.
-                    # We may run into some ambiguous configuration values when a model has module
-                    # names, sharing a common prefix (`proj_out.weight` and `blocks.transformer.proj_out.weight`,
-                    # for example) and they have different LoRA ranks.
-                    rank[f"^{key}"] = val.shape[1]
-
-            if network_alphas is not None and len(network_alphas) >= 1:
-                alpha_keys = [k for k in network_alphas.keys() if k.startswith(f"{prefix}.")]
-                network_alphas = {
-                    k.removeprefix(f"{prefix}."): v for k, v in network_alphas.items() if k in alpha_keys
-                }
-
-            # adapter_name
             if adapter_name is None:
                 adapter_name = get_adapter_name(self)
 
-            # create LoraConfig
-            lora_config = _create_lora_config(
-                state_dict,
-                network_alphas,
-                metadata,
-                rank,
-                model_state_dict=self.state_dict(),
-                adapter_name=adapter_name,
-            )
+            # LoKr adapters (Kronecker product factors) use a different peft config and state dict layout
+            # (`{module}.lokr_w1` etc.) than LoRA; detect them before any LoRA-specific key handling.
+            is_lokr = any(".lokr_" in k for k in state_dict)
 
-            # Adjust LoRA config for Control LoRA
-            if is_sai_sd_control_lora:
-                lora_config.lora_alpha = lora_config.r
-                lora_config.alpha_pattern = lora_config.rank_pattern
-                lora_config.bias = "all"
-                lora_config.modules_to_save = lora_config.exclude_modules
-                lora_config.exclude_modules = None
+            if is_lokr:
+                if hotswap:
+                    raise ValueError("Hotswapping LoKr adapters is not supported.")
+                _maybe_fuse_qkv_projections_for_lokr(self, state_dict)
+                adapter_config = _create_lokr_config(state_dict, metadata)
+            else:
+                # check with first key if is not in peft format
+                first_key = next(iter(state_dict.keys()))
+                if "lora_A" not in first_key:
+                    state_dict = convert_unet_state_dict_to_peft(state_dict)
+
+                # Control LoRA from SAI is different from BFL Control LoRA
+                # https://huggingface.co/stabilityai/control-lora
+                # https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors
+                is_sai_sd_control_lora = "lora_controlnet" in state_dict
+                if is_sai_sd_control_lora:
+                    state_dict = convert_sai_sd_control_lora_state_dict_to_peft(state_dict)
+
+                rank = {}
+                for key, val in state_dict.items():
+                    # Cannot figure out rank from lora layers that don't have at least 2 dimensions.
+                    # Bias layers in LoRA only have a single dimension
+                    if "lora_B" in key and val.ndim > 1:
+                        # Check out https://github.com/huggingface/peft/pull/2419 for the `^` symbol.
+                        # We may run into some ambiguous configuration values when a model has module
+                        # names, sharing a common prefix (`proj_out.weight` and `blocks.transformer.proj_out.weight`,
+                        # for example) and they have different LoRA ranks.
+                        rank[f"^{key}"] = val.shape[1]
+
+                if network_alphas is not None and len(network_alphas) >= 1:
+                    alpha_keys = [k for k in network_alphas.keys() if k.startswith(f"{prefix}.")]
+                    network_alphas = {
+                        k.removeprefix(f"{prefix}."): v for k, v in network_alphas.items() if k in alpha_keys
+                    }
+
+                # create LoraConfig
+                adapter_config = _create_lora_config(
+                    state_dict,
+                    network_alphas,
+                    metadata,
+                    rank,
+                    model_state_dict=self.state_dict(),
+                    adapter_name=adapter_name,
+                )
+
+                # Adjust LoRA config for Control LoRA
+                if is_sai_sd_control_lora:
+                    adapter_config.lora_alpha = adapter_config.r
+                    adapter_config.alpha_pattern = adapter_config.rank_pattern
+                    adapter_config.bias = "all"
+                    adapter_config.modules_to_save = adapter_config.exclude_modules
+                    adapter_config.exclude_modules = None
 
             # <Unsafe code
             # We can be sure that the following works as it just sets attention processors, lora layers and puts all in the same dtype
@@ -294,13 +294,13 @@ class PeftAdapterMixin:
             try:
                 if hotswap:
                     state_dict = map_state_dict_for_hotswap(state_dict)
-                    check_hotswap_configs_compatible(self.peft_config[adapter_name], lora_config)
+                    check_hotswap_configs_compatible(self.peft_config[adapter_name], adapter_config)
                     try:
                         hotswap_adapter_from_state_dict(
                             model=self,
                             state_dict=state_dict,
                             adapter_name=adapter_name,
-                            config=lora_config,
+                            config=adapter_config,
                         )
                     except Exception as e:
                         logger.error(f"Hotswapping {adapter_name} was unsuccessful with the following error: \n{e}")
@@ -310,7 +310,7 @@ class PeftAdapterMixin:
                     incompatible_keys = None
                 else:
                     inject_adapter_in_model(
-                        lora_config, self, adapter_name=adapter_name, state_dict=state_dict, **peft_kwargs
+                        adapter_config, self, adapter_name=adapter_name, state_dict=state_dict, **peft_kwargs
                     )
                     incompatible_keys = set_peft_model_state_dict(self, state_dict, adapter_name, **peft_kwargs)
 
@@ -321,7 +321,7 @@ class PeftAdapterMixin:
                         # - before the model is compiled and the 2nd adapter is being hotswapped in
                         # Therefore, it needs to be called here
                         prepare_model_for_compiled_hotswap(
-                            self, config=lora_config, **self._prepare_lora_hotswap_kwargs
+                            self, config=adapter_config, **self._prepare_lora_hotswap_kwargs
                         )
                         # We only want to call prepare_model_for_compiled_hotswap once
                         self._prepare_lora_hotswap_kwargs = None
@@ -366,6 +366,7 @@ class PeftAdapterMixin:
                 "https://github.com/huggingface/diffusers/issues/new"
             )
 
+    @require_peft_backend
     def save_lora_adapter(
         self,
         save_directory,
@@ -434,6 +435,7 @@ class PeftAdapterMixin:
         save_function(lora_layers_to_save, save_path)
         logger.info(f"Model weights saved in {save_path}")
 
+    @require_peft_backend
     def set_adapters(
         self,
         adapter_names: list[str] | str,
@@ -465,9 +467,6 @@ class PeftAdapterMixin:
         pipeline.unet.set_adapters(["cinematic", "pixel"], weights=[0.5, 0.5])
         ```
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for `set_adapters()`.")
-
         adapter_names = [adapter_names] if isinstance(adapter_names, str) else adapter_names
 
         # Expand weights into a list, one entry per adapter
@@ -490,6 +489,7 @@ class PeftAdapterMixin:
 
         set_weights_and_activate_adapters(self, adapter_names, weights)
 
+    @require_peft_backend
     def add_adapter(self, adapter_config, adapter_name: str = "default") -> None:
         r"""
         Adds a new adapter to the current model for training. If no adapter name is passed, a default name is assigned
@@ -506,9 +506,6 @@ class PeftAdapterMixin:
                 The name of the adapter to add. If no name is passed, a default name is assigned to the adapter.
         """
         check_peft_version(min_version=MIN_PEFT_VERSION)
-
-        if not is_peft_available():
-            raise ImportError("PEFT is not available. Please install PEFT to use this function: `pip install peft`.")
 
         from peft import PeftConfig, inject_adapter_in_model
 
@@ -528,6 +525,7 @@ class PeftAdapterMixin:
         inject_adapter_in_model(adapter_config, self, adapter_name)
         self.set_adapter(adapter_name)
 
+    @require_peft_backend
     def set_adapter(self, adapter_name: str | list[str]) -> None:
         """
         Sets a specific adapter by forcing the model to only use that adapter and disables the other adapters.
@@ -577,6 +575,7 @@ class PeftAdapterMixin:
                 "Did not succeeded in setting the adapter. Please make sure you are using a model that supports adapters."
             )
 
+    @require_peft_backend
     def disable_adapters(self) -> None:
         r"""
         Disable all adapters attached to the model and fallback to inference with the base model only.
@@ -599,6 +598,7 @@ class PeftAdapterMixin:
                     # support for older PEFT versions
                     module.disable_adapters = True
 
+    @require_peft_backend
     def enable_adapters(self) -> None:
         """
         Enable adapters that are attached to the model. The model uses `self.active_adapters()` to retrieve the list of
@@ -622,6 +622,7 @@ class PeftAdapterMixin:
                     # support for older PEFT versions
                     module.disable_adapters = False
 
+    @require_peft_backend
     def active_adapters(self) -> list[str]:
         """
         Gets the current list of active adapters of the model.
@@ -630,9 +631,6 @@ class PeftAdapterMixin:
         [documentation](https://huggingface.co/docs/peft).
         """
         check_peft_version(min_version=MIN_PEFT_VERSION)
-
-        if not is_peft_available():
-            raise ImportError("PEFT is not available. Please install PEFT to use this function: `pip install peft`.")
 
         if not self._hf_peft_config_loaded:
             raise ValueError("No adapter loaded. Please load an adapter first.")
@@ -643,10 +641,8 @@ class PeftAdapterMixin:
             if isinstance(module, BaseTunerLayer):
                 return module.active_adapter
 
+    @require_peft_backend
     def fuse_lora(self, lora_scale=1.0, safe_fusing=False, adapter_names=None):
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for `fuse_lora()`.")
-
         self.lora_scale = lora_scale
         self._safe_fusing = safe_fusing
         self.apply(partial(self._fuse_lora_apply, adapter_names=adapter_names))
@@ -673,9 +669,8 @@ class PeftAdapterMixin:
 
             module.merge(**merge_kwargs)
 
+    @require_peft_backend
     def unfuse_lora(self):
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for `unfuse_lora()`.")
         self.apply(self._unfuse_lora_apply)
 
     def _unfuse_lora_apply(self, module):
@@ -684,10 +679,8 @@ class PeftAdapterMixin:
         if isinstance(module, BaseTunerLayer):
             module.unmerge()
 
+    @require_peft_backend
     def unload_lora(self):
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for `unload_lora()`.")
-
         from ..hooks.group_offloading import _maybe_remove_and_reapply_group_offloading
         from ..utils import recurse_remove_peft_layers
 
@@ -699,6 +692,7 @@ class PeftAdapterMixin:
 
         _maybe_remove_and_reapply_group_offloading(self)
 
+    @require_peft_backend
     def disable_lora(self):
         """
         Disables the active LoRA layers of the underlying model.
@@ -718,10 +712,9 @@ class PeftAdapterMixin:
         pipeline.unet.disable_lora()
         ```
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for this method.")
         set_adapter_layers(self, enabled=False)
 
+    @require_peft_backend
     def enable_lora(self):
         """
         Enables the active LoRA layers of the underlying model.
@@ -741,10 +734,9 @@ class PeftAdapterMixin:
         pipeline.unet.enable_lora()
         ```
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for this method.")
         set_adapter_layers(self, enabled=True)
 
+    @require_peft_backend
     def delete_adapters(self, adapter_names: list[str] | str):
         """
         Delete an adapter's LoRA layers from the underlying model.
@@ -768,9 +760,6 @@ class PeftAdapterMixin:
         pipeline.unet.delete_adapters("cinematic")
         ```
         """
-        if not USE_PEFT_BACKEND:
-            raise ValueError("PEFT backend is required for this method.")
-
         if isinstance(adapter_names, str):
             adapter_names = [adapter_names]
 

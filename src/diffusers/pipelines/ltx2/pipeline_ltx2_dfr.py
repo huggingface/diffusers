@@ -31,14 +31,14 @@ from transformers import (
 from ...callbacks import MultiPipelineCallbacks, PipelineCallback
 from ...image_processor import PipelineImageInput
 from ...loaders import FromSingleFileMixin, LTX2LoraLoaderMixin
-from ...models.autoencoders import AutoencoderKLLTX2Audio, AutoencoderKLLTX2Video
+from ...models.autoencoders import AutoencoderKLLTX2Audio, AutoencoderKLLTX2Video, LTX2Vocoder, LTX2VocoderWithBWE
+from ...models.condition_embedders import LTX2TextConnectors
 from ...models.transformers import LTX2VideoTransformer3DModel
 from ...schedulers import FlowMatchEulerDiscreteScheduler, LTXEulerAncestralRFScheduler
 from ...utils import is_torch_xla_available, logging, replace_example_docstring
-from ...utils.torch_utils import randn_tensor
+from ...utils.torch_utils import get_module_execution_device, randn_tensor
 from ...video_processor import VideoProcessor
 from ..pipeline_utils import DiffusionPipeline
-from .connectors import LTX2TextConnectors
 from .dfr_layout import LTX2DFREpilogueTile, resolve_canvas, video_tile_plan
 from .duration_head import LTX2DurationHead
 from .pipeline_ltx2_condition import LTX2VideoCondition
@@ -61,7 +61,6 @@ from .utils import (
     resolve_default_image_crf,
     trim_canvas,
 )
-from .vocoder import LTX2Vocoder, LTX2VocoderWithBWE
 
 
 if is_torch_xla_available():
@@ -506,15 +505,18 @@ class LTX2DFRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
         )
         text_input_ids = text_inputs.input_ids
         prompt_attention_mask = text_inputs.attention_mask
-        text_input_ids = text_input_ids.to(device)
-        prompt_attention_mask = prompt_attention_mask.to(device)
+        model_device = get_module_execution_device(self.text_encoder)
 
         text_encoder_outputs = self.text_encoder(
-            input_ids=text_input_ids, attention_mask=prompt_attention_mask, output_hidden_states=True
+            input_ids=text_input_ids.to(model_device),
+            attention_mask=prompt_attention_mask.to(model_device),
+            output_hidden_states=True,
         )
         text_encoder_hidden_states = text_encoder_outputs.hidden_states
         text_encoder_hidden_states = torch.stack(text_encoder_hidden_states, dim=-1)
-        prompt_embeds = text_encoder_hidden_states.flatten(2, 3).to(dtype=dtype)  # Pack to 3D
+        # When the text encoder does not run on the pipeline device, move the embeddings and mask there
+        prompt_embeds = text_encoder_hidden_states.flatten(2, 3).to(device=device, dtype=dtype)  # Pack to 3D
+        prompt_attention_mask = prompt_attention_mask.to(device)
 
         # duplicate text embeddings for each generation per prompt, using mps friendly method
         _, seq_len, _ = prompt_embeds.shape
@@ -1207,7 +1209,7 @@ class LTX2DFRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
         The returned index is on `num_frames`' own pixel grid; carrying it onto a refined canvas is the caller's job.
         """
         condition_frames, condition_strengths, condition_indices, condition_pixel_frames = self.preprocess_conditions(
-            conditions, height, width, num_frames, device=device
+            conditions, height, width, num_frames, device=get_module_execution_device(self.vae)
         )
         encoded = []
         for pixels, strength, latent_index, num_pixel_frames in zip(
@@ -1323,29 +1325,31 @@ class LTX2DFRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
             }
 
             if video_tile_plan is None:
-                noise_pred_video, noise_pred_audio = self.transformer(
-                    hidden_states=latents.to(prompt_embeds.dtype),
-                    audio_hidden_states=audio_latents.to(prompt_embeds.dtype),
-                    timestep=video_timestep,
-                    video_keyframes_mask=keyframes_mask,
-                    video_coords=video_coords,
-                    **transformer_kwargs,
-                )
+                with self.transformer.cache_context("inference", timestep=t):
+                    noise_pred_video, noise_pred_audio = self.transformer(
+                        hidden_states=latents.to(prompt_embeds.dtype),
+                        audio_hidden_states=audio_latents.to(prompt_embeds.dtype),
+                        timestep=video_timestep,
+                        video_keyframes_mask=keyframes_mask,
+                        video_coords=video_coords,
+                        **transformer_kwargs,
+                    )
             else:
                 # Blending the velocity is the same as blending x0: `x0 = x - v * sigma` is affine in `v`, every tile
                 # reads the same `latents` and the same per-token sigma, and the weights sum to one.
                 noise_pred_video = torch.zeros_like(latents, dtype=torch.float32)
                 noise_pred_audio = None
-                for tile in video_tile_plan:
+                for tile_idx, tile in enumerate(video_tile_plan):
                     keep = tile.keep
-                    tile_pred, tile_audio_pred = self.transformer(
-                        hidden_states=latents[:, keep].to(prompt_embeds.dtype),
-                        audio_hidden_states=audio_latents.to(prompt_embeds.dtype),
-                        timestep=video_timestep[:, keep],
-                        video_keyframes_mask=keyframes_mask[:, keep],
-                        video_coords=tile.coords,
-                        **transformer_kwargs,
-                    )
+                    with self.transformer.cache_context(f"tile_{tile_idx}", timestep=t):
+                        tile_pred, tile_audio_pred = self.transformer(
+                            hidden_states=latents[:, keep].to(prompt_embeds.dtype),
+                            audio_hidden_states=audio_latents.to(prompt_embeds.dtype),
+                            timestep=video_timestep[:, keep],
+                            video_keyframes_mask=keyframes_mask[:, keep],
+                            video_coords=tile.coords,
+                            **transformer_kwargs,
+                        )
                     noise_pred_video.index_add_(
                         1, keep, tile_pred.float() * tile.weights.to(torch.float32).view(1, -1, 1)
                     )
@@ -1504,7 +1508,11 @@ class LTX2DFRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
                 )
                 plane = (1 - decode_noise_scale) * plane + decode_noise_scale * noise
                 timestep = torch.full((plane.shape[0],), decode_timestep, device=device, dtype=plane.dtype)
-            frames = self.vae.decode(plane.to(self.vae.dtype), timestep, return_dict=False)[0]
+            frames = self.vae.decode(
+                plane.to(device=get_module_execution_device(self.vae), dtype=self.vae.dtype),
+                timestep,
+                return_dict=False,
+            )[0]
 
             # PIL is the reference's Lanczos, and it wants one 8-bit channels-last image at a time.
             stretched_batch = []
@@ -1514,7 +1522,9 @@ class LTX2DFRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
                 image = image.resize((image.width * 2, image.height * 2), resample=PIL.Image.Resampling.LANCZOS)
                 stretched = torch.from_numpy(np.asarray(image, dtype=np.float32) / 127.5 - 1.0)
                 stretched_batch.append(stretched.permute(2, 0, 1).unsqueeze(1))
-            stretched = torch.stack(stretched_batch).to(device=device, dtype=self.vae.dtype)
+            stretched = torch.stack(stretched_batch).to(
+                device=get_module_execution_device(self.vae), dtype=self.vae.dtype
+            )
 
             encoded.append(retrieve_latents(self.vae.encode(stretched), sample_mode="argmax"))
         return torch.cat(encoded, dim=2).to(device=device, dtype=dtype)
@@ -1563,7 +1573,7 @@ class LTX2DFRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
         callback_on_step_end: Callable[[int, int], None] | None = None,
         callback_on_step_end_tensor_inputs: list[str] = ["latents"],
         max_sequence_length: int = 1024,
-    ):
+    ) -> LTX2DFRPipelineOutput | tuple:
         r"""
         Function invoked when calling the pipeline for generation.
 
@@ -1762,8 +1772,14 @@ class LTX2DFRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
             max_sequence_length=max_sequence_length,
             device=device,
         )
-        video_prompt_embeds, audio_prompt_embeds, connector_attention_mask = self.connectors(
-            prompt_embeds, prompt_attention_mask, padding_side=self.tokenizer_padding_side
+        connectors_device = get_module_execution_device(self.connectors)
+        connector_outputs = self.connectors(
+            prompt_embeds.to(connectors_device),
+            prompt_attention_mask.to(connectors_device),
+            padding_side=self.tokenizer_padding_side,
+        )
+        video_prompt_embeds, audio_prompt_embeds, connector_attention_mask = (
+            output.to(device) for output in connector_outputs
         )
 
         if num_frames is None:
@@ -1771,9 +1787,10 @@ class LTX2DFRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
                 raise ValueError(
                     "`num_frames` must be supplied when the pipeline has no `duration_head` component to predict it."
                 )
+            duration_head_device = get_module_execution_device(self.duration_head)
             num_frames = self.duration_head.predict_num_frames(
-                video_prompt_embeds[:1],
-                audio_prompt_embeds[:1],
+                video_prompt_embeds[:1].to(duration_head_device),
+                audio_prompt_embeds[:1].to(duration_head_device),
                 frame_rate=frame_rate,
                 temporal_compression_ratio=self.vae_temporal_compression_ratio,
                 min_seconds=min_seconds,
@@ -1942,10 +1959,15 @@ class LTX2DFRPipeline(DiffusionPipeline, FromSingleFileMixin, LTX2LoraLoaderMixi
             video_latents = self._denormalize_latents(
                 video_latents, self.vae.latents_mean, self.vae.latents_std, self.vae.config.scaling_factor
             )
-            video = self.vae.decode(video_latents.to(self.vae.dtype), timestep, return_dict=False)[0]
+            video_latents = video_latents.to(device=get_module_execution_device(self.vae), dtype=self.vae.dtype)
+            video = self.vae.decode(video_latents, timestep, return_dict=False)[0]
             video = self.video_processor.postprocess_video(video, output_type=output_type)
 
-            audio = self.vocoder(self.audio_vae.decode(public_audio.to(self.audio_vae.dtype), return_dict=False)[0])
+            public_audio = public_audio.to(
+                device=get_module_execution_device(self.audio_vae), dtype=self.audio_vae.dtype
+            )
+            generated_mel_spectrograms = self.audio_vae.decode(public_audio, return_dict=False)[0]
+            audio = self.vocoder(generated_mel_spectrograms.to(get_module_execution_device(self.vocoder)))
             audio_samples = min(
                 audio.shape[-1], round(requested_frames / frame_rate * self.vocoder.config.output_sampling_rate)
             )
