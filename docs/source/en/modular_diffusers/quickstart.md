@@ -147,9 +147,9 @@ vae_encoder_block = pipe.blocks.sub_blocks["vae_encoder"]
 print(vae_encoder_block.doc)
 ```
 
-This block can be converted to a pipeline so that it can run on its own with [`~ModularPipelineBlocks.init_pipeline`].
+This block is a stage of the pipeline, and it can run on its own. Load it as a pipeline with `stage=`.
 ```py
-vae_encoder_pipe = vae_encoder_block.init_pipeline()
+vae_encoder_pipe = ModularPipeline.from_pretrained("Qwen/Qwen-Image", stage="vae_encoder")
 
 # Reuse the VAE we already loaded, we can reuse it with update_components() method
 vae_encoder_pipe.update_components(vae=pipe.vae)
