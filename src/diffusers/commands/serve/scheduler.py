@@ -33,6 +33,26 @@ from .manifest import GMSError, ResolvedRequest
 logger = logging.get_logger("diffusers-cli/serve")
 
 EXPIRY_SECONDS = 3600
+_EXPIRY_FILE = ".expires_at"
+_PRUNE_INTERVAL_SECONDS = 60.0
+
+
+def _write_expires_at(directory: Path, expires_at: datetime) -> None:
+    try:
+        (directory / _EXPIRY_FILE).write_text(expires_at.isoformat(), encoding="utf-8")
+    except OSError:
+        logger.warning(f"Failed to record expiry metadata in {directory}", exc_info=True)
+
+
+def _read_expires_at(directory: Path) -> datetime | None:
+    try:
+        raw = (directory / _EXPIRY_FILE).read_text(encoding="utf-8").strip()
+        parsed = datetime.fromisoformat(raw)
+    except (OSError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 class GenerationJob:
@@ -81,12 +101,16 @@ class GenerationJob:
     async def wait(self, timeout: float) -> None:
         await self._wait_until(lambda: self.done, timeout)
 
-    def finish(self, status: str, error: GMSError | None = None) -> None:
+    def finish(self, status: str, error: GMSError | None = None, expires_at: datetime | None = None) -> None:
         with self._lock:
             self.status = status
             self.error = error
             self.progress = None
-            self.expires_at = datetime.now(timezone.utc) + timedelta(seconds=EXPIRY_SECONDS)
+            self.expires_at = (
+                expires_at
+                if expires_at is not None
+                else datetime.now(timezone.utc) + timedelta(seconds=EXPIRY_SECONDS)
+            )
             if error is not None:
                 self.events.append(("error", {"code": error.code, "message": error.message}))
             elif status == "complete":
@@ -125,19 +149,42 @@ class Scheduler:
     It also keeps every job until it expires, so the API can look jobs up, cancel them and delete them.
     """
 
-    def __init__(self, backends: list[Any], output_dir: str, timeout: float | None = None):
+    def __init__(
+        self,
+        backends: list[Any],
+        output_dir: str,
+        timeout: float | None = None,
+        prune_interval: float = _PRUNE_INTERVAL_SECONDS,
+    ):
         self._output_dir = Path(output_dir)
         self._timeout = timeout
+        self._prune_interval = prune_interval
+        self._stop_event = threading.Event()
         self._generations: dict[str, GenerationJob] = {}
         self._lock = threading.Lock()
         self._pending: queue.Queue[GenerationJob] = queue.Queue()
         # The generations a worker is running now.
         self._running: set[GenerationJob] = set()
+        # Remove expired outputs left behind by earlier servers before accepting new work.
+        self._prune_output_dir()
         # Every worker takes the next job from the same queue, so no job waits behind a long one on a busy backend.
         for index, backend in enumerate(backends):
             threading.Thread(
                 target=self._work, args=(backend,), name=f"diffusers-serve-worker-{index}", daemon=True
             ).start()
+        if self._prune_interval > 0:
+            threading.Thread(target=self._prune_loop, name="diffusers-serve-pruner", daemon=True).start()
+
+    def stop(self) -> None:
+        """Signal the background expiry pruner thread to stop."""
+        self._stop_event.set()
+
+    def _prune_loop(self) -> None:
+        while not self._stop_event.wait(self._prune_interval):
+            try:
+                self._prune(include_disk=True)
+            except Exception:
+                logger.warning("Failed to prune expired generation outputs", exc_info=True)
 
     def failure(self) -> str | None:
         if self._timeout is None:
@@ -189,14 +236,33 @@ class Scheduler:
         if generation.done:
             self._remove_files(generation)
 
-    def _prune(self) -> None:
+    def _prune(self, include_disk: bool = False) -> None:
         now = datetime.now(timezone.utc)
         with self._lock:
             expired = [g for g in self._generations.values() if g.expires_at is not None and g.expires_at <= now]
             for generation in expired:
                 del self._generations[generation.id]
+            active_dirs = {g.directory for g in self._generations.values() if g.directory is not None}
         for generation in expired:
             self._remove_files(generation)
+        if include_disk:
+            self._prune_output_dir(now=now, exclude=active_dirs)
+
+    def _prune_output_dir(self, now: datetime | None = None, exclude: set[Path] | None = None) -> None:
+        if not self._output_dir.is_dir():
+            return
+        now = now or datetime.now(timezone.utc)
+        exclude = exclude or set()
+        try:
+            entries = list(self._output_dir.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if entry in exclude or not entry.is_dir():
+                continue
+            expires_at = _read_expires_at(entry)
+            if expires_at is not None and expires_at <= now:
+                shutil.rmtree(entry, ignore_errors=True)
 
     def _remove_files(self, generation: GenerationJob) -> None:
         if generation.directory is not None:
@@ -242,6 +308,9 @@ class Scheduler:
                 else:
                     generation.outputs = outputs
                     generation.usage = {"compute_seconds": round(time.perf_counter() - started, 2)}
-                    generation.finish("complete")
+                    expires_at = datetime.now(timezone.utc) + timedelta(seconds=EXPIRY_SECONDS)
+                    if not deleted and generation.directory is not None:
+                        _write_expires_at(generation.directory, expires_at)
+                    generation.finish("complete", expires_at=expires_at)
             if deleted or generation.status != "complete":
                 self._remove_files(generation)

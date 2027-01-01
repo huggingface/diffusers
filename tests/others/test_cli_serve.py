@@ -25,6 +25,7 @@ import shlex
 import threading
 import time
 from argparse import ArgumentParser, Namespace
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -647,6 +648,62 @@ class TestScheduler:
         asyncio.run(job.wait(timeout=30))
         assert job.status == "failed", job.status
         assert "--generation-timeout" in job.error.message, job.error.message
+
+    def test_restart_prunes_only_expired_generations(self, tmp_path):
+        now = datetime.now(timezone.utc)
+        expired_dir = tmp_path / "gen_expired"
+        fresh_dir = tmp_path / "gen_fresh"
+        unrelated_dir = tmp_path / "user_notes"
+        corrupt_dir = tmp_path / "gen_corrupt"
+        for directory in (expired_dir, fresh_dir, unrelated_dir, corrupt_dir):
+            directory.mkdir()
+            (directory / "image.png").write_bytes(b"png")
+
+        (expired_dir / ".expires_at").write_text((now - timedelta(seconds=10)).isoformat(), encoding="utf-8")
+        (fresh_dir / ".expires_at").write_text((now + timedelta(seconds=600)).isoformat(), encoding="utf-8")
+        (corrupt_dir / ".expires_at").write_text("not-a-timestamp", encoding="utf-8")
+
+        scheduler = Scheduler([], str(tmp_path), prune_interval=0)
+        try:
+            assert not expired_dir.exists(), "expired outputs from an earlier server should be pruned at startup"
+            assert fresh_dir.exists(), "unexpired outputs from an earlier server should be preserved"
+            assert unrelated_dir.exists(), "directories without expiry metadata should be left alone"
+            assert corrupt_dir.exists(), "directories with unreadable expiry metadata should be left alone"
+        finally:
+            scheduler.stop()
+
+    def test_idle_pruner_removes_expired_current_and_prior_outputs(self, tmp_path, monkeypatch):
+        class WritingBackend:
+            def generate(self, generation):
+                (generation.directory / "image.png").write_bytes(b"png")
+                return {"image": [{"file": "image.png", "media_type": "image/png"}]}
+
+        prior_dir = tmp_path / "gen_prior"
+        prior_dir.mkdir()
+        (prior_dir / "image.png").write_bytes(b"png")
+        (prior_dir / ".expires_at").write_text(
+            (datetime.now(timezone.utc) + timedelta(seconds=0.05)).isoformat(), encoding="utf-8"
+        )
+
+        monkeypatch.setattr("diffusers.commands.serve.scheduler.EXPIRY_SECONDS", 0.05)
+        scheduler = Scheduler([WritingBackend()], str(tmp_path), prune_interval=0.02)
+        try:
+            assert prior_dir.exists(), "unexpired prior outputs should survive startup"
+            job = GenerationJob(_manifest().resolve({"model": MODEL_ID, "inputs": {"prompt": "a cat"}}))
+            scheduler.submit(job)
+            asyncio.run(job.wait(timeout=30))
+            assert job.status == "complete", job.status
+            assert (job.directory / ".expires_at").read_text(encoding="utf-8") == job.expires_at.isoformat()
+
+            deadline = time.monotonic() + 5.0
+            while (job.directory.exists() or prior_dir.exists()) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert not prior_dir.exists(), "idle pruner should remove prior-server outputs once expired"
+            assert not job.directory.exists(), "idle pruner should remove expired outputs without new requests"
+            with pytest.raises(GMSError, match="not_found|no generation"):
+                scheduler.get(job.id)
+        finally:
+            scheduler.stop()
 
 
 class FakeClock:
