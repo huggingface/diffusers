@@ -239,9 +239,9 @@ class BnB4BitDiffusersQuantizer(DiffusersQuantizer):
             device_map = {"": current_device}
             logger.info(
                 "The device_map was not initialized. "
-                "Setting device_map to {"
-                ": {current_device}}. "
-                "If you want to use the model for inference, please set device_map ='auto' "
+                "Setting device_map to %s. "
+                "If you want to use the model for inference, please set device_map ='auto' ",
+                device_map,
             )
         return device_map
 
@@ -439,9 +439,9 @@ class BnB8BitDiffusersQuantizer(DiffusersQuantizer):
             device_map = {"": current_device}
             logger.info(
                 "The device_map was not initialized. "
-                "Setting device_map to {"
-                ": {current_device}}. "
-                "If you want to use the model for inference, please set device_map ='auto' "
+                "Setting device_map to %s. "
+                "If you want to use the model for inference, please set device_map ='auto' ",
+                device_map,
             )
         return device_map
 
