@@ -421,8 +421,12 @@ class Kandinsky5I2VPipeline(DiffusionPipeline, KandinskyLoraLoaderMixin):
         clump_std_low = 0.1
         clump_std_high = 0.25
 
-        reference_mean = torch.clamp(reference.mean(), source_mean - clump_mean_low, source_mean + clump_mean_high)
-        reference_std = torch.clamp(reference.std(), source_std - clump_std_low, source_std + clump_std_high)
+        reference_mean = torch.clamp(
+            reference.mean(dim=(1, 2, 3, 4), keepdim=True), source_mean - clump_mean_low, source_mean + clump_mean_high
+        )
+        reference_std = torch.clamp(
+            reference.std(dim=(1, 2, 3, 4), keepdim=True), source_std - clump_std_low, source_std + clump_std_high
+        )
 
         # normalization
         normalized = (source - source_mean) / source_std
