@@ -168,7 +168,8 @@ def load_state_dict(
         if file_extension == SAFETENSORS_FILE_EXTENSION:
             # `pread` reads tensor bytes with pread(2) instead of mapping the file.
             backend = "pread" if disable_mmap else "mmap"
-            with safetensors.safe_open(checkpoint_file, framework="pt", device=map_location, backend=backend) as f:
+            device = str(map_location) if isinstance(map_location, torch.device) else map_location
+            with safetensors.safe_open(checkpoint_file, framework="pt", device=device, backend=backend) as f:
                 metadata = f.metadata() or {}
                 state_dict = f.get_tensors()
             return _TorchStateDict(state_dict, metadata=metadata)
