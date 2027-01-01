@@ -16,9 +16,15 @@ import pytest
 import torch
 from transformers import AutoTokenizer, GlmConfig, GlmForCausalLM
 
-from diffusers import AutoencoderKL, CogView4Pipeline, CogView4Transformer2DModel, FlowMatchEulerDiscreteScheduler
+from diffusers import (
+    AutoencoderKL,
+    CogView4ControlPipeline,
+    CogView4Pipeline,
+    CogView4Transformer2DModel,
+    FlowMatchEulerDiscreteScheduler,
+)
 
-from ...testing_utils import enable_full_determinism, require_torch_accelerator
+from ...testing_utils import assert_tensors_close, enable_full_determinism, require_torch_accelerator, torch_device
 from ..testing_utils import (
     BasePipelineTesterConfig,
     LoraMemoryTesterMixin,
@@ -107,6 +113,35 @@ class CogView4PipelineTesterConfig(BasePipelineTesterConfig):
 class TestCogView4Pipeline(CogView4PipelineTesterConfig, PipelineTesterMixin):
     def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+
+    def test_cogview4_control_generator_determinism(self):
+        components = self.get_dummy_components()
+        torch.manual_seed(0)
+        components["transformer"] = CogView4Transformer2DModel(
+            patch_size=2,
+            in_channels=8,
+            num_layers=2,
+            attention_head_dim=4,
+            num_attention_heads=4,
+            out_channels=4,
+            text_embed_dim=32,
+            time_embed_dim=8,
+            condition_dim=4,
+        )
+        pipe = CogView4ControlPipeline(**components).to(torch_device)
+        pipe.set_progress_bar_config(disable=None)
+
+        control_image = torch.rand((1, 3, 16, 16), generator=self.get_generator(0), device=torch_device)
+        base_inputs = self.get_dummy_inputs()
+        base_inputs.pop("generator")
+        base_inputs["control_image"] = control_image
+
+        torch.manual_seed(0)
+        image_1 = pipe(**base_inputs, generator=self.get_generator(0)).images
+        torch.manual_seed(1)
+        image_2 = pipe(**base_inputs, generator=self.get_generator(0)).images
+
+        assert_tensors_close(image_1, image_2, atol=1e-6)
 
 
 class TestCogView4PipelineMemory(CogView4PipelineTesterConfig, MemoryTesterMixin):

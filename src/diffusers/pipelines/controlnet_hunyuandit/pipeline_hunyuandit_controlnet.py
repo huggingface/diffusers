@@ -856,13 +856,15 @@ class HunyuanDiTControlNetPipeline(DiffusionPipeline):
                 num_images_per_prompt=num_images_per_prompt,
                 device=device,
                 dtype=self.dtype,
-                do_classifier_free_guidance=self.do_classifier_free_guidance,
+                do_classifier_free_guidance=False,
                 guess_mode=False,
             )
             height, width = control_image.shape[-2:]
 
-            control_image = self.vae.encode(control_image).latent_dist.sample()
+            control_image = self.vae.encode(control_image).latent_dist.sample(generator=generator)
             control_image = control_image * self.vae.config.scaling_factor
+            if self.do_classifier_free_guidance:
+                control_image = torch.cat([control_image] * 2)
 
         elif isinstance(self.controlnet, HunyuanDiT2DMultiControlNetModel):
             control_images = []
@@ -876,12 +878,14 @@ class HunyuanDiTControlNetPipeline(DiffusionPipeline):
                     num_images_per_prompt=num_images_per_prompt,
                     device=device,
                     dtype=self.dtype,
-                    do_classifier_free_guidance=self.do_classifier_free_guidance,
+                    do_classifier_free_guidance=False,
                     guess_mode=False,
                 )
 
-                control_image_ = self.vae.encode(control_image_).latent_dist.sample()
+                control_image_ = self.vae.encode(control_image_).latent_dist.sample(generator=generator)
                 control_image_ = control_image_ * self.vae.config.scaling_factor
+                if self.do_classifier_free_guidance:
+                    control_image_ = torch.cat([control_image_] * 2)
 
                 control_images.append(control_image_)
 

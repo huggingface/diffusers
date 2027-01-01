@@ -26,7 +26,7 @@ from diffusers import (
     JoyImageEditTransformer3DModel,
 )
 
-from ...testing_utils import enable_full_determinism
+from ...testing_utils import assert_tensors_close, enable_full_determinism, torch_device
 from ..pipeline_params import TEXT_GUIDED_IMAGE_VARIATION_PARAMS
 from ..testing_utils import BasePipelineTesterConfig, MemoryTesterMixin, PipelineTesterMixin
 
@@ -110,7 +110,18 @@ class JoyImageEditPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestJoyImageEditPipeline(JoyImageEditPipelineTesterConfig, PipelineTesterMixin):
-    pass
+    def test_joyimage_edit_generator_determinism(self):
+        pipe = self.get_pipeline().to(torch_device)
+
+        base_inputs = self.get_dummy_inputs()
+        base_inputs.pop("generator")
+
+        torch.manual_seed(0)
+        image_1 = pipe(**base_inputs, generator=self.get_generator(0)).images
+        torch.manual_seed(1)
+        image_2 = pipe(**base_inputs, generator=self.get_generator(0)).images
+
+        assert_tensors_close(image_1, image_2, atol=1e-6)
 
 
 class TestJoyImageEditPipelineMemory(JoyImageEditPipelineTesterConfig, MemoryTesterMixin):

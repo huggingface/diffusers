@@ -28,7 +28,7 @@ from diffusers.pipelines.ace_step import (
     AceStepPipeline,
 )
 
-from ...testing_utils import enable_full_determinism
+from ...testing_utils import assert_tensors_close, enable_full_determinism
 from ..testing_utils import (
     BasePipelineTesterConfig,
     LoraMemoryTesterMixin,
@@ -371,6 +371,33 @@ class TestAceStepPipeline(AceStepPipelineTesterConfig, PipelineTesterMixin):
         assert "[verse]" in lyrics
         assert "Hello" in lyrics
         assert "en" in lyrics
+
+    def test_ace_step_audio_conditioning_generator_determinism(self):
+        components = self.get_dummy_components()
+        torch.manual_seed(0)
+        components["vae"] = AutoencoderOobleck(
+            encoder_hidden_size=16,
+            downsampling_ratios=[1, 2],
+            decoder_channels=3,
+            decoder_input_channels=8,
+            audio_channels=2,
+            channel_multiples=[2, 4],
+            sampling_rate=4,
+        )
+        pipe = self.pipeline_class(**components)
+
+        base_inputs = self.get_dummy_inputs()
+        base_inputs.pop("generator")
+        audio_gen = self.get_generator(0)
+        base_inputs["src_audio"] = torch.randn((2, 8), generator=audio_gen)
+        base_inputs["reference_audio"] = torch.randn((2, 16), generator=audio_gen)
+
+        torch.manual_seed(0)
+        audio_1 = pipe(**base_inputs, generator=self.get_generator(0)).audios
+        torch.manual_seed(1)
+        audio_2 = pipe(**base_inputs, generator=self.get_generator(0)).audios
+
+        assert_tensors_close(audio_1, audio_2, atol=1e-6)
 
 
 class TestAceStepPipelineMemory(AceStepPipelineTesterConfig, MemoryTesterMixin):
