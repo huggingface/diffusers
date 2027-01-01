@@ -20,11 +20,14 @@ on:
         required: true
         default: 'main'
 
-permissions:
-  contents: read
+
+permissions: {}
 
 jobs:
   mirror_community_pipeline:
+    permissions:
+      contents: read
+      id-token: write
     env:
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL_COMMUNITY_MIRROR }}
     runs-on: ubuntu-22.04
@@ -69,25 +72,19 @@ jobs:
         run: |
           echo "CHECKOUT_REF: ${{ env.CHECKOUT_REF }}"
           echo "PATH_IN_REPO: ${{ env.PATH_IN_REPO }}"
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.CHECKOUT_REF }}
 
       # Setup + install dependencies
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.10"
       - name: Install dependencies
         run: |
           pip install --upgrade pip
-          pip install --upgrade huggingface_hub
-
-      # Check secret is set
-      - name: whoami
-        run: hf auth whoami
-        env:
-            HF_TOKEN: ${{ secrets.HF_TOKEN_MIRROR_COMMUNITY_PIPELINES }}
+          pip install --upgrade "huggingface_hub>=1.19.0"
 
       # Push to HF! (under subfolder based on checkout ref)
       # https://huggingface.co/datasets/diffusers/community-pipelines-mirror
@@ -95,7 +92,7 @@ jobs:
         run: hf upload diffusers/community-pipelines-mirror ./examples/community ${PATH_IN_REPO} --repo-type dataset
         env:
             PATH_IN_REPO: ${{ env.PATH_IN_REPO }}
-            HF_TOKEN: ${{ secrets.HF_TOKEN_MIRROR_COMMUNITY_PIPELINES }}
+            HF_OIDC_RESOURCE: datasets/diffusers/community-pipelines-mirror
 
       - name: Report success status
         if: ${{ success() }}

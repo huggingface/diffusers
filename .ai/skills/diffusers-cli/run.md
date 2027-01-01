@@ -1,6 +1,6 @@
-# `diffusers-cli run` — reference
+# `diffusers run` — reference
 
-Full surface for `diffusers-cli run`. Use this file as the source of truth when constructing a `run`
+Full surface for `diffusers run`. Use this file as the source of truth when constructing a `run`
 invocation. The top-level [`SKILL.md`](SKILL.md) covers when to use the CLI; this file covers how.
 
 ## The schema → run flow
@@ -10,10 +10,10 @@ the right `--pipeline-kwargs`:
 
 ```bash
 # 1. Discover what kwargs the pipeline takes (no weight download)
-diffusers-cli --format json schema --model black-forest-labs/FLUX.2-klein-9B
+diffusers --format json schema --model black-forest-labs/FLUX.2-klein-9B
 
 # 2. Run it
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "Make the cats fur grey", "image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png"}' \
     --dtype bf16
@@ -44,7 +44,7 @@ auto-loaded before the pipeline is called:
   `initial_audio_sampling_rate` if you didn't pass it explicitly.
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png", "prompt": "make the fur grey", "strength": 0.6}'
 ```
@@ -57,7 +57,7 @@ individually, and the pipeline processes the whole list in one forward pass on t
 have several inputs that share flavor/model/dtype and want them batched:
 
 ```bash
-diffusers-cli run --model black-forest-labs/FLUX.1-Kontext-dev \
+diffusers run --model black-forest-labs/FLUX.1-Kontext-dev \
     --pipeline-kwargs '{"prompt": ["make it grey", "make it pink", "make it blue"],
                         "image": ["https://.../cat1.png", "https://.../cat2.png", "https://.../cat3.png"]}'
 ```
@@ -72,7 +72,7 @@ Attach one or more LoRAs after the pipeline loads via a JSON spec. `--lora` acce
 Single adapter:
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "a tiny grey cat"}' \
     --lora '{"lora_id": "alvdansen/littletinies", "lora_scale": 0.8}'
@@ -81,7 +81,7 @@ diffusers-cli run \
 Multiple stacked adapters:
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "a tiny grey cat"}' \
     --lora '[
@@ -108,7 +108,7 @@ Each entry calls `pipeline.load_lora_weights(<lora_id>, adapter_name=<name>)`. A
 - `--cpu-offload {model, group}` — `model` uses `enable_model_cpu_offload`, `group` uses
   `enable_group_offload(offload_type="leaf_level", use_stream=True)`. Use `group` to fit a 9B+ model on a single
   A100. Onload target device comes from `--device-map` (must be a plain device string in this case).
-- `--attention-backend {default, flash_hub, flash_varlen_hub, flash_4_hub, sage_hub}` — hub-hosted kernels,
+- `--attention-backend {default, flash_hub, flash_varlen_hub, flash_4_hub, sage_hub, sage_blackwell_hub}` — hub-hosted kernels,
   auto-downloaded on first use. Failures (kernel not available, CUDA arch mismatch, network) raise a clear
   `SystemExit` listing the alternatives instead of silently reverting to the default. Only supported on
   transformer-based pipelines; UNet pipelines get a `logger.warning` and the flag is ignored.
@@ -151,11 +151,11 @@ user also explicitly asked for a local target via `--output`.
 ## Remote execution (`--remote`)
 
 Add `--remote` to run the same call inside a [Hugging Face Sandbox](https://huggingface.co/docs/huggingface_hub/en/guides/sandbox)
-— an isolated cloud VM (built on HF Jobs) the CLI drives over HTTP: it uploads inputs, installs deps, runs
-the pipeline, downloads outputs, then terminates the sandbox.
+— an isolated cloud VM (built on HF Jobs) the CLI drives over HTTP: it uploads inputs, runs the pipeline,
+downloads outputs, then terminates the sandbox.
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "Make the cats fur grey", "image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png"}' \
     --remote --flavor a100-large \
@@ -167,12 +167,14 @@ What happens:
 
 1. Your HF token is picked up (from `--token` or your login) and forwarded into the sandbox as `HF_TOKEN`.
 2. `--pipeline-kwargs` are parsed locally so JSON errors fail fast (no wasted sandbox time).
-3. A dedicated sandbox is created on `--flavor` from a pytorch image
-   (`pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime` by default) that already has torch + CUDA. Any local
-   file paths in `--pipeline-kwargs` are uploaded into the sandbox under `/tmp/diffusers-cli/inputs/<run_id>/`
-   via native file transfer (no bucket), and the JSON paths are rewritten to point at them.
-4. The small Python deps (`diffusers`, `accelerate`, `transformers`, `safetensors`, `sentencepiece`, `ftfy`)
-   are installed with `uv pip install --system`. Output (install + run) streams live to your terminal.
+3. A dedicated sandbox is created on `--flavor` from `cr.hf.co/diffusers/diffusers-cli-cuda:latest` by default — a
+   prebuilt image (`docker/diffusers-cli-cuda/` in this repo, rebuilt nightly) that already ships torch,
+   CUDA, `diffusers`, and the rest of the CLI's deps. Any local file paths in `--pipeline-kwargs` are
+   uploaded into the sandbox under `/tmp/diffusers-cli/inputs/<run_id>/` via native file transfer (no
+   bucket), and the JSON paths are rewritten to point at them.
+4. No dependency install runs on the default image — that step is skipped unless you passed `--dependencies`
+   (only the extras are installed then) or pointed `--image` somewhere else (the full set is installed).
+   Output streams live to your terminal.
 5. The sandbox CLI writes outputs to `/tmp/diffusers-cli/outputs/`; the CLI downloads every artifact back into
    the local target (see [`--push-to`](#-push-to) for when the download is skipped).
 6. The sandbox is terminated (unless `--keep-alive`/`--sandbox-id`), and the wallclock `run_seconds` for the
@@ -182,12 +184,13 @@ Flags:
 
 - `--flavor <name>` — sandbox hardware (e.g. `a10g-small`, `a100-large`, `4xa100-large`).
 - `--timeout <duration>` — max wallclock for the run command inside the sandbox (e.g. `30m`, `2h`). Defaults to `10m`.
-- `--dependencies <pkg>` — extra pip deps (repeatable). Appends to the defaults.
+- `--dependencies <pkg>` — extra pip deps (repeatable), installed on top of whatever the image ships.
 - `--namespace <name>` — create the sandbox under a different account.
 - `--push-to <bucket>` — see [`--push-to`](#-push-to) above. The upload runs inside the sandbox; an explicit
   value with no `--output` makes the bucket the sole destination and skips the local download.
-- `--image <ref>` — override the sandbox image. Must ship torch + CUDA; the CLI installs the small Python
-  deps on top via `uv pip install --system`. Useful for pinning a specific torch or bundling extra system libs.
+- `--image <ref>` — override the sandbox image. Must ship torch + CUDA; the CLI then installs the small
+  Python deps on top via `uv pip install --system` on every cold sandbox, which the default image avoids.
+  Useful for pinning a specific torch or bundling extra system libs.
 - `--volume <bucket-id>[:<mount-path>]` — mount an HF storage bucket into the sandbox as a read-write directory.
   Repeatable. Default mount is `/mnt/buckets/<bucket-id>`. Reference mounted files from `--pipeline-kwargs`
   like any other local path — no upload happens, the container reads straight from the FUSE mount. Applied
@@ -206,11 +209,11 @@ it — deps, the HF weight cache, and the `torch.compile` cache all survive on i
 
 ```bash
 # First run: create + keep alive. Prints sandbox_id=<id>.
-diffusers-cli run -m black-forest-labs/FLUX.2-klein-9B --dtype bf16 \
+diffusers run -m black-forest-labs/FLUX.2-klein-9B --dtype bf16 \
     --pipeline-kwargs '{"prompt": "a cat"}' --remote --flavor a100-large --keep-alive
 
 # Subsequent runs: reconnect — model already cached, only inference runs.
-diffusers-cli run -m black-forest-labs/FLUX.2-klein-9B --dtype bf16 \
+diffusers run -m black-forest-labs/FLUX.2-klein-9B --dtype bf16 \
     --pipeline-kwargs '{"prompt": "a dog"}' --remote --flavor a100-large --sandbox-id <id>
 
 # Stop it when done (or let --idle-timeout reap it).
@@ -232,10 +235,10 @@ metadata is declared.
 
 ```bash
 # Bare — uses fullgraph=true
-diffusers-cli run --model <id> --dtype bf16 --compile --pipeline-kwargs '...'
+diffusers run --model <id> --dtype bf16 --compile --pipeline-kwargs '...'
 
 # With kwargs forwarded to torch.compile
-diffusers-cli run --model <id> --dtype bf16 \
+diffusers run --model <id> --dtype bf16 \
     --compile '{"mode": "max-autotune", "fullgraph": true}' \
     --pipeline-kwargs '...'
 ```
@@ -268,7 +271,7 @@ torchrun --nproc-per-node=2 -m diffusers.commands.diffusers_cli run \
 a multi-GPU flavor:
 
 ```bash
-diffusers-cli run \
+diffusers run \
     --model black-forest-labs/FLUX.2-klein-9B \
     --pipeline-kwargs '{"prompt": "Make the cats fur grey", "image": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png"}' \
     --remote --flavor 4xa100-large \
@@ -301,5 +304,5 @@ mode** automatically — TSV tables, `key=value` results, compact JSON dicts, no
 Override explicitly with `--format {auto, human, agent, json, quiet}` placed **before** the subcommand:
 
 ```bash
-diffusers-cli --format json run --model <id> --pipeline-kwargs '...'
+diffusers --format json run --model <id> --pipeline-kwargs '...'
 ```

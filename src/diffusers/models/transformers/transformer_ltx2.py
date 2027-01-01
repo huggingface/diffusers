@@ -22,7 +22,7 @@ import torch.nn as nn
 
 from ...configuration_utils import ConfigMixin, register_to_config
 from ...loaders import FromOriginalModelMixin, PeftAdapterMixin
-from ...utils import BaseOutput, apply_lora_scale, is_torch_version, logging
+from ...utils import BaseOutput, apply_lora_scale, logging
 from .._modeling_parallel import ContextParallelInput, ContextParallelOutput
 from ..attention import AttentionMixin, AttentionModuleMixin, FeedForward
 from ..attention_dispatch import dispatch_attention_fn
@@ -39,7 +39,10 @@ def apply_interleaved_rotary_emb(x: torch.Tensor, freqs: tuple[torch.Tensor, tor
     cos, sin = freqs
     x_real, x_imag = x.unflatten(2, (-1, 2)).unbind(-1)  # [B, S, C // 2]
     x_rotated = torch.stack([-x_imag, x_real], dim=-1).flatten(2)
-    out = (x.float() * cos + x_rotated.float() * sin).to(x.dtype)
+    # cast `cos`/`sin` to at least float32 so that input is promoted to float32 inside the multiplication
+    compute_dtype = torch.promote_types(torch.float32, cos.dtype)
+    cos, sin = cos.to(compute_dtype), sin.to(compute_dtype)
+    out = (x * cos + x_rotated * sin).to(x.dtype)
     return out
 
 
@@ -152,12 +155,6 @@ class LTX2AudioVideoAttnProcessor:
     _attention_backend = None
     _parallel_config = None
 
-    def __init__(self):
-        if is_torch_version("<", "2.0"):
-            raise ValueError(
-                "LTX attention processors require a minimum PyTorch version of 2.0. Please upgrade your PyTorch installation."
-            )
-
     def __call__(
         self,
         attn: "LTX2Attention",
@@ -235,12 +232,6 @@ class LTX2PerturbedAttnProcessor:
 
     _attention_backend = None
     _parallel_config = None
-
-    def __init__(self):
-        if is_torch_version("<", "2.0"):
-            raise ValueError(
-                "LTX attention processors require a minimum PyTorch version of 2.0. Please upgrade your PyTorch installation."
-            )
 
     def __call__(
         self,
@@ -622,7 +613,7 @@ class LTX2VideoTransformerBlock(nn.Module):
         use_v2a_cross_attention: bool = True,
         perturbation_mask: torch.Tensor | None = None,
         all_perturbed: bool | None = None,
-    ) -> torch.Tensor:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         batch_size = hidden_states.size(0)
 
         # 1. Video and Audio Self-Attention
@@ -1115,8 +1106,8 @@ class LTX2VideoTransformer3DModel(
             for a given prompt.
         use_keyframes_abs_pos_embedding (`bool`, defaults to `False`):
             Whether to store a learned `(1, inner_dim)` absolute-position embedding for generated-keyframe tokens
-            (LTX-2.5.1+). When `True`, the weight is kept on the module for load/save; the regular distilled forward
-            path does not consume it until a dedicated keyframes pipeline wires it in.
+            (LTX-2.5). When `True`, tokens selected by `video_keyframes_mask` receive this embedding. The argument is
+            optional; omitting it leaves the distilled forward path unchanged.
     """
 
     _supports_gradient_checkpointing = True
@@ -1388,8 +1379,9 @@ class LTX2VideoTransformer3DModel(
         use_cross_timestep: bool = False,
         attention_kwargs: dict[str, Any] | None = None,
         video_self_attention_mask: torch.Tensor | None = None,
+        video_keyframes_mask: torch.Tensor | None = None,
         return_dict: bool = True,
-    ) -> torch.Tensor:
+    ) -> AudioVisualModelOutput | tuple[torch.Tensor, torch.Tensor]:
         """
         Forward pass for LTX-2.0 audiovisual video transformer.
 
@@ -1445,7 +1437,7 @@ class LTX2VideoTransformer3DModel(
                 (SDPA) operation. If `None` or empty, STG will not be applied to any block.
             perturbation_mask (`torch.Tensor`, *optional*):
                 Perturbation mask for STG of shape `(batch_size,)` or `(batch_size, 1, 1)`. Should be 0 at batch
-                elements where STG should be applied and 1 elsewhere. If STG is being used but `peturbation_mask` is
+                elements where STG should be applied and 1 elsewhere. If STG is being used but `perturbation_mask` is
                 not supplied, will default to applying STG (perturbing) all batch elements.
             use_cross_timestep (`bool` *optional*, defaults to `False`):
                 Whether to use the cross modality (audio is the cross modality of video, and vice versa) sigma when
@@ -1458,6 +1450,10 @@ class LTX2VideoTransformer3DModel(
                 applied to the video self-attention in each transformer block. Values in `[0, 1]` where `1` means full
                 attention and `0` means masked. Used e.g. by the IC-LoRA pipeline to control attention strength between
                 noisy tokens and appended reference tokens. Audio self-attention is not affected.
+            video_keyframes_mask (`torch.Tensor`, *optional*):
+                Optional per-token marker of shape `(batch_size, num_video_tokens, 1)`, non-zero on video tokens whose
+                latent frame encodes a single pixel frame. Those tokens receive `keyframes_abs_pos_embedding`. Ignored
+                when the model was built without `use_keyframes_abs_pos_embedding`.
             return_dict (`bool`, *optional*, defaults to `True`):
                 Whether to return a dict-like structured output of type `AudioVisualModelOutput` or a tuple.
 
@@ -1508,6 +1504,11 @@ class LTX2VideoTransformer3DModel(
         # 2. Patchify input projections
         hidden_states = self.proj_in(hidden_states)
         audio_hidden_states = self.audio_proj_in(audio_hidden_states)
+
+        # 2.1. Mark tokens whose latent encodes a single pixel frame (causal first frame, generated keyframe slots).
+        if self.config.use_keyframes_abs_pos_embedding and video_keyframes_mask is not None:
+            marker = (video_keyframes_mask > 0).to(dtype=hidden_states.dtype)
+            hidden_states = hidden_states + marker * self.keyframes_abs_pos_embedding.to(dtype=hidden_states.dtype)
 
         # 3. Prepare timestep embeddings and modulation parameters
         timestep_cross_attn_gate_scale_factor = (

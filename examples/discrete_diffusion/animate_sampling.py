@@ -149,7 +149,7 @@ def capture_llada2(args) -> dict:
 DG_SCHEDULERS = {
     "entropy_bound": ("EntropyBoundScheduler", "entropy-bounded acceptance (the released checkpoint's sampler)"),
     "discrete_ddim": ("DiscreteDDIMScheduler", "exact D3PM posterior, ancestral"),
-    "block_refinement": ("BlockRefinementScheduler", "confidence-committed refinement"),
+    "uniform_refinement": ("UniformRefinementScheduler", "confidence-committed refinement"),
 }
 
 
@@ -174,33 +174,33 @@ def capture_diffusion_gemma(args, model=None, processor=None) -> dict:
     num_canvases = (args.gen_length + canvas_length - 1) // canvas_length
     committed: list[list[int]] = []
     frames: list[dict] = []
-    state = {"step_idx": None}
 
-    def callback(pipe, global_step, step_idx, kwargs):
+    def callback(pipe, global_step, timestep, kwargs):
         canvas = kwargs["canvas"][0].tolist()
-        # A step_idx that restarts means the previous canvas was committed and a fresh random canvas was drawn.
-        if state["step_idx"] is not None and step_idx <= state["step_idx"]:
+        # Every canvas runs the full `len(pipe.scheduler.timesteps)` schedule (adaptive stopping is off).
+        if global_step > 0 and global_step % len(pipe.scheduler.timesteps) == 0:
             committed.append(frames[-1]["ids"][len(committed) * canvas_length :][:canvas_length])
-        state["step_idx"] = step_idx
 
         ids = [t for block in committed for t in block] + canvas
         ids = ids + [PENDING] * (num_canvases * canvas_length - len(ids))
         frames.append({"step": global_step, "ids": ids[: args.gen_length]})
         return {}
 
-    pipe(
-        prompt=args.prompt,
-        gen_length=num_canvases * canvas_length,
-        num_inference_steps=args.num_inference_steps,
-        temperature=args.temperature,
-        eos_early_stop=False,
+    call_kwargs = {
+        "prompt": args.prompt,
+        "gen_length": num_canvases * canvas_length,
+        "num_inference_steps": args.num_inference_steps,
+        "eos_early_stop": False,
         # Keep every denoising step in the trajectory: adaptive stopping would commit a canvas mid-loop.
-        confidence_threshold=None,
-        generator=torch.Generator().manual_seed(args.seed),
-        output_type="seq",
-        callback_on_step_end=callback,
-        callback_on_step_end_tensor_inputs=["canvas"],
-    )
+        "confidence_threshold": None,
+        "generator": torch.Generator().manual_seed(args.seed),
+        "output_type": "seq",
+        "callback_on_step_end": callback,
+        "callback_on_step_end_tensor_inputs": ["canvas"],
+    }
+    if not hasattr(pipe.scheduler, "temperatures"):
+        call_kwargs["temperature"] = args.temperature
+    pipe(**call_kwargs)
 
     used = {i for f in frames for i in f["ids"]}
     return {

@@ -341,9 +341,9 @@ Declaring package dependencies in custom blocks prevents runtime import errors l
 Set a `_requirements` attribute in your block class, mapping package names to version specifiers.
 
 ```py
-from diffusers.modular_pipelines import PipelineBlock
+from diffusers.modular_pipelines import ModularPipelineBlocks
 
-class MyCustomBlock(PipelineBlock):
+class MyCustomBlock(ModularPipelineBlocks):
     _requirements = {
         "transformers": ">=4.44.0",
         "sentencepiece": ">=0.2.0"
@@ -353,13 +353,13 @@ class MyCustomBlock(PipelineBlock):
 When there are blocks with different requirements, Diffusers merges their requirements.
 
 ```py
-from diffusers.modular_pipelines import SequentialPipelineBlocks
+from diffusers.modular_pipelines import ModularPipelineBlocks, SequentialPipelineBlocks
 
-class BlockA(PipelineBlock):
+class BlockA(ModularPipelineBlocks):
     _requirements = {"transformers": ">=4.44.0"}
     # ...
 
-class BlockB(PipelineBlock):
+class BlockB(ModularPipelineBlocks):
     _requirements = {"sentencepiece": ">=0.2.0"}
     # ...
 

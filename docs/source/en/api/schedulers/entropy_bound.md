@@ -12,15 +12,24 @@ specific language governing permissions and limitations under the License.
 
 # EntropyBoundScheduler
 
-The `EntropyBoundScheduler` commits the lowest-entropy positions whose joint entropy stays under `entropy_bound`, so
-roughly independent tokens are accepted together and the rest are renoised. It anneals its sampling temperature from
-`t_max` on the first step down to `t_min` on the last, matching the released checkpoint's sampler. Proposed in
+The `EntropyBoundScheduler` sorts token predictions by increasing entropy. It accepts a prediction if the
+sum of the entropies of the preceding predictions is at most `entropy_bound`. It fills the remaining
+positions with random tokens. The final step accepts all predictions.
+
+The temperature starts at `t_max` and decreases by `(t_max - t_min) / num_inference_steps` after each step.
+For example, with `t_max=0.8`, `t_min=0.4`, and four steps, the temperatures are 0.8, 0.7, 0.6, and 0.5.
+
+The method was proposed in
 [Accelerated Sampling from Masked Diffusion Models via Entropy Bounded Unmasking](https://huggingface.co/papers/2505.24857).
 
 This scheduler is used by [`DiffusionGemmaPipeline`].
 
+
+The [discrete scheduler API](overview#discrete-diffusion-schedulers) uses a zero-based integer `step_index`.
+Each call to `step` returns a [`DiscreteSchedulerOutput`].
+
 ## EntropyBoundScheduler
 [[autodoc]] EntropyBoundScheduler
 
-## EntropyBoundSchedulerOutput
-[[autodoc]] schedulers.scheduling_entropy_bound.EntropyBoundSchedulerOutput
+## DiscreteSchedulerOutput
+[[autodoc]] schedulers.scheduling_utils.DiscreteSchedulerOutput
