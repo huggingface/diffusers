@@ -442,7 +442,20 @@ class DDIMScheduler(SchedulerMixin, ConfigMixin):
         # - pred_prev_sample -> "x_t-1"
 
         # 1. get previous step value (=t-1)
-        prev_timestep = timestep - self.config.num_train_timesteps // self.num_inference_steps
+        if self.config.timestep_spacing == "linspace":
+            matches = (self.timesteps == timestep).nonzero(as_tuple=True)[0]
+            if len(matches) > 0:
+                idx = int(matches[0].item())
+                prev_timestep = int(self.timesteps[idx + 1].item()) if idx + 1 < len(self.timesteps) else -1
+            else:
+                step_delta = (
+                    round((self.config.num_train_timesteps - 1) / (self.num_inference_steps - 1))
+                    if self.num_inference_steps > 1
+                    else self.config.num_train_timesteps
+                )
+                prev_timestep = timestep - step_delta
+        else:
+            prev_timestep = timestep - self.config.num_train_timesteps // self.num_inference_steps
 
         # 2. compute alphas, betas
         alpha_prod_t = self.alphas_cumprod[timestep]
