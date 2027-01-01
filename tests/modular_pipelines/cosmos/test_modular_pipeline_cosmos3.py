@@ -243,6 +243,49 @@ class TestCosmos3OmniModularPipelineFast(Cosmos3OmniModularPipelineTesterConfig,
         assert outputs["action_latents"].dtype == torch.float32
         assert outputs["action_condition_mask"].dtype == torch.float32
 
+    @pytest.mark.parametrize("supply_noise", [False, True])
+    def test_droid_policy_conditions_on_joint_state(self, supply_noise):
+        pipe = self._get_sampling_state_block_pipe(Cosmos3ActionPrepareLatentsStep())
+        state = torch.linspace(-1, 1, 8)
+        kwargs = {"chunk_size": 32, "domain_name": "droid_lerobot", "image": torch.zeros(3, 16, 16)}
+        action = CosmosActionCondition(mode="policy_droid", current_state=state, **kwargs)
+        outputs = pipe(
+            action=action,
+            action_latents=torch.ones(33, pipe.transformer.action_dim) if supply_noise else None,
+            action_condition_frame_indexes=[0],
+            generator=self.get_generator(0),
+            output=["action_latents", "action_condition_mask"],
+        )
+        tokens = outputs["action_latents"].cpu()
+        assert tokens.shape == (33, pipe.transformer.action_dim)
+        torch.testing.assert_close(tokens[0, :8], state)
+        assert torch.count_nonzero(tokens[:, 8:]) == 0
+        assert outputs["action_condition_mask"].flatten().tolist() == [1] + [0] * 32
+        assert CosmosActionCondition(mode="policy", **kwargs).raw_action_dim == 10
+        with pytest.raises(ValueError, match="current_state"):
+            CosmosActionCondition(mode="policy_droid", current_state=torch.zeros(10), **kwargs)
+
+    def test_droid_policy_returns_only_future_actions(self, monkeypatch):
+        from diffusers.pipelines.cosmos.pipeline_cosmos3_omni import _ACTION_RESOLUTION_BINS
+
+        monkeypatch.setitem(_ACTION_RESOLUTION_BINS, "480", {"1.0": (32, 32)})
+        pipe = self.get_pipeline().to(torch_device)
+        action = CosmosActionCondition(
+            "policy_droid", 4, "droid_lerobot", image=torch.zeros(3, 32, 32), current_state=torch.arange(8).float()
+        )
+        output = pipe(
+            prompt="Pick up the object.",
+            action=action,
+            fps=15,
+            use_system_prompt=False,
+            num_inference_steps=2,
+            guidance_scale=1.0,
+            generator=self.get_generator(0),
+            output=["action", "videos"],
+        )
+        assert output["action"][0].shape == (4, 8)
+        assert torch.isfinite(output["action"][0]).all()
+
     def test_transfer_prepare_latents_uses_fp32(self):
         pipe = self._get_sampling_state_block_pipe(Cosmos3TransferPrepareLatentsStep())
 

@@ -26,10 +26,11 @@ from diffusers import (
     AutoencoderKLWan,
     Cosmos3OmniPipeline,
     Cosmos3OmniTransformer,
+    CosmosActionCondition,
     UniPCMultistepScheduler,
 )
 from diffusers.pipelines.cosmos.mixed_precision import FIRST_LAST_N_FP8_POLICY, Cosmos3MixedPrecisionConfig
-from diffusers.pipelines.cosmos.pipeline_cosmos3_omni import _preprocess_conditioning_image
+from diffusers.pipelines.cosmos.pipeline_cosmos3_omni import _ACTION_RESOLUTION_BINS, _preprocess_conditioning_image
 
 from ...testing_utils import enable_full_determinism, torch_device
 from ..testing_utils import BasePipelineTesterConfig, MemoryTesterMixin, PipelineTesterMixin
@@ -118,6 +119,38 @@ class TestCosmos3OmniPipeline(Cosmos3OmniPipelineTesterConfig, PipelineTesterMix
 
         assert video[0].shape == self.output_shape
 
+    @pytest.mark.parametrize("supply_noise", [False, True])
+    def test_droid_policy_predicts_future_actions_from_state(self, monkeypatch, supply_noise):
+        monkeypatch.setitem(_ACTION_RESOLUTION_BINS, "480", {"1.0": (32, 32)})
+        components = self.get_dummy_components()
+        components["transformer"] = Cosmos3OmniTransformer.from_config(
+            components["transformer"].config, action_gen=True, action_dim=12
+        )
+        pipe = self.pipeline_class(**components).to(torch_device)
+        image = torch.zeros(3, 32, 32)
+        noise = torch.ones(5, 12, device=torch_device) if supply_noise else None
+        actions = []
+        for state in (torch.zeros(8), torch.arange(8).float()):
+            output = pipe(
+                prompt="Pick up the object.",
+                action=CosmosActionCondition("policy_droid", 4, "droid_lerobot", image=image, current_state=state),
+                action_latents=noise,
+                generator=self.get_generator(0),
+                fps=15,
+                num_inference_steps=2,
+                guidance_scale=1.0,
+                use_system_prompt=False,
+                output_type="pt",
+            )
+            assert output.video.shape == (5, 3, 32, 32)
+            assert output.action[0].shape == (4, 8)
+            assert torch.isfinite(output.action[0]).all()
+            assert not torch.allclose(output.action[0][0], state)
+            actions.append(output.action[0])
+        assert not torch.equal(actions[0], actions[1])
+        if supply_noise:
+            assert (noise == 1).all()
+
     def test_mixed_precision_policy_resolves_through_torch_compile(self, tmp_path):
         # `pipe.transformer = torch.compile(pipe.transformer)` wraps the model, and the checkpoint's step policy
         # must still resolve, or every step silently runs W8A8 instead of the checkpoint's W8A16 first/last steps.
@@ -169,7 +202,14 @@ class TestCosmos3OmniPipeline(Cosmos3OmniPipelineTesterConfig, PipelineTesterMix
         assert all(dtype == torch.float32 for dtype in callback_latent_dtypes)
         assert latents.dtype == torch.float32
 
-    def test_transformer_cache_contexts_receive_exact_scheduler_info(self):
+    @pytest.mark.parametrize(
+        ("guidance_interval", "expected_calls"),
+        [
+            (None, [("cond", 0), ("uncond", 0), ("cond", 1), ("uncond", 1)]),
+            ((960, 1001), [("cond", 0), ("uncond", 0), ("cond", 1)]),
+        ],
+    )
+    def test_transformer_cache_contexts_receive_exact_scheduler_info(self, guidance_interval, expected_calls):
         pipeline = self.pipeline_class(**self.get_dummy_components()).to(torch_device)
         pipeline.set_progress_bar_config(disable=None)
         observed = []
@@ -181,14 +221,13 @@ class TestCosmos3OmniPipeline(Cosmos3OmniPipelineTesterConfig, PipelineTesterMix
 
         inputs = self.get_dummy_inputs()
         inputs["guidance_scale"] = 2.0
+        inputs["guidance_interval"] = guidance_interval
         with mock.patch.object(pipeline.transformer, "cache_context", side_effect=record_context):
             pipeline(**inputs)
 
-        assert [name for name, _, _, _ in observed] == ["cond", "uncond", "cond", "uncond"]
-        for call_index, (_, step_index, sigma, num_steps) in enumerate(observed):
-            expected_step = call_index // 2
-            assert step_index == expected_step
-            torch.testing.assert_close(sigma, float(pipeline.scheduler.sigmas[expected_step]))
+        assert [(name, step_index) for name, step_index, _, _ in observed] == expected_calls
+        for _, step_index, sigma, num_steps in observed:
+            torch.testing.assert_close(sigma, float(pipeline.scheduler.sigmas[step_index]))
             assert num_steps == pipeline.num_timesteps
 
     def test_cosmos3_tokenize_prompt_uses_checkpoint_system_prompt_default(self):
