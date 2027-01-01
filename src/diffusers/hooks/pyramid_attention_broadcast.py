@@ -14,20 +14,20 @@
 
 import re
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 import torch
 
 from ..models.attention import AttentionModuleMixin
 from ..models.attention_processor import Attention, MochiAttention
-from ..utils import deprecate, logging
+from ..utils import logging
 from ._common import (
     _ATTENTION_CLASSES,
     _CROSS_TRANSFORMER_BLOCK_IDENTIFIERS,
     _SPATIAL_TRANSFORMER_BLOCK_IDENTIFIERS,
     _TEMPORAL_TRANSFORMER_BLOCK_IDENTIFIERS,
 )
-from .hooks import CacheContext, HookRegistry, ModelHook, StateManager
+from .hooks import HookRegistry, ModelHook, StateManager
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -83,24 +83,10 @@ class PyramidAttentionBroadcastConfig:
     temporal_attention_block_identifiers: tuple[str, ...] = _TEMPORAL_TRANSFORMER_BLOCK_IDENTIFIERS
     cross_attention_block_identifiers: tuple[str, ...] = _CROSS_TRANSFORMER_BLOCK_IDENTIFIERS
 
-    current_timestep_callback: Callable[[], int] | None = None
-
     # TODO(aryan): add PAB for MLP layers (very limited speedup from testing with original codebase
     # so not added for now)
 
-    def __post_init__(self):
-        if self.current_timestep_callback is not None:
-            depr_message = (
-                "Passing `current_timestep_callback` to `PyramidAttentionBroadcastConfig` is deprecated. "
-                "Please use `cache_context(name, timestep=...)` to pass the current timestep instead. "
-                "See the caching documentation for guidance: https://huggingface.co/docs/diffusers/main/en/optimization/cache."
-            )
-            deprecate("current_timestep_callback", "0.45.0", depr_message)
-
     def __repr__(self) -> str:
-        callback_repr = ""
-        if self.current_timestep_callback is not None:
-            callback_repr = f"  current_timestep_callback={self.current_timestep_callback},\n"
         return (
             f"PyramidAttentionBroadcastConfig(\n"
             f"  spatial_attention_block_skip_range={self.spatial_attention_block_skip_range},\n"
@@ -112,7 +98,6 @@ class PyramidAttentionBroadcastConfig:
             f"  spatial_attention_block_identifiers={self.spatial_attention_block_identifiers},\n"
             f"  temporal_attention_block_identifiers={self.temporal_attention_block_identifiers},\n"
             f"  cross_attention_block_identifiers={self.cross_attention_block_identifiers},\n"
-            f"{callback_repr}"
             ")"
         )
 
@@ -156,24 +141,18 @@ class PyramidAttentionBroadcastHook(ModelHook):
         self,
         timestep_skip_range: tuple[int, int],
         block_skip_range: int,
-        current_timestep_callback: Callable[[], int] | None = None,
     ) -> None:
         super().__init__()
 
         self.timestep_skip_range = timestep_skip_range
         self.block_skip_range = block_skip_range
-        self.current_timestep_callback = current_timestep_callback
 
     def initialize_hook(self, module):
         self.state_manager = StateManager(PyramidAttentionBroadcastState)
         return module
 
     def new_forward(self, module: torch.nn.Module, *args, **kwargs) -> Any:
-        if self.state_manager._context is None and self.current_timestep_callback is not None:
-            self.state_manager.set_context(CacheContext(name="inference"))
         timestep = self.state_manager.context.timestep
-        if timestep is None and self.current_timestep_callback is not None:
-            timestep = self.current_timestep_callback()
         if timestep is None:
             raise ValueError("Pyramid Attention Broadcast requires `cache_context(name, timestep=...)`.")
         state = self.state_manager.get_state()
@@ -296,9 +275,7 @@ def _apply_pyramid_attention_broadcast_on_attention_class(
         return False
 
     logger.debug(f"Enabling Pyramid Attention Broadcast ({block_type}) in layer: {name}")
-    _apply_pyramid_attention_broadcast_hook(
-        module, timestep_skip_range, block_skip_range, config.current_timestep_callback
-    )
+    _apply_pyramid_attention_broadcast_hook(module, timestep_skip_range, block_skip_range)
     return True
 
 
@@ -306,7 +283,6 @@ def _apply_pyramid_attention_broadcast_hook(
     module: Attention | MochiAttention,
     timestep_skip_range: tuple[int, int],
     block_skip_range: int,
-    current_timestep_callback: Callable[[], int] | None = None,
 ):
     r"""
     Apply [Pyramid Attention Broadcast](https://huggingface.co/papers/2408.12588) to a given torch.nn.Module.
@@ -323,5 +299,5 @@ def _apply_pyramid_attention_broadcast_hook(
             attention states will be reused) before computing the new attention states again.
     """
     registry = HookRegistry.check_if_exists_or_initialize(module)
-    hook = PyramidAttentionBroadcastHook(timestep_skip_range, block_skip_range, current_timestep_callback)
+    hook = PyramidAttentionBroadcastHook(timestep_skip_range, block_skip_range)
     registry.register_hook(hook, _PYRAMID_ATTENTION_BROADCAST_HOOK)

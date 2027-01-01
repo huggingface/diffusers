@@ -1,4 +1,4 @@
-__version__ = "0.44.0.dev0"
+__version__ = "0.45.0.dev0"
 
 from typing import TYPE_CHECKING
 
@@ -275,7 +275,6 @@ else:
             "AutoencoderKLMiniMaxH3Audio",
             "AutoencoderKLMiniMaxH3Image",
             "AutoencoderKLMochi",
-            "AutoencoderKLPH3Image",
             "AutoencoderKLPImageOSS",
             "AutoencoderKLQwenImage",
             "AutoencoderKLQwenImage21",
@@ -373,7 +372,6 @@ else:
             "OvisImageTransformer2DModel",
             "PAN2Transformer3DModel",
             "ParallelConfig",
-            "PH3ImageTextConnector",
             "PImageOSSTextConnector",
             "PixArtTransformer2DModel",
             "PriorTransformer",
@@ -628,8 +626,6 @@ else:
             "PAN2Blocks",
             "PAN2ModularPipeline",
             "PAN2SafetyChecker",
-            "PH3ImageBlocks",
-            "PH3ImageModularPipeline",
             "PikaH3FlexBlocks",
             "PikaH3FlexModularPipeline",
             "PImageOSSBlocks",
@@ -1210,7 +1206,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             AutoencoderKLMiniMaxH3Audio,
             AutoencoderKLMiniMaxH3Image,
             AutoencoderKLMochi,
-            AutoencoderKLPH3Image,
             AutoencoderKLPImageOSS,
             AutoencoderKLQwenImage,
             AutoencoderKLQwenImage21,
@@ -1308,7 +1303,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             OvisImageTransformer2DModel,
             PAN2Transformer3DModel,
             ParallelConfig,
-            PH3ImageTextConnector,
             PImageOSSTextConnector,
             PixArtTransformer2DModel,
             PriorTransformer,
@@ -1541,8 +1535,6 @@ if TYPE_CHECKING or DIFFUSERS_SLOW_IMPORT:
             PAN2Blocks,
             PAN2ModularPipeline,
             PAN2SafetyChecker,
-            PH3ImageBlocks,
-            PH3ImageModularPipeline,
             PikaH3FlexBlocks,
             PikaH3FlexModularPipeline,
             PImageOSSBlocks,

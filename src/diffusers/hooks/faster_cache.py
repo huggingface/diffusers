@@ -20,9 +20,9 @@ import torch
 
 from ..models.attention import AttentionModuleMixin
 from ..models.modeling_outputs import Transformer2DModelOutput
-from ..utils import deprecate, logging
+from ..utils import logging
 from ._common import _ATTENTION_CLASSES
-from .hooks import CacheContext, HookRegistry, ModelHook, StateManager
+from .hooks import HookRegistry, ModelHook, StateManager
 
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -160,23 +160,9 @@ class FasterCacheConfig:
     tensor_format: str = "BCFHW"
     is_guidance_distilled: bool = False
 
-    current_timestep_callback: Callable[[], int] | None = None
-
     _unconditional_conditional_input_kwargs_identifiers: list[str] = _UNCOND_COND_INPUT_KWARGS_IDENTIFIERS
 
-    def __post_init__(self):
-        if self.current_timestep_callback is not None:
-            depr_message = (
-                "Passing `current_timestep_callback` to `FasterCacheConfig` is deprecated. "
-                "Please use `cache_context(name, timestep=...)` to pass the current timestep instead. "
-                "See the caching documentation for guidance: https://huggingface.co/docs/diffusers/main/en/optimization/cache."
-            )
-            deprecate("current_timestep_callback", "0.45.0", depr_message)
-
     def __repr__(self) -> str:
-        callback_repr = ""
-        if self.current_timestep_callback is not None:
-            callback_repr = f"  current_timestep_callback={self.current_timestep_callback},\n"
         return (
             f"FasterCacheConfig(\n"
             f"  spatial_attention_block_skip_range={self.spatial_attention_block_skip_range},\n"
@@ -192,7 +178,6 @@ class FasterCacheConfig:
             f"  spatial_attention_block_identifiers={self.spatial_attention_block_identifiers},\n"
             f"  temporal_attention_block_identifiers={self.temporal_attention_block_identifiers},\n"
             f"  tensor_format={self.tensor_format},\n"
-            f"{callback_repr}"
             f")"
         )
 
@@ -242,7 +227,6 @@ class FasterCacheDenoiserHook(ModelHook):
         uncond_cond_input_kwargs_identifiers: list[str],
         low_frequency_weight_callback: Callable[[torch.nn.Module], torch.Tensor],
         high_frequency_weight_callback: Callable[[torch.nn.Module], torch.Tensor],
-        current_timestep_callback: Callable[[], int] | None = None,
     ) -> None:
         super().__init__()
 
@@ -256,7 +240,6 @@ class FasterCacheDenoiserHook(ModelHook):
         self.tensor_format = tensor_format
         self.is_guidance_distilled = is_guidance_distilled
 
-        self.current_timestep_callback = current_timestep_callback
         self.low_frequency_weight_callback = low_frequency_weight_callback
         self.high_frequency_weight_callback = high_frequency_weight_callback
 
@@ -272,11 +255,7 @@ class FasterCacheDenoiserHook(ModelHook):
         return cond
 
     def _get_timestep(self):
-        if self.state_manager._context is None and self.current_timestep_callback is not None:
-            self.state_manager.set_context(CacheContext(name="inference"))
         timestep = self.state_manager.context.timestep
-        if timestep is None and self.current_timestep_callback is not None:
-            timestep = self.current_timestep_callback()
         if timestep is None:
             raise ValueError("FasterCache requires `cache_context(name, timestep=...)`.")
         return timestep
@@ -395,7 +374,6 @@ class FasterCacheBlockHook(ModelHook):
         timestep_skip_range: tuple[int, int],
         is_guidance_distilled: bool,
         weight_callback: Callable[[torch.nn.Module], float],
-        current_timestep_callback: Callable[[], int] | None = None,
     ) -> None:
         super().__init__()
 
@@ -404,7 +382,6 @@ class FasterCacheBlockHook(ModelHook):
         self.is_guidance_distilled = is_guidance_distilled
 
         self.weight_callback = weight_callback
-        self.current_timestep_callback = current_timestep_callback
 
     def initialize_hook(self, module):
         self.state_manager = StateManager(FasterCacheBlockState)
@@ -426,11 +403,7 @@ class FasterCacheBlockHook(ModelHook):
         return t_output + (t_output - t_2_output) * weight
 
     def new_forward(self, module: torch.nn.Module, *args, **kwargs) -> Any:
-        if self.state_manager._context is None and self.current_timestep_callback is not None:
-            self.state_manager.set_context(CacheContext(name="inference"))
         timestep = self.state_manager.context.timestep
-        if timestep is None and self.current_timestep_callback is not None:
-            timestep = self.current_timestep_callback()
         if timestep is None:
             raise ValueError("FasterCache requires `cache_context(name, timestep=...)`.")
         state = self.state_manager.get_state()
@@ -612,7 +585,6 @@ def _apply_faster_cache_on_denoiser(module: torch.nn.Module, config: FasterCache
         config._unconditional_conditional_input_kwargs_identifiers,
         config.low_frequency_weight_callback,
         config.high_frequency_weight_callback,
-        current_timestep_callback=config.current_timestep_callback,
     )
     registry = HookRegistry.check_if_exists_or_initialize(module)
     registry.register_hook(hook, _FASTER_CACHE_DENOISER_HOOK)
@@ -656,7 +628,6 @@ def _apply_faster_cache_on_attention_class(name: str, module: AttentionModuleMix
         timestep_skip_range,
         config.is_guidance_distilled,
         config.attention_weight_callback,
-        current_timestep_callback=config.current_timestep_callback,
     )
     registry = HookRegistry.check_if_exists_or_initialize(module)
     registry.register_hook(hook, _FASTER_CACHE_BLOCK_HOOK)
