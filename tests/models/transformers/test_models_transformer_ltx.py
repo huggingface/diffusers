@@ -24,6 +24,9 @@ from ..testing_utils import (
     MemoryTesterMixin,
     ModelTesterMixin,
     SingleFileTesterMixin,
+    TensorParallelNeuronTesterMixin,
+    TensorParallelTesterMixin,
+    TensorParallelTPUTesterMixin,
     TorchCompileTesterMixin,
     TrainingTesterMixin,
 )
@@ -65,8 +68,7 @@ class LTXTransformerTesterConfig(BaseModelTesterConfig):
             "caption_channels": 16,
         }
 
-    def get_dummy_inputs(self) -> dict[str, torch.Tensor]:
-        batch_size = 2
+    def get_dummy_inputs(self, batch_size: int = 2, device=torch_device) -> dict[str, torch.Tensor]:
         num_channels = 4
         num_frames = 2
         height = 16
@@ -78,13 +80,13 @@ class LTXTransformerTesterConfig(BaseModelTesterConfig):
             "hidden_states": randn_tensor(
                 (batch_size, num_frames * height * width, num_channels),
                 generator=self.generator,
-                device=torch_device,
+                device=device,
             ),
             "encoder_hidden_states": randn_tensor(
-                (batch_size, sequence_length, embedding_dim), generator=self.generator, device=torch_device
+                (batch_size, sequence_length, embedding_dim), generator=self.generator, device=device
             ),
-            "timestep": torch.randint(0, 1000, size=(batch_size,), generator=self.generator).to(torch_device),
-            "encoder_attention_mask": torch.ones((batch_size, sequence_length)).bool().to(torch_device),
+            "timestep": torch.randint(0, 1000, size=(batch_size,), generator=self.generator).to(device),
+            "encoder_attention_mask": torch.ones((batch_size, sequence_length)).bool().to(device),
             "num_frames": num_frames,
             "height": height,
             "width": width,
@@ -93,6 +95,26 @@ class LTXTransformerTesterConfig(BaseModelTesterConfig):
 
 class TestLTXTransformer(LTXTransformerTesterConfig, ModelTesterMixin):
     """Core model tests for LTX Video Transformer."""
+
+
+class TestLTXTransformerTensorParallel(LTXTransformerTesterConfig, TensorParallelTesterMixin):
+    """Tensor Parallel inference tests for LTX Video Transformer (CUDA/XPU multi-accelerator)."""
+
+
+class TestLTXTransformerTensorParallelTPU(LTXTransformerTesterConfig, TensorParallelTPUTesterMixin):
+    """Tensor Parallel inference test for LTX Video Transformer on TPU."""
+
+    def get_init_dict(self):
+        # One head per chip, keeping the inner dims of the base config.
+        return {
+            **super().get_init_dict(),
+            "num_attention_heads": self.tp_world_size,
+            "attention_head_dim": 4,
+        }
+
+
+class TestLTXTransformerTensorParallelNeuron(LTXTransformerTesterConfig, TensorParallelNeuronTesterMixin):
+    """Tensor Parallel inference test for LTX Video Transformer on AWS Neuron."""
 
 
 class TestLTXTransformerMemory(LTXTransformerTesterConfig, MemoryTesterMixin):
