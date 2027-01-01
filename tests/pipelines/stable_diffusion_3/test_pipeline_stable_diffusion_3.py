@@ -13,9 +13,11 @@ from transformers import (
 )
 
 from diffusers import AutoencoderKL, FlowMatchEulerDiscreteScheduler, SD3Transformer2DModel, StableDiffusion3Pipeline
+from diffusers.utils import logging
 
 from ...models.testing_utils.lora import check_if_lora_correctly_set
 from ...testing_utils import (
+    CaptureLogger,
     assert_tensors_close,
     backend_empty_cache,
     numpy_cosine_similarity_distance,
@@ -134,6 +136,32 @@ class StableDiffusion3PipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestStableDiffusion3Pipeline(StableDiffusion3PipelineTesterConfig, PipelineTesterMixin):
+    def test_encode_prompt_t5_truncation_warning_reports_discarded_text(self):
+        components = self.get_dummy_components()
+        pipe = StableDiffusion3Pipeline(**components)
+        pipe.set_progress_bar_config(disable=True)
+
+        max_sequence_length = 8
+        prompt_3 = " ".join(["word"] * 30)
+        tokenizer_3 = components["tokenizer_3"]
+        untruncated_ids = tokenizer_3(prompt_3, padding="longest", return_tensors="pt").input_ids
+        expected_removed = tokenizer_3.batch_decode(untruncated_ids[:, max_sequence_length - 1 : -1])[0]
+        assert expected_removed.strip() != ""
+
+        logger = logging.get_logger("diffusers.pipelines.stable_diffusion_3.pipeline_stable_diffusion_3")
+        logger.setLevel(logging.WARNING)
+        with CaptureLogger(logger) as cap_logger:
+            pipe.encode_prompt(
+                prompt="a photo",
+                prompt_2="a photo",
+                prompt_3=prompt_3,
+                max_sequence_length=max_sequence_length,
+                device=torch_device,
+            )
+
+        assert "was truncated because `max_sequence_length`" in cap_logger.out
+        assert expected_removed in cap_logger.out
+
     def test_inference(self):
         # Run on CPU: the expected slice below is CPU-specific.
         pipe = self.get_pipeline()

@@ -14,10 +14,12 @@ from diffusers import (
     FluxPipeline,
     FluxTransformer2DModel,
 )
+from diffusers.utils import logging
 from diffusers.utils.import_utils import is_peft_available
 
 from ...models.testing_utils.lora import check_if_lora_correctly_set
 from ...testing_utils import (
+    CaptureLogger,
     Expectations,
     assert_tensors_close,
     backend_empty_cache,
@@ -138,6 +140,31 @@ class FluxPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestFluxPipeline(FluxPipelineTesterConfig, PipelineTesterMixin):
+    def test_encode_prompt_t5_truncation_warning_reports_discarded_text(self):
+        components = self.get_dummy_components()
+        pipe = FluxPipeline(**components)
+        pipe.set_progress_bar_config(disable=True)
+
+        max_sequence_length = 8
+        prompt_2 = " ".join(["word"] * 30)
+        tokenizer_2 = components["tokenizer_2"]
+        untruncated_ids = tokenizer_2(prompt_2, padding="longest", return_tensors="pt").input_ids
+        expected_removed = tokenizer_2.batch_decode(untruncated_ids[:, max_sequence_length - 1 : -1])[0]
+        assert expected_removed.strip() != ""
+
+        logger = logging.get_logger("diffusers.pipelines.flux.pipeline_flux")
+        logger.setLevel(logging.WARNING)
+        with CaptureLogger(logger) as cap_logger:
+            pipe.encode_prompt(
+                prompt="a photo",
+                prompt_2=prompt_2,
+                max_sequence_length=max_sequence_length,
+                device=torch_device,
+            )
+
+        assert "was truncated because `max_sequence_length`" in cap_logger.out
+        assert expected_removed in cap_logger.out
+
     def test_flux_different_prompts(self):
         pipe = self.pipeline_class(**self.get_dummy_components()).to(torch_device)
 
