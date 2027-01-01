@@ -2274,6 +2274,9 @@ def _convert_non_diffusers_ltx2_lora_to_diffusers(state_dict, non_diffusers_pref
 
 
 def _convert_non_diffusers_qwen_lora_to_diffusers(state_dict):
+    # Diffusers-format LoRAs with `.alpha` keys also come through here. `QwenImageTransformer2DModel` has no submodule
+    # named `transformer` (only `transformer_blocks`), so this strips just the pipeline component prefix.
+    state_dict = {k.removeprefix("transformer."): v for k, v in state_dict.items()}
     has_diffusion_model = any(k.startswith("diffusion_model.") for k in state_dict)
     if has_diffusion_model:
         state_dict = {k.removeprefix("diffusion_model."): v for k, v in state_dict.items()}
@@ -2860,9 +2863,10 @@ def _convert_non_diffusers_lokr_to_diffusers(state_dict):
     """
     Convert a non-diffusers LoKr state dict whose module paths already match the diffusers model (e.g. ai-toolkit
     Z-Image checkpoints with keys like `diffusion_model.layers.0.attention.to_q.lokr_w1`) to the peft-loadable format:
-    the `diffusion_model.` prefix is replaced with `transformer.` and the `.alpha` keys are consumed.
+    a `diffusion_model.` (or existing `transformer.`) prefix is replaced with `transformer.` and the `.alpha` keys are
+    consumed.
     """
-    state_dict = {k.removeprefix("diffusion_model."): v for k, v in state_dict.items()}
+    state_dict = {k.removeprefix("transformer.").removeprefix("diffusion_model."): v for k, v in state_dict.items()}
     _bake_lokr_alpha_(state_dict)
 
     non_lokr_keys = [k for k in state_dict if ".lokr_" not in k]
@@ -2997,11 +3001,14 @@ def _convert_non_diffusers_z_image_lora_to_diffusers(state_dict):
     Convert non-diffusers ZImage LoRA state dict to diffusers format.
 
     Handles:
-    - `diffusion_model.` prefix removal
+    - `transformer.` and `diffusion_model.` prefix removal
     - `lora_unet_` prefix conversion with key mapping
     - `default.` prefix removal
     - `.lora_down.weight`/`.lora_up.weight` → `.lora_A.weight`/`.lora_B.weight` conversion with alpha scaling
     """
+    # Diffusers-format LoRAs with `.alpha` keys also come through here. `ZImageTransformer2DModel` has no submodule
+    # named `transformer`, so this strips just the pipeline component prefix.
+    state_dict = {k.removeprefix("transformer."): v for k, v in state_dict.items()}
     has_diffusion_model = any(k.startswith("diffusion_model.") for k in state_dict)
     if has_diffusion_model:
         state_dict = {k.removeprefix("diffusion_model."): v for k, v in state_dict.items()}
