@@ -23,11 +23,15 @@ tensors back into a CIF file, is domain-specific preprocessing that lives in the
 
 ## Usage example
 
+Use Python 3.12 or newer. The pinned prep revision uses AtomWorks 3.1 and Biotite 2.
+
 Install the preparation package at a fixed revision. It decides the feature tensors the model sees, so an unpinned
 install changes generated structures when the package is updated.
 
 ```bash
-pip install diffusers git+https://huggingface.co/nvidia/RFD4-Proteina-prep@c9959efdebd75ac7fe9129fbbf0e291a6e0487d5
+pip install "uv>=0.13.4"
+uv pip install "diffusers>=0.44.0" "accelerate>=1.0" \
+    git+https://huggingface.co/nvidia/RFD4-Proteina-prep@9c97430aa84dafde140e890ef6a6aee8cc714734
 ```
 
 ```py
