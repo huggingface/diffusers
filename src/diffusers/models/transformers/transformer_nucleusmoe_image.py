@@ -580,8 +580,19 @@ class NucleusMoELayer(nn.Module):
         global_token_indices = (batch_offsets + top_indices).transpose(0, 1).reshape(self.num_experts, -1).reshape(-1)
         gating_flat = gating.transpose(0, 1).reshape(self.num_experts, -1).reshape(-1)
 
-        token_score_sums = torch.zeros(bs * slen, device=hidden_states.device, dtype=gating_flat.dtype)
-        token_score_sums.scatter_add_(0, global_token_indices, gating_flat)
+        # `scatter_add` adds repeated indices in an order that varies between runs on CUDA, so the same seed could give
+        # different outputs. Sorting the routed rows by token and summing each token's rows keeps the order fixed.
+        # `torch.segment_reduce` only runs on CPU and CUDA, so other devices keep `scatter_add`.
+        use_sorted_sums = hidden_states.device.type in ("cpu", "cuda")
+        if use_sorted_sums:
+            sorted_token_indices, order = global_token_indices.sort(stable=True)
+            offsets = torch.searchsorted(
+                sorted_token_indices, torch.arange(bs * slen + 1, device=hidden_states.device)
+            )
+            token_score_sums = torch.segment_reduce(gating_flat[order], "sum", offsets=offsets)
+        else:
+            token_score_sums = torch.zeros(bs * slen, device=hidden_states.device, dtype=gating_flat.dtype)
+            token_score_sums.scatter_add_(0, global_token_indices, gating_flat)
         gating_flat = gating_flat / (token_score_sums[global_token_indices] + 1e-12)
         gating_flat = gating_flat * self.route_scale
 
@@ -600,8 +611,11 @@ class NucleusMoELayer(nn.Module):
 
         out = self.shared_expert(hidden_states).reshape(bs * slen, dim)
 
-        scatter_idx = global_token_indices.reshape(-1, 1).expand(-1, dim)
-        out = out.scatter_add(dim=0, index=scatter_idx, src=routed_output)
+        if use_sorted_sums:
+            out = out + torch.segment_reduce(routed_output[order], "sum", offsets=offsets)
+        else:
+            scatter_idx = global_token_indices.reshape(-1, 1).expand(-1, dim)
+            out = out.scatter_add(dim=0, index=scatter_idx, src=routed_output)
         out = out.reshape(bs, slen, dim)
 
         return out
