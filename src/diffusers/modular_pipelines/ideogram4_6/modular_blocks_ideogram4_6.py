@@ -66,8 +66,8 @@ class Ideogram46AutoReferenceImageEncoderStep(AutoPipelineBlocks):
 
       Outputs:
           reference_latents (`list`):
-              The normalized latents of each reference image, one (1, C, H, W) tensor per image: a flat list when the
-              prompts share the references, one list per prompt otherwise.
+              The normalized latents of the reference images: one list per list of `reference_images`, with one (1, C,
+              H, W) tensor per image.
           height (`int`):
               The height the image is generated at (derived from the first reference image if not given).
           width (`int`):
@@ -259,8 +259,8 @@ class Ideogram46ImageConditionedCoreDenoiseStep(SequentialPipelineBlocks):
           num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
           reference_latents (`list`):
-              The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
-              per image: a flat list when the prompts share the references, one list per prompt otherwise.
+              The normalized latents of the reference images from the reference image encoder, as a list of lists with
+              one (1, C, H, W) tensor per image: 1 list shared by every prompt, or one list per prompt.
           attention_kwargs (`dict`, *optional*):
               Additional kwargs for attention processors.
           **denoiser_input_fields (`None`, *optional*):
@@ -322,8 +322,8 @@ class Ideogram46AutoCoreDenoiseStep(AutoPipelineBlocks):
           num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
           reference_latents (`list`, *optional*):
-              The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
-              per image: a flat list when the prompts share the references, one list per prompt otherwise.
+              The normalized latents of the reference images from the reference image encoder, as a list of lists with
+              one (1, C, H, W) tensor per image: 1 list shared by every prompt, or one list per prompt.
           attention_kwargs (`dict`, *optional*):
               Additional kwargs for attention processors.
           **denoiser_input_fields (`None`, *optional*):
@@ -491,8 +491,8 @@ class Ideogram46AutoBlocks(SequentialPipelineBlocks):
           num_inference_steps (`int`, *optional*, defaults to 12):
               The number of denoising steps.
           reference_latents (`list`, *optional*):
-              The normalized latents of each reference image from the reference image encoder, one (1, C, H, W) tensor
-              per image: a flat list when the prompts share the references, one list per prompt otherwise.
+              The normalized latents of the reference images from the reference image encoder, as a list of lists with
+              one (1, C, H, W) tensor per image: 1 list shared by every prompt, or one list per prompt.
           attention_kwargs (`dict`, *optional*):
               Additional kwargs for attention processors.
           **denoiser_input_fields (`None`, *optional*):

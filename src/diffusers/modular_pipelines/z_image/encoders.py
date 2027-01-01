@@ -23,7 +23,7 @@ from ...image_processor import VaeImageProcessor
 from ...models import AutoencoderKL
 from ...utils import is_ftfy_available, logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam, normalize_condition
 from .modular_pipeline import ZImageModularPipeline
 
 
@@ -104,9 +104,12 @@ def encode_vae_image(
     if not isinstance(image_tensor, torch.Tensor):
         raise ValueError(f"Expected image_tensor to be a tensor, got {type(image_tensor)}.")
 
+    # The image latents are sampled once per image, before the number of outputs is known, so a list of generators
+    # (one per output) can only be used when there is one image per output.
     if isinstance(generator, list) and len(generator) != image_tensor.shape[0]:
         raise ValueError(
-            f"You have passed a list of generators of length {len(generator)}, but it is not same as number of images {image_tensor.shape[0]}."
+            f"`generator` is a list of {len(generator)} generators, but {image_tensor.shape[0]} image(s) are encoded. "
+            "A list of generators is only supported with one image per output. Pass a single generator instead."
         )
 
     image_tensor = image_tensor.to(device=device, dtype=dtype)
@@ -148,8 +151,8 @@ class ZImageTextEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("prompt"),
-            InputParam("negative_prompt"),
+            InputParam("prompt", condition_type="text"),
+            InputParam("negative_prompt", condition_type="text"),
             InputParam("max_sequence_length", default=512),
         ]
 
@@ -293,7 +296,8 @@ class ZImageVaeImageEncoderStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("image", type_hint=PIL.Image.Image, required=True),
+            # One item is one image
+            InputParam("image", type_hint=PIL.Image.Image, required=True, condition_type="image"),
             InputParam("height"),
             InputParam("width"),
             InputParam("generator"),
@@ -324,7 +328,8 @@ class ZImageVaeImageEncoderStep(ModularPipelineBlocks):
         block_state = self.get_block_state(state)
         self.check_inputs(components, block_state)
 
-        image = block_state.image
+        # a list of images: 1 image is shared by all prompts, otherwise there is one image per prompt
+        image = normalize_condition(self.inputs, "image", block_state.image)
 
         device = components._execution_device
         dtype = torch.float32

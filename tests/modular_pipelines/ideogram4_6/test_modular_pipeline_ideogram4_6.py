@@ -214,7 +214,7 @@ class TestIdeogram46ModularPipelineFast(Ideogram46ModularPipelineTesterConfig, M
 
     def test_edit_needs_reference_images(self):
         pipe = self.get_pipeline().to(torch_device)
-        with pytest.raises(TypeError, match="non-empty list of PIL images"):
+        with pytest.raises(ValueError, match="takes a list of images per prompt"):
             pipe(**self.get_dummy_inputs(), reference_images=[], output="images")
 
     def test_output_size_is_checked(self):
@@ -287,6 +287,22 @@ class TestIdeogram46ModularPipelineFast(Ideogram46ModularPipelineTesterConfig, M
             pipe(**self.get_dummy_inputs(), output="images")
         pipe.text_encoder.disable_adapters()
         assert torch.equal(pipe(**self.get_dummy_inputs(), output="images"), expected)
+
+
+class Ideogram46ImageConditionedModularPipelineTesterConfig(Ideogram46ModularPipelineTesterConfig):
+    params = frozenset(["prompt", "height", "width", "reference_images"])
+    batch_params = frozenset(["prompt", "reference_images"])
+
+    def get_dummy_inputs(self, seed=0):
+        inputs = super().get_dummy_inputs(seed=seed)
+        inputs["reference_images"] = [random_image(48, 32, seed=seed)]
+        return inputs
+
+
+class TestIdeogram46ImageConditionedModularPipelineFast(
+    Ideogram46ImageConditionedModularPipelineTesterConfig, ModularPipelineTesterMixin
+):
+    pass
 
 
 class TestIdeogram46ModularPipelineLoading(Ideogram46ModularPipelineTesterConfig, ModularLoadingTesterMixin):

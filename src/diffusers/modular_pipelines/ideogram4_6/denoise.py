@@ -52,7 +52,6 @@ class Ideogram46LoopBeforeDenoiser(ModularPipelineBlocks):
         return [
             InputParam(name="latents", required=True, type_hint=torch.Tensor, description="Packed image latents."),
             InputParam(name="position_ids", required=True, type_hint=torch.Tensor, description="Position ids."),
-            InputParam(name="batch_size", required=True, type_hint=int, description="Effective batch size."),
         ]
 
     @torch.no_grad()
@@ -75,7 +74,7 @@ class Ideogram46LoopBeforeDenoiser(ModularPipelineBlocks):
         # Map sigma-domain timestep to model time t in [0, 1] (0 = noise, 1 = clean data).
         num_train_timesteps = components.scheduler.config.num_train_timesteps
         t_model = 1.0 - (t.float() / num_train_timesteps)
-        block_state.t_model = t_model.expand(block_state.batch_size)
+        block_state.t_model = t_model.expand(block_state.latents.shape[0])
         return components, block_state
 
 
@@ -213,8 +212,6 @@ class Ideogram46DenoiseStep(LoopSequentialPipelineBlocks):
               Packed image latents.
           position_ids (`Tensor`):
               Position ids.
-          batch_size (`int`):
-              Effective batch size.
           prompt_embeds (`Tensor`):
               Packed encoder_hidden_states.
           position_ids (`Tensor`):

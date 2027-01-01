@@ -236,6 +236,21 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
         assert "is required and declares a default" not in cap_logger.out, cap_logger.out
 
     def test_inference_batch_consistent(self, batch_sizes=[2], batch_generator=True):
+        """A batched call runs and returns one output per prompt.
+
+        This test repeats every input of the dummy inputs that is listed in `batch_params` to build a batched call,
+        and checks that the call returns the correct number of outputs, e.g. with
+        `batch_params = frozenset(["prompt", "image"])`:
+            pipe(prompt=p, image=i)    ->    pipe(prompt=[p, p], image=[i, i])    returns 2 outputs
+        Some inputs take a list of values for one prompt, e.g. the reference images of an editing pipeline. Their
+        `InputParam` is declared with `condition_multiple=True`, and they are repeated as a list of lists:
+            pipe(prompt=p, image=i)    ->    pipe(prompt=[p, p], image=[[i], [i]])
+
+        Set `batch_params` on the test class to the inputs that can be passed one per prompt: `prompt`, and any
+        other condition (`negative_prompt`, `image`, `mask_image`, ...) that accepts a list with one entry per
+        prompt. Leave an input out when the pipeline does not accept one value per prompt for it. A pipeline that
+        takes one prompt per call has an empty `batch_params`, and should skip this test.
+        """
         pipe = self.get_pipeline().to(torch_device)
 
         inputs = self.get_dummy_inputs()
@@ -255,6 +270,10 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
                     continue
 
                 value = inputs[name]
+                # an input that takes a list of values per prompt (`condition_multiple`) is batched as a list of lists
+                declared = {param.name: param for param in pipe.blocks.inputs}.get(name)
+                if declared is not None and declared.condition_multiple and not isinstance(value, list):
+                    value = [value]
                 batched_input[name] = batch_size * [value]
 
             if batch_generator and "generator" in inputs:
@@ -275,6 +294,16 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
         batch_size=2,
         expected_max_diff=1e-4,
     ):
+        """The first output of a batched call is the same as the output of the single call.
+
+        The batch is built like in `test_inference_batch_consistent`, from the inputs listed in `batch_params`:
+            pipe(prompt=p, image=i)              returns 1 output
+            pipe(prompt=[p, p], image=[i, i])    returns 2 outputs, the first one equal to the output above
+        Every row of the batch gets its own generator, and the first row uses the seed of the single call.
+
+        Every prompt gets the same values, so this does not check that each prompt is paired with its own value. See
+        `test_condition_batch_mapping` for that.
+        """
         pipe = self.get_pipeline().to(torch_device)
         inputs = self.get_dummy_inputs()
 
@@ -293,6 +322,10 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
                 continue
 
             value = inputs[name]
+            # an input that takes a list of values per prompt (`condition_multiple`) is batched as a list of lists
+            declared = {param.name: param for param in pipe.blocks.inputs}.get(name)
+            if declared is not None and declared.condition_multiple and not isinstance(value, list):
+                value = [value]
             batched_inputs[name] = batch_size * [value]
 
         if "generator" in inputs:
@@ -409,11 +442,233 @@ class ModularPipelineTesterMixin(BaseModularPipelineOutputMixin):
 
                 for key in inputs.keys():
                     if key in self.batch_params:
-                        inputs[key] = batch_size * [inputs[key]]
+                        value = inputs[key]
+                        # an input that takes a list of values per prompt (`condition_multiple`) is batched as a list of lists
+                        declared = {param.name: param for param in pipe.blocks.inputs}.get(key)
+                        if declared is not None and declared.condition_multiple and not isinstance(value, list):
+                            value = [value]
+                        inputs[key] = batch_size * [value]
 
                 images = pipe(**inputs, num_images_per_prompt=num_images_per_prompt, output=self.output_name)
 
                 assert images.shape[0] == batch_size * num_images_per_prompt
+
+    def test_condition_batch_mapping(self, expected_max_diff=1e-4, num_per_prompts=[1, 2]):
+        """Every prompt of a batch is paired with the correct value of a declared condition, also with several images
+        per prompt (e.g. `num_images_per_prompt`/`num_videos_per_prompt`).
+
+        `test_inference_batch_single_identical` gives every prompt the same value, so it passes even when the values
+        go to the wrong prompts. This test uses 2 different prompts and 2 different values to catch mistakes such as:
+            - with `num_images_per_prompt=2`, the prompts are repeated as [p0, p0, p1, p1] but the values as
+              [i0, i1, i0, i1]
+
+        The test runs on every input of the dummy inputs that declares a `condition_type` other than text and is
+        listed in `batch_params` (see `test_inference_batch_consistent`), e.g. the `image` of an image-to-image
+        pipeline. With 2 prompts p0 and p1, and 2 images i0 and i1, the call that is tested is:
+            pipe(prompt=[p0, p1], image=[i0, i1])
+        Its first output should be made from (p0, i0) and its second output from (p1, i1).
+
+        To check that, the test makes 4 more calls with the same generator, so that an output always gets the same
+        noise as the output at the same position of the tested call. Two calls give the expected outputs:
+            pipe(prompt=[p0, p0], image=[i0, i0])    its first output is made from (p0, i0)
+            pipe(prompt=[p1, p1], image=[i1, i1])    its second output is made from (p1, i1)
+        The first output of the tested call must be equal to the first output of the first one, and its second
+        output to the second output of the second one.
+
+        The test also checks that the outputs of the tested call are different from the outputs of these two calls:
+            pipe(prompt=[p0, p1], image=[i1, i0])    the images are swapped
+            pipe(prompt=[p1, p0], image=[i0, i1])    the prompts are swapped
+
+        For an input declared with `condition_multiple=True`, e.g. the reference images of an editing pipeline, i0
+        and i1 are lists: `image=[[i0], [i1]]`.
+
+        i0 and i1 are the dummy value of the input from `get_dummy_inputs(seed=0)` and `get_dummy_inputs(seed=1)`,
+        so the dummy inputs must build it from the seed. p0 is the dummy prompt and p1 is a fixed second prompt.
+
+        The whole check is repeated for every value of `num_per_prompts`, passed as `num_images_per_prompt` or
+        `num_videos_per_prompt`, whichever the pipeline has.
+        """
+        pipe = self.get_pipeline().to(torch_device)
+        if "prompt" not in self.batch_params:
+            pytest.skip("The pipeline takes one prompt per call.")
+
+        # The conditions to test, e.g. ["image"]: the inputs of the dummy inputs that declare a `condition_type` other
+        # than text and can be passed one per prompt.
+        dummy_inputs = self.get_dummy_inputs()
+        conditions = [
+            param.name
+            for param in pipe.blocks.inputs
+            if param.condition_type not in (None, "text")
+            and dummy_inputs.get(param.name) is not None
+            and param.name in self.batch_params
+        ]
+        if not conditions:
+            pytest.skip("The dummy inputs have no input in `batch_params` that declares a `condition_type`.")
+
+        # The 2 prompts: p0 is the dummy prompt, p1 is a different one.
+        num_prompts = 2
+        prompts = [dummy_inputs["prompt"], "A photo of a red car parked on a street"]
+
+        # The name of the input for N outputs per prompt. Without one, only N=1 is tested.
+        if "num_images_per_prompt" in pipe.blocks.input_names:
+            num_per_prompt_name = "num_images_per_prompt"
+        elif "num_videos_per_prompt" in pipe.blocks.input_names:
+            num_per_prompt_name = "num_videos_per_prompt"
+        else:
+            num_per_prompt_name = None
+            num_per_prompts = [1]
+
+        for name in conditions:
+            # The 2 items, one for each prompt: the dummy value of the input for seed 0 and for seed 1. One item is
+            # what one prompt gets, so it depends on the declaration of the input, e.g.
+            #   InputParam("image", condition_type="image")                             items = [i0, i1]
+            #   InputParam("image", condition_type="image", condition_multiple=True)    items = [[i0], [i1]]
+            declared = {param.name: param for param in pipe.blocks.inputs}[name]
+            items = []
+            for seed in (0, 1):
+                value = self.get_dummy_inputs(seed=seed)[name]
+                if declared.condition_multiple and not isinstance(value, list):
+                    value = [value]
+                items.append(value)
+
+            for num_per_prompt in num_per_prompts:
+                # The 5 calls of the docstring. Each call is written as the (prompt, item) of its 2 prompts, e.g.
+                # [(0, 0), (1, 1)] is pipe(prompt=[p0, p1], image=[i0, i1]).
+                outputs = []
+                for pairs in (
+                    [(0, 0), (1, 1)],  # the tested call
+                    [(0, 0), (0, 0)],  # expected first output
+                    [(1, 1), (1, 1)],  # expected second output
+                    [(0, 1), (1, 0)],  # the items are swapped
+                    [(1, 0), (0, 1)],  # the prompts are swapped
+                ):
+                    inputs = self.get_dummy_inputs()
+                    # the same seed for every call, so that an output gets the same noise in all of them
+                    inputs["generator"] = self.get_generator(0)
+                    # any other batched input (e.g. `negative_prompt`) is repeated for the 2 prompts
+                    for key in self.batch_params:
+                        if key in inputs and key not in conditions:
+                            inputs[key] = num_prompts * [inputs[key]]
+                    inputs["prompt"] = [prompts[prompt_idx] for prompt_idx, _ in pairs]
+                    inputs[name] = [items[item_idx] for _, item_idx in pairs]
+                    if num_per_prompt > 1:
+                        inputs[num_per_prompt_name] = num_per_prompt
+                    outputs.append(pipe(**inputs, output=self.output_name))
+                tested, expected, other_item, other_prompt = outputs[0], outputs[1:3], outputs[3], outputs[4]
+
+                assert tested.shape[0] == num_prompts * num_per_prompt
+                for prompt_idx in range(num_prompts):
+                    # the outputs of this prompt, e.g. with N=2: outputs 0-1 for p0 and outputs 2-3 for p1
+                    rows = slice(prompt_idx * num_per_prompt, (prompt_idx + 1) * num_per_prompt)
+                    case = f"`{name}`, prompt {prompt_idx}, {num_per_prompt} output(s) per prompt"
+
+                    # equal to the call where every prompt is this prompt with its own item
+                    diff = torch.abs(tested[rows] - expected[prompt_idx][rows]).max()
+                    assert diff < expected_max_diff, (
+                        f"{case}: the output is not made from the prompt and its own item (max diff {diff})."
+                    )
+                    # different from the calls with the other item or the other prompt
+                    assert torch.abs(tested[rows] - other_item[rows]).max() > expected_max_diff, (
+                        f"{case}: the two items give the same output, so the mapping cannot be checked. "
+                        "`get_dummy_inputs(seed=0)` and `get_dummy_inputs(seed=1)` should return different values."
+                    )
+                    assert torch.abs(tested[rows] - other_prompt[rows]).max() > expected_max_diff, (
+                        f"{case}: the two prompts give the same output, so the mapping cannot be checked."
+                    )
+
+    def test_condition_batch_forms(self):
+        """A declared condition is accepted in every supported form, and rejected with a `ValueError` in any other.
+
+        The test runs on every input of the dummy inputs that declares a `condition_type` other than text, e.g. the
+        `image` of an image-to-image pipeline. It calls the pipeline with 1 prompt and with 2 prompts, and passes the
+        condition in different forms. With two images a and b:
+
+            1 prompt          input takes one image per prompt     input takes a list of images per prompt
+                                                                    (declared with `condition_multiple=True`)
+            a                 1 output                              1 output
+            [a]               1 output                              1 output
+            [a, b]            error: 2 images for 1 prompt          1 output, made from both images
+            [[a], [b]]        error: not a list of images           error: 2 lists for 1 prompt
+
+            2 prompts
+            a                 2 outputs, a is used for both         2 outputs, a is used for both
+            [a, b]            2 outputs, one image per prompt (*)   2 outputs, both images are used for both
+            [a, b, a]         error: 3 images for 2 prompts         2 outputs, the 3 images are used for both
+            [[a], [b]]        error: not a list of images           2 outputs, one list per prompt (*)
+            [[a], [b], [a]]   error: not a list of images           error: 3 lists for 2 prompts
+
+        (see `cases` below for the full list).
+
+        (*) A pipeline can refuse one value per prompt for a condition, e.g. an editing pipeline that only takes one
+        list of reference images for all prompts. Leave the input out of `batch_params` in that case: these forms
+        must then raise a `ValueError` too.
+
+        A call that is accepted must return one output per prompt; this test does not check which image is used for
+        which prompt, see `test_condition_batch_mapping` for that.
+        """
+        pipe = self.get_pipeline().to(torch_device)
+        if "prompt" not in self.batch_params:
+            pytest.skip("The pipeline takes one prompt per call.")
+
+        # The conditions to test, e.g. ["image"]: the inputs of the dummy inputs that declare a `condition_type` other
+        # than text.
+        dummy_inputs = self.get_dummy_inputs()
+        conditions = [
+            param.name
+            for param in pipe.blocks.inputs
+            if param.condition_type not in (None, "text") and dummy_inputs.get(param.name) is not None
+        ]
+        if not conditions:
+            pytest.skip("The dummy inputs have no input that declares a `condition_type`.")
+
+        for name in conditions:
+            declared = {param.name: param for param in pipe.blocks.inputs}[name]
+            # a and b: two single values (e.g. two images), the dummy value of the input for seed 0 and for seed 1
+            a, b = [self.get_dummy_inputs(seed=seed)[name] for seed in (0, 1)]
+            a = a[0] if isinstance(a, list) else a
+            b = b[0] if isinstance(b, list) else b
+
+            # The forms that pass one value per prompt return 2 outputs when the input is listed in `batch_params`,
+            # and must raise otherwise.
+            per_prompt = 2 if name in self.batch_params else None
+
+            # Each case is (number of prompts, value, expected, expected with `condition_multiple`), where expected is
+            # the number of outputs, or None when the call must raise a `ValueError`.
+            cases = [
+                # one prompt
+                (1, a, 1, 1),
+                (1, [a], 1, 1),
+                (1, [a, b], None, 1),  # 2 items for 1 prompt / one list of 2
+                (1, [[a, b]], None, 1),
+                (1, [[a], [b]], None, None),  # 2 lists for 1 prompt
+                # two prompts
+                (2, a, 2, 2),  # shared
+                (2, [a], 2, 2),  # shared
+                (2, [a, b], per_prompt, 2),  # one per prompt / one list of 2 shared by both prompts
+                (2, [a, b, a], None, 2),  # 3 items for 2 prompts / one list of 3 shared by both prompts
+                (2, [[a, b]], None, 2),  # one list shared by both prompts
+                (2, [[a], [b]], None, per_prompt),  # one list per prompt
+                (2, [[a, b], [b, a]], None, per_prompt),  # one list per prompt
+                (2, [[a], [b], [a]], None, None),  # 3 lists for 2 prompts
+            ]
+            for case_idx, (num_prompts, value, num_outputs, num_outputs_multiple) in enumerate(cases):
+                expected = num_outputs_multiple if declared.condition_multiple else num_outputs
+                inputs = self.get_dummy_inputs()
+                # with 2 prompts, the prompt and any other batched input (e.g. `negative_prompt`) are repeated
+                if num_prompts > 1:
+                    for key in self.batch_params:
+                        if key in inputs and key not in conditions:
+                            inputs[key] = num_prompts * [inputs[key]]
+                inputs[name] = value
+
+                case = f"`{name}`, case {case_idx} ({num_prompts} prompt(s))"
+                if expected is None:
+                    with pytest.raises(ValueError):
+                        pipe(**inputs, output=self.output_name)
+                        pytest.fail(f"{case}: the call should raise a `ValueError`.")
+                else:
+                    output = pipe(**inputs, output=self.output_name)
+                    assert output.shape[0] == expected, f"{case}: got {output.shape[0]} outputs, expected {expected}."
 
     def test_latents_output_in_canonical_form(self):
         # The denoise group must hand latents back in the family's one canonical form, so any block (a decoder, a

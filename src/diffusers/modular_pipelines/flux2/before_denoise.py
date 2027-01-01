@@ -19,10 +19,10 @@ import torch
 
 from ...models import Flux2Transformer2DModel
 from ...schedulers import FlowMatchEulerDiscreteScheduler
-from ...utils import logging
+from ...utils import deprecate, logging
 from ...utils.torch_utils import randn_tensor
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam
+from ..modular_pipeline_utils import ComponentSpec, InputParam, OutputParam, repeat_tensor_to_batch_size
 from .modular_pipeline import Flux2ModularPipeline
 
 
@@ -465,7 +465,7 @@ class Flux2PrepareImageLatentsStep(ModularPipelineBlocks):
     @property
     def inputs(self) -> list[InputParam]:
         return [
-            InputParam("image_latents", type_hint=list[torch.Tensor]),
+            InputParam("image_latents", type_hint=list[list[torch.Tensor]]),
             InputParam("batch_size", required=True, type_hint=int),
             InputParam("num_images_per_prompt", default=1, type_hint=int),
         ]
@@ -538,21 +538,49 @@ class Flux2PrepareImageLatentsStep(ModularPipelineBlocks):
             return components, state
 
         device = components._execution_device
-        batch_size = block_state.batch_size * block_state.num_images_per_prompt
 
-        image_latent_ids = self._prepare_image_ids(image_latents)
+        # `image_latents` has one list of latents per item: 1 item (shared by all prompts) or
+        # `batch_size` items (one per prompt). A flat list of tensors is the deprecated form: it is read as one item.
+        if all(isinstance(latent, torch.Tensor) for latent in image_latents):
+            deprecate(
+                "flat list of image_latents",
+                "1.0.0",
+                "Passing `image_latents` as a flat list of tensors is deprecated and will be removed in version "
+                "1.0.0. Pass a list of lists instead, with one list of latents per prompt, e.g. `[image_latents]` "
+                "for a list shared by all prompts.",
+                standard_warn=False,
+            )
+            image_latents = [image_latents]
 
-        packed_latents = []
-        for latent in image_latents:
-            packed = self._pack_latents(latent)
-            packed = packed.squeeze(0)
-            packed_latents.append(packed)
+        # pack each item into one sequence
+        item_latents, item_latent_ids = [], []
+        for item in image_latents:
+            item_latent_ids.append(self._prepare_image_ids(item))
+            item_latents.append(torch.cat([self._pack_latents(latent).squeeze(0) for latent in item], dim=0))
 
-        image_latents = torch.cat(packed_latents, dim=0)
-        image_latents = image_latents.unsqueeze(0)
+        # pipeline-specific check: the items go into one batch, so they need the same sequence length
+        if len({latents.shape[0] for latents in item_latents}) > 1:
+            raise ValueError(
+                "The reference images of every prompt must give the same number of tokens to be batched together, "
+                f"but got {[latents.shape[0] for latents in item_latents]}. Use the same number of reference images "
+                "with the same sizes for every prompt, or call the pipeline once per prompt."
+            )
+        image_latents = torch.stack(item_latents, dim=0)
+        image_latent_ids = torch.cat(item_latent_ids, dim=0)
 
-        image_latents = image_latents.repeat(batch_size, 1, 1)
-        image_latent_ids = image_latent_ids.repeat(batch_size, 1, 1)
+        # 1 item is shared by all prompts, otherwise there is one item per prompt
+        image_latents = repeat_tensor_to_batch_size(
+            input_name="image_latents",
+            input_tensor=image_latents,
+            num_images_per_prompt=block_state.num_images_per_prompt,
+            batch_size=block_state.batch_size,
+        )
+        image_latent_ids = repeat_tensor_to_batch_size(
+            input_name="image_latent_ids",
+            input_tensor=image_latent_ids,
+            num_images_per_prompt=block_state.num_images_per_prompt,
+            batch_size=block_state.batch_size,
+        )
         image_latent_ids = image_latent_ids.to(device)
 
         block_state.image_latents = image_latents

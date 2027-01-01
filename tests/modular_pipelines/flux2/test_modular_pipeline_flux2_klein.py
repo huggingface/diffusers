@@ -141,9 +141,11 @@ class Flux2KleinImageConditionedModularPipelineTesterConfig(BaseModularPipelineT
 class TestFlux2KleinImageConditionedModularPipelineFast(
     Flux2KleinImageConditionedModularPipelineTesterConfig, ModularPipelineTesterMixin
 ):
-    @pytest.mark.skip(reason="batched inference is currently not supported")
-    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=0.0001):
-        return
+    @pytest.mark.skip(
+        reason="the dummy inputs cut the prompt to 8 tokens, so the output does not depend on the prompt"
+    )
+    def test_condition_batch_mapping(self):
+        pass
 
 
 class TestFlux2KleinImageConditionedModularPipelineLoading(

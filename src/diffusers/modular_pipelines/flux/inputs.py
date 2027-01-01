@@ -18,10 +18,10 @@ import torch
 from ...pipelines import FluxPipeline
 from ...utils import logging
 from ..modular_pipeline import ModularPipelineBlocks, PipelineState
-from ..modular_pipeline_utils import InputParam, OutputParam
+from ..modular_pipeline_utils import InputParam, OutputParam, repeat_tensor_to_batch_size
 
 # TODO: consider making these common utilities for modular if they are not pipeline-specific.
-from ..qwenimage.inputs import calculate_dimension_from_latents, repeat_tensor_to_batch_size
+from ..qwenimage.inputs import calculate_dimension_from_latents
 from .modular_pipeline import FluxModularPipeline
 
 
