@@ -133,6 +133,8 @@ class EDMDPMSolverMultistepScheduler(SchedulerMixin, ConfigMixin):
             sigmas = self._compute_karras_sigmas(ramp)
         elif sigma_schedule == "exponential":
             sigmas = self._compute_exponential_sigmas(ramp)
+        else:
+            raise ValueError(f"`sigma_schedule` must be 'karras' or 'exponential', but got {sigma_schedule!r}.")
 
         self.timesteps = self.precondition_noise(sigmas)
 
