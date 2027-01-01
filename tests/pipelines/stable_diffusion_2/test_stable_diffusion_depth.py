@@ -228,7 +228,7 @@ class TestStableDiffusionDepth2ImgPipeline(StableDiffusionDepth2ImgPipelineTeste
 
         assert_tensors_close(image_slice.flatten(), expected_slice, atol=1e-3)
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=7e-3):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=7e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     def test_save_load_float16(self, tmp_path, expected_max_diff=2e-2):

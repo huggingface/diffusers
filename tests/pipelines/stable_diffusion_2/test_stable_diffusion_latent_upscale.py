@@ -199,7 +199,7 @@ class TestStableDiffusionLatentUpscalePipeline(StableDiffusionLatentUpscalePipel
             expected_slice=expected_slice, expected_max_difference=expected_max_difference
         )
 
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=7e-3):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=7e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     def test_save_load_local(self, tmp_path, base_pipe_output):

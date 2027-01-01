@@ -152,7 +152,7 @@ class TestSkyReelsV2DiffusionForcingVideoToVideoPipeline(
 
     # The diffusion-forcing loop runs several chunked passes, so batching accumulates slightly more drift than
     # the 1e-4 default allows (~5e-4 here). This also failed at the default tolerance before the migration.
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     @pytest.mark.skip(

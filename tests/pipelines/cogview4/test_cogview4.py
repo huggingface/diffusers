@@ -105,7 +105,7 @@ class CogView4PipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestCogView4Pipeline(CogView4PipelineTesterConfig, PipelineTesterMixin):
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-3):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
 

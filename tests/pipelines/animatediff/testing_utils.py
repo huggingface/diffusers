@@ -80,7 +80,9 @@ class MotionPipelineTesterMixin(PipelineTesterMixin):
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-4):
         # A batch of 3 makes the longest prompt in the batch 100 * "very long", which the tiny text encoder here
         # truncates differently per element; 2 keeps the comparison meaningful while still exercising batching.
-        super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+        super().test_inference_batch_single_identical(
+            batch_size=batch_size, expected_max_diff=expected_max_diff, num_copies_arg=None
+        )
 
     def test_prompt_embeds(self):
         pipe = self.get_pipeline().to(torch_device)

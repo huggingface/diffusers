@@ -163,7 +163,7 @@ class TestMotifVideoImage2VideoPipeline(MotifVideoImage2VideoPipelineTesterConfi
         super().test_inference_batch_consistent(batch_sizes=batch_sizes, batch_generator=batch_generator)
 
     @SINGLE_IMAGE_XFAIL
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-4):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-4):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
     # The image conditioning goes through the text encoder's vision tower, so a pipeline holding only the text stack

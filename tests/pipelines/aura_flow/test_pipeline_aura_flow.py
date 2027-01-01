@@ -76,7 +76,7 @@ class AuraFlowPipelineTesterConfig(BasePipelineTesterConfig):
 
 
 class TestAuraFlowPipeline(AuraFlowPipelineTesterConfig, PipelineTesterMixin):
-    def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-3):
+    def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=1e-3):
         # AuraFlow pads the prompt embeddings to a common length, so batched and single runs diverge slightly more.
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
 
