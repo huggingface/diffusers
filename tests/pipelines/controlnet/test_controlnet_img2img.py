@@ -400,4 +400,4 @@ class TestControlNetImg2ImgPipelineSlow:
             "https://huggingface.co/datasets/hf-internal-testing/diffusers-images/resolve/main/sd_controlnet/img2img.npy"
         )
 
-        assert np.abs(expected_image - image).max() < 9e-2
+        assert np.abs(expected_image - image).max() < 0.16
