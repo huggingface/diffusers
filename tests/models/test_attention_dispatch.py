@@ -15,6 +15,7 @@
 
 import contextlib
 import os
+import threading
 import types
 
 import pytest
@@ -28,6 +29,7 @@ from diffusers.models._modeling_parallel import ContextParallelConfig, ParallelC
 from diffusers.models.attention_dispatch import (
     _HUB_KERNELS_REGISTRY,
     AttentionBackendName,
+    TemplatedRingAttention,
     _AttentionBackendRegistry,
     dispatch_attention_fn,
 )
@@ -194,6 +196,156 @@ class TestContextParallelAttentionBackward:
                 f"{attention_backend} {cp_type} gradient `{name}` rel_err={rel:.3e} "
                 f"exceeds tol={GRAD_RTOL:.1e}: {rel_errs}"
             )
+
+
+@is_attention
+@is_context_parallel
+class TestTemplatedRingAttentionBackward:
+    """CPU unit tests for `TemplatedRingAttention` forward/backward across arbitrary ring degrees.
+
+    Stubs only the `funcol` collectives (`all_gather_tensor` and `permute_tensor`) across in-process
+    threads so ring degrees >= 3 can be verified deterministically without multi-GPU hardware.
+    """
+
+    @pytest.mark.parametrize("ring_degree", [2, 3, 4, 8])
+    def test_ring_attention_backward_matches_reference(self, monkeypatch, ring_degree):
+        if not torch.distributed.is_available():
+            pytest.skip("torch.distributed is not available.")
+
+        def forward_op(
+            ctx,
+            query,
+            key,
+            value,
+            attn_mask,
+            dropout_p,
+            is_causal,
+            scale,
+            enable_gqa,
+            return_lse,
+            _save_ctx=True,
+            _parallel_config=None,
+        ):
+            scores = torch.einsum("bqhd,bkhd->bhqk", query, key) * scale
+            lse = torch.logsumexp(scores, dim=-1)
+            out = torch.einsum("bhqk,bkhd->bqhd", torch.softmax(scores, dim=-1), value)
+            if _save_ctx:
+                ctx.save_for_backward(query, key, value)
+            return out, lse.transpose(1, 2)
+
+        def backward_op(ctx, grad_out, query, key, value, out, lse):
+            scale = query.shape[-1] ** -0.5
+            scores = torch.einsum("bqhd,bkhd->bhqk", query, key) * scale
+            probs = torch.exp(scores - lse.transpose(1, 2).unsqueeze(-1))
+            grad_out = grad_out.to(probs.dtype)
+            grad_v = torch.einsum("bhqk,bqhd->bkhd", probs, grad_out)
+            grad_p = torch.einsum("bqhd,bkhd->bhqk", grad_out, value)
+            delta = (grad_out * out).sum(-1).transpose(1, 2).unsqueeze(-1)
+            grad_scores = probs * (grad_p - delta)
+            grad_q = torch.einsum("bhqk,bkhd->bqhd", grad_scores, key) * scale
+            grad_k = torch.einsum("bhqk,bqhd->bkhd", grad_scores, query) * scale
+            return grad_q, grad_k, grad_v
+
+        barrier = threading.Barrier(ring_degree)
+        # Serialize compute between ranks so CPU BLAS thread pools do not contend across simulated ranks.
+        compute_lock = threading.Lock()
+        slots = [None] * ring_degree
+
+        def sync():
+            compute_lock.release()
+            try:
+                barrier.wait(timeout=10)
+            finally:
+                compute_lock.acquire()
+
+        def fake_all_gather(tensor, gather_dim, group):
+            slots[group] = tensor.detach().clone()
+            sync()
+            gathered = torch.cat(slots, dim=gather_dim)
+            sync()
+            return gathered
+
+        def fake_permute(tensor, src_dst, group):
+            # Matches `funcol.permute_tensor`: `src_dst[src] == dst` means rank `src` sends to `dst`.
+            assert len(src_dst) == ring_degree and sorted(src_dst) == list(range(ring_degree))
+            slots[src_dst[group]] = tensor.detach().clone()
+            sync()
+            received = slots[group]
+            sync()
+            return received
+
+        monkeypatch.setattr(attention_dispatch.funcol, "all_gather_tensor", fake_all_gather)
+        monkeypatch.setattr(attention_dispatch.funcol, "permute_tensor", fake_permute)
+
+        torch.manual_seed(0)
+        batch_size, seq_len, num_heads, head_dim = 1, 8 * ring_degree, 2, 16
+        query, key, value = (
+            torch.randn(batch_size, seq_len, num_heads, head_dim, dtype=torch.float64) for _ in range(3)
+        )
+        grad_out = torch.randn(batch_size, seq_len, num_heads, head_dim, dtype=torch.float64)
+
+        q_ref, k_ref, v_ref = (t.clone().requires_grad_(True) for t in (query, key, value))
+        ref_out = F.scaled_dot_product_attention(
+            q_ref.transpose(1, 2), k_ref.transpose(1, 2), v_ref.transpose(1, 2)
+        ).transpose(1, 2)
+        ref_dq, ref_dk, ref_dv = torch.autograd.grad(ref_out, (q_ref, k_ref, v_ref), grad_out)
+
+        rank_results = [None] * ring_degree
+        errors = []
+
+        def worker(rank):
+            with compute_lock:
+                try:
+                    cp_config = ContextParallelConfig(ring_degree=ring_degree, convert_to_fp32=True)
+                    cp_config._ring_mesh = types.SimpleNamespace(get_group=lambda r=rank: r)
+                    cp_config._ring_local_rank = rank
+                    parallel_config = ParallelConfig(context_parallel_config=cp_config)
+
+                    shard = slice(rank * seq_len // ring_degree, (rank + 1) * seq_len // ring_degree)
+                    q_local, k_local, v_local = (t[:, shard].clone().requires_grad_(True) for t in (query, key, value))
+                    out = TemplatedRingAttention.apply(
+                        q_local,
+                        k_local,
+                        v_local,
+                        None,
+                        0.0,
+                        False,
+                        head_dim**-0.5,
+                        False,
+                        False,
+                        forward_op,
+                        backward_op,
+                        parallel_config,
+                    )
+                    out.backward(grad_out[:, shard])
+                    rank_results[rank] = (
+                        out.detach(),
+                        q_local.grad.detach(),
+                        k_local.grad.detach(),
+                        v_local.grad.detach(),
+                    )
+                except Exception as exc:
+                    errors.append(exc)
+                    barrier.abort()
+
+        threads = [threading.Thread(target=worker, args=(rank,)) for rank in range(ring_degree)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        for err in errors:
+            if not isinstance(err, threading.BrokenBarrierError):
+                raise err
+        if errors:
+            raise errors[0]
+
+        for rank, (out, dq, dk, dv) in enumerate(rank_results):
+            shard = slice(rank * seq_len // ring_degree, (rank + 1) * seq_len // ring_degree)
+            torch.testing.assert_close(out, ref_out[:, shard].detach(), atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(dq, ref_dq[:, shard], atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(dk, ref_dk[:, shard], atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(dv, ref_dv[:, shard], atol=1e-5, rtol=1e-5)
 
 
 @is_attention
