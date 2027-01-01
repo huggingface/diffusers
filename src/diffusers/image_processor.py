@@ -1343,8 +1343,20 @@ class IPAdapterMaskProcessor(VaeImageProcessor):
         o_h = mask.shape[1]
         o_w = mask.shape[2]
         ratio = o_w / o_h
-        mask_h = int(math.sqrt(num_queries / ratio))
-        mask_h = int(mask_h) + int((num_queries % int(mask_h)) != 0)
+        ideal_h = math.sqrt(num_queries / ratio)
+        floor_h = max(1, int(ideal_h))
+        ceil_h = max(1, math.ceil(ideal_h))
+        if num_queries % ceil_h == 0 and num_queries % floor_h == 0:
+            mask_h = min(
+                (floor_h, ceil_h),
+                key=lambda h: abs(((num_queries // h) / h) - ratio),
+            )
+        elif num_queries % ceil_h == 0:
+            mask_h = ceil_h
+        elif num_queries % floor_h == 0:
+            mask_h = floor_h
+        else:
+            mask_h = floor_h + 1
         mask_w = num_queries // mask_h
 
         mask_downsample = F.interpolate(mask.unsqueeze(0), size=(mask_h, mask_w), mode="bicubic").squeeze(0)
