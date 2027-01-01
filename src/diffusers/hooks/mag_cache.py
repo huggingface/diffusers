@@ -171,9 +171,11 @@ class MagCacheState(BaseState):
 class MagCacheHeadHook(ModelHook):
     _is_stateful = True
 
-    def __init__(self, state_manager: StateManager, config: MagCacheConfig):
+    def __init__(self, state_manager: StateManager, config: MagCacheConfig, is_single_block: bool = False):
         self.state_manager = state_manager
         self.config = config
+        # True when the head and tail hooks share the same (only) block, so the tail is wrapped by this hook.
+        self.is_single_block = is_single_block
         self._metadata = None
 
     def initialize_hook(self, module):
@@ -270,9 +272,16 @@ class MagCacheHeadHook(ModelHook):
                 ret_list = [None] * (max_idx + 1)
                 ret_list[self._metadata.return_hidden_states_index] = output
                 ret_list[self._metadata.return_encoder_hidden_states_index] = original_encoder_hidden_states
-                return tuple(ret_list)
-            else:
-                return output
+                output = tuple(ret_list)
+
+            if self.is_single_block:
+                # The tail hook is wrapped by this head hook on the same block, so it would otherwise never run on a
+                # cache hit and the step counter would not advance. Let it advance the state (and reset it at the end
+                # of the inference loop). It does not run the block on this path and returns the block input, so keep
+                # the cached output computed above.
+                self.fn_ref.original_forward(*args, **kwargs)
+
+            return output
 
         else:
             # Compute original forward
@@ -426,7 +435,7 @@ def apply_mag_cache(module: torch.nn.Module, config: MagCacheConfig) -> None:
         name, block = remaining_blocks[0]
         logger.info(f"MagCache: Applying Head+Tail Hooks to single block '{name}'")
         _apply_mag_cache_block_hook(block, state_manager, config, is_tail=True)
-        _apply_mag_cache_head_hook(block, state_manager, config)
+        _apply_mag_cache_head_hook(block, state_manager, config, is_single_block=True)
         return
 
     head_block_name, head_block = remaining_blocks.pop(0)
@@ -442,14 +451,16 @@ def apply_mag_cache(module: torch.nn.Module, config: MagCacheConfig) -> None:
     _apply_mag_cache_block_hook(tail_block, state_manager, config, is_tail=True)
 
 
-def _apply_mag_cache_head_hook(block: torch.nn.Module, state_manager: StateManager, config: MagCacheConfig) -> None:
+def _apply_mag_cache_head_hook(
+    block: torch.nn.Module, state_manager: StateManager, config: MagCacheConfig, is_single_block: bool = False
+) -> None:
     registry = HookRegistry.check_if_exists_or_initialize(block)
 
     # Automatically remove existing hook to allow re-application (e.g. switching modes)
     if registry.get_hook(_MAG_CACHE_LEADER_BLOCK_HOOK) is not None:
         registry.remove_hook(_MAG_CACHE_LEADER_BLOCK_HOOK)
 
-    hook = MagCacheHeadHook(state_manager, config)
+    hook = MagCacheHeadHook(state_manager, config, is_single_block)
     registry.register_hook(hook, _MAG_CACHE_LEADER_BLOCK_HOOK)
 
 
