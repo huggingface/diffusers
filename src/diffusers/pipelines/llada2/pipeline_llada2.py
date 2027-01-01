@@ -554,13 +554,11 @@ class LLaDA2Pipeline(DiffusionPipeline):
                             .item()
                         ):
                             continue
-                        eos_pos = (block_x[b] == eos_token_id).nonzero(as_tuple=True)
-                        if len(eos_pos[0]) == 0:
+                        # Only EOS tokens at or after `prompt_length` are generated; padding may also use `eos_token_id`.
+                        eos_positions = (block_x[b, prompt_length:] == eos_token_id).nonzero(as_tuple=True)
+                        if len(eos_positions[0]) == 0:
                             continue
-                        eos_pos = int(eos_pos[0][0].item())
-                        # The first generated token sits at index `prompt_length`; allow EOS there.
-                        if eos_pos < prompt_length:
-                            continue
+                        eos_pos = prompt_length + int(eos_positions[0][0].item())
                         if (block_x[b, prompt_length:eos_pos] != mask_token_id).all().item():
                             finished[b] = True
 
@@ -586,7 +584,8 @@ class LLaDA2Pipeline(DiffusionPipeline):
                         break
                 else:
                     progress_bar.update(1)
-                    if not (block_x[:, -block_length:] == mask_token_id).any():
+                    # Finished rows are frozen, so only unfinished rows decide whether masks remain in the block.
+                    if not (block_x[~finished, -block_length:] == mask_token_id).any():
                         if not editing_enabled:
                             break
                         editing = True

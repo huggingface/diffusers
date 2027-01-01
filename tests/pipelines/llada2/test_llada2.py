@@ -356,12 +356,21 @@ class TestLLaDA2Regression:
         )
         assert set(observed) == set(keys)
 
-    def test_eos_at_first_generated_position_triggers_finished(self):
-        """Issue #4: EOS exactly at index `prompt_length` must mark the row finished."""
+    @pytest.mark.parametrize(
+        "input_ids,attention_mask",
+        [
+            ([[10]], None),
+            ([[10, 11, 12, 2], [20, 21, 22, 23]], [[1, 1, 1, 0], [1, 1, 1, 1]]),
+        ],
+        ids=["single", "padded_eos_batch"],
+    )
+    def test_eos_at_first_generated_position_triggers_finished(self, input_ids, attention_mask):
+        """EOS at or after `prompt_length` marks the row finished, even when padding uses the EOS id."""
         model = _PeakedModel(vocab_size=32, token=2)
         pipe = LLaDA2Pipeline(model=model, scheduler=BlockRefinementScheduler()).to("cpu")
         pipe(
-            input_ids=torch.tensor([[10]], dtype=torch.long),
+            input_ids=torch.tensor(input_ids, dtype=torch.long),
+            attention_mask=torch.tensor(attention_mask, dtype=torch.long) if attention_mask is not None else None,
             use_chat_template=False,
             gen_length=8,
             block_length=4,
@@ -375,12 +384,17 @@ class TestLLaDA2Regression:
         assert model.calls == 1
 
     def test_finished_rows_are_frozen_for_subsequent_blocks(self):
-        """Issue #5: once a row emits EOS, later blocks must not overwrite its committed tokens."""
+        """Issue #5: once a row emits EOS, later blocks must not overwrite it or keep running for its masks."""
 
         class _EosThenJunkModel(_DummyCausalLM):
             """Row 0 commits EOS in the first block, then later blocks would emit token 7. Row 1 keeps emitting token 6."""
 
+            def __init__(self, vocab_size: int):
+                super().__init__(vocab_size)
+                self.calls = 0
+
             def forward(self, input_ids, attention_mask=None, position_ids=None, **kwargs):
+                self.calls += 1
                 batch_size, seq_len = input_ids.shape
                 logits = torch.zeros((batch_size, seq_len, self.vocab_size), device=input_ids.device)
                 # First block (seq_len <= 3): row 0 emits 5 then EOS=2; row 1 emits 6.
@@ -408,6 +422,8 @@ class TestLLaDA2Regression:
         )
         # Row 0's first generated tokens must not be overwritten by later-block sampling (token 7).
         assert 7 not in out.sequences[0].tolist()[:2]
+        # Each block finishes in one step; row 0's frozen masks in block 2 must not run it to the step limit.
+        assert model.calls == 2
 
     def test_progress_bar_disable_is_preserved_after_call(self):
         """Issue #6: calling the pipeline must not mutate `_progress_bar_config`."""
