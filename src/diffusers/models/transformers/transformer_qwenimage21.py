@@ -494,14 +494,16 @@ class QwenImage21AttnProcessor:
         )
 
         if segments is None:
-            # decode: full attention over [cached prefix, target]
+            # decode (or compiled prefill with a dense block-causal mask): single attention call.
+            # Only decode steps use the configured attention backend; prefill requires masked SDPA.
+            backend = self._attention_backend if kv_cache_mode == "cached" else None
             hidden_states = dispatch_attention_fn(
                 query,
                 key,
                 value,
                 attn_mask=attention_mask,
                 dropout_p=0.0,
-                backend=self._attention_backend,
+                backend=backend,
                 parallel_config=self._parallel_config,
             )
         else:
@@ -683,37 +685,34 @@ class QwenImage21Rope(nn.Module):
     def forward(
         self, img_shapes: list[tuple[int, int, int]], image_pad_mask: torch.Tensor, device: torch.device
     ) -> torch.Tensor:
-        self.freqs = [freq.to(device) for freq in self.freqs]
+        freqs = [freq.to(device) for freq in self.freqs]
+        if not torch.compiler.is_compiling():
+            self.freqs = freqs
 
-        frame_index, height_index, width_index = [], [], []
-        image_height_index, image_width_index = [], []
-        cursor, position = 0, 0
         total_len = image_pad_mask.shape[-1]
-        is_image_token = image_pad_mask.tolist()
+        if not img_shapes:
+            frame_index = torch.arange(total_len, dtype=torch.long, device=device)
+            return torch.cat([freqs[0][frame_index], freqs[1][frame_index], freqs[2][frame_index]], dim=-1)
 
+        image_advance, image_height_index, image_width_index = [], [], []
         for _, height, width in img_shapes:
-            block_start = is_image_token.index(True, cursor)
-            text_len = block_start - cursor
-            frame_index.extend(range(position, position + text_len))
-            position += text_len
-
-            cursor = block_start + height * width
-            frame_index.extend([position] * (height * width))
-            position += max(height, width)
-
+            num_tokens = height * width
+            image_advance.extend([0] * (num_tokens - 1) + [max(height, width)])
             image_height_index.extend([h for h in range(-(height - height // 2), height // 2) for _ in range(width)])
             image_width_index.extend([w for _ in range(height) for w in range(-(width - width // 2), width // 2)])
 
-        if cursor < total_len:
-            frame_index.extend(range(position, position + total_len - cursor))
+        image_slot = (image_pad_mask.cumsum(dim=0) - 1).clamp(0, len(image_advance) - 1)
 
-        frame_index = torch.tensor(frame_index, dtype=torch.long, device=device)
-        height_index = frame_index.clone()
-        width_index = frame_index.clone()
-        height_index[image_pad_mask] = torch.tensor(image_height_index, dtype=torch.long, device=device)
-        width_index[image_pad_mask] = torch.tensor(image_width_index, dtype=torch.long, device=device)
+        image_advance = torch.tensor(image_advance, dtype=torch.long, device=device)
+        advance = torch.where(image_pad_mask, image_advance[image_slot], 1)
+        frame_index = advance.cumsum(dim=0) - advance
 
-        return torch.cat([self.freqs[0][frame_index], self.freqs[1][height_index], self.freqs[2][width_index]], dim=-1)
+        image_height_index = torch.tensor(image_height_index, dtype=torch.long, device=device)
+        image_width_index = torch.tensor(image_width_index, dtype=torch.long, device=device)
+        height_index = torch.where(image_pad_mask, image_height_index[image_slot], frame_index)
+        width_index = torch.where(image_pad_mask, image_width_index[image_slot], frame_index)
+
+        return torch.cat([freqs[0][frame_index], freqs[1][height_index], freqs[2][width_index]], dim=-1)
 
 
 class QwenImage21Transformer2DModel(
@@ -842,24 +841,25 @@ class QwenImage21Transformer2DModel(
             `tuple[torch.Tensor, torch.Tensor]`: `image_ids` `(seq_len,)` with `-1` at text positions and a unique id
             per image block, and `target_token_mask` `(seq_len,)` marking the target image's tokens.
         """
-        image_positions = image_pad_mask.nonzero(as_tuple=True)[0]
         block_lengths = [math.prod(shape) for shape in img_shapes]
-        if sum(block_lengths) != image_positions.numel():
-            raise ValueError(
-                f"img_shapes accounts for {sum(block_lengths)} image tokens but image_pad_mask marks "
-                f"{image_positions.numel()}."
-            )
+        total_image_tokens = sum(block_lengths)
+        if not torch.compiler.is_compiling():
+            marked_tokens = int(image_pad_mask.sum().item())
+            if total_image_tokens != marked_tokens:
+                raise ValueError(
+                    f"img_shapes accounts for {total_image_tokens} image tokens but image_pad_mask marks "
+                    f"{marked_tokens}."
+                )
 
-        image_ids = torch.full_like(image_pad_mask, -1, dtype=torch.long)
         # Neuron cannot lower a tensor-repeats repeat_interleave, so build the ids from the Python block lengths.
         block_ids = torch.tensor(
             [block for block, length in enumerate(block_lengths) for _ in range(length)],
+            dtype=torch.long,
             device=image_pad_mask.device,
         )
-        image_ids[image_positions] = block_ids
-
-        target_token_mask = torch.zeros_like(image_pad_mask)
-        target_token_mask[image_positions[-block_lengths[-1] :]] = True
+        image_slot = (image_pad_mask.cumsum(dim=0) - 1).clamp(0, total_image_tokens - 1)
+        image_ids = torch.where(image_pad_mask, block_ids[image_slot], -1)
+        target_token_mask = image_ids == (len(block_lengths) - 1)
         return image_ids, target_token_mask
 
     @apply_lora_scale("attention_kwargs")
@@ -927,19 +927,26 @@ class QwenImage21Transformer2DModel(
 
         # Each vision-language image slot stands for 2x2 latent tokens, so expand those positions four-fold and drop
         # the actual latents into them. Samples share a layout, hence the single row.
+        total_image_tokens = sum(math.prod(shape) for shape in img_shapes[0])
+        total_seq_len = img_mask.shape[1] + (_IMG_TOKENS_PER_SLOT - 1) * (total_image_tokens // _IMG_TOKENS_PER_SLOT)
         repeats = torch.where(img_mask, _IMG_TOKENS_PER_SLOT, 1)[0]
-        image_pad_mask = torch.repeat_interleave(img_mask[0], repeats)
+        image_pad_mask = torch.repeat_interleave(img_mask[0], repeats, output_size=total_seq_len)
 
         target_tokens = math.prod(img_shapes[0][-1])
         joint_hidden_states = torch.cat(
             [
                 encoder_hidden_states,
-                encoder_hidden_states.new_zeros(batch_size, target_tokens // 4, encoder_hidden_states.shape[2]),
+                encoder_hidden_states.new_zeros(
+                    batch_size, target_tokens // _IMG_TOKENS_PER_SLOT, encoder_hidden_states.shape[2]
+                ),
             ],
             dim=1,
         )
-        joint_hidden_states = joint_hidden_states.repeat_interleave(repeats, dim=1)
-        joint_hidden_states[:, image_pad_mask] = hidden_states
+        joint_hidden_states = joint_hidden_states.repeat_interleave(repeats, dim=1, output_size=total_seq_len)
+        image_slot = (image_pad_mask.cumsum(dim=0) - 1).clamp(0, total_image_tokens - 1)
+        joint_hidden_states = torch.where(
+            image_pad_mask.view(1, -1, 1), hidden_states[:, image_slot], joint_hidden_states
+        )
 
         rotary_emb = self.pos_embed(img_shapes[0], image_pad_mask, device=hidden_states.device)
         image_ids, target_token_mask = self.build_token_metadata(image_pad_mask, img_shapes[0])
@@ -960,14 +967,23 @@ class QwenImage21Transformer2DModel(
         # so the mask cannot be sliced off as a prefix.
         joint_key_valid = None
         if encoder_hidden_states_mask is not None:
-            joint_key_valid = torch.ones(
-                batch_size, image_pad_mask.shape[0], dtype=torch.bool, device=hidden_states.device
+            vlm_key_valid = torch.cat(
+                [
+                    encoder_hidden_states_mask.bool(),
+                    torch.ones(
+                        batch_size,
+                        target_tokens // _IMG_TOKENS_PER_SLOT,
+                        dtype=torch.bool,
+                        device=hidden_states.device,
+                    ),
+                ],
+                dim=1,
             )
-            text_positions = (~image_pad_mask).nonzero(as_tuple=True)[0]
-            vlm_text_positions = ~img_mask[0][: encoder_hidden_states_mask.shape[1]]
-            joint_key_valid[:, text_positions] = encoder_hidden_states_mask.bool()[:, vlm_text_positions]
+            joint_key_valid = (
+                vlm_key_valid.repeat_interleave(repeats, dim=1, output_size=total_seq_len) | image_pad_mask
+            )
 
-        prefix_len = int((~target_token_mask).sum())
+        prefix_len = total_seq_len - target_tokens
 
         if kv_cache_mode == "cached":
             # decode: only the target image's queries are recomputed. The block-causal mask degenerates to full
@@ -985,14 +1001,22 @@ class QwenImage21Transformer2DModel(
             # so neither path pays for building the other's metadata.
             processors = [block.attn.processor for block in self.transformer_blocks]
             needs_block_mask = any(isinstance(processor, QwenImage21FlexAttnProcessor) for processor in processors)
-            attention_mask = (
-                build_qwenimage21_block_causal_mask(image_ids, joint_key_valid, batch_size, hidden_states.device)
-                if needs_block_mask
-                else None
-            )
+            all_flex = all(isinstance(processor, QwenImage21FlexAttnProcessor) for processor in processors)
+            if needs_block_mask:
+                attention_mask = build_qwenimage21_block_causal_mask(
+                    image_ids, joint_key_valid, batch_size, hidden_states.device
+                )
+            elif torch.compiler.is_compiling():
+                positions = torch.arange(total_seq_len, device=hidden_states.device)
+                same_image_block = (image_ids[:, None] == image_ids[None, :]) & (image_ids[:, None] >= 0)
+                attention_mask = ((positions[:, None] >= positions[None, :]) | same_image_block)[None, None]
+                if joint_key_valid is not None:
+                    attention_mask = attention_mask & joint_key_valid[:, None, None, :]
+            else:
+                attention_mask = None
             block_segments = (
                 None
-                if all(isinstance(processor, QwenImage21FlexAttnProcessor) for processor in processors)
+                if all_flex or (not needs_block_mask and torch.compiler.is_compiling())
                 else _qwenimage21_prefix_segments(image_ids, prefix_len)
             )
             cache_write_slice = slice(0, prefix_len) if kv_cache_mode == "extract" else None
