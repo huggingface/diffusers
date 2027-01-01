@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from diffusers import BlockRefinementScheduler, EntropyBoundScheduler
+from diffusers import EntropyBoundScheduler, UniformRefinementScheduler
 from diffusers.modular_pipelines import DiffusionGemmaBlocks, DiffusionGemmaModularPipeline, ModularPipeline
 
 from ...testing_utils import torch_device
@@ -99,7 +99,7 @@ class TestDiffusionGemmaModularPipelineFast(DiffusionGemmaModularPipelineTesterC
             return SimpleNamespace(logits=logits)
 
         pipe.model.forward = forward
-        pipe.update_components(scheduler=BlockRefinementScheduler())
+        pipe.update_components(scheduler=UniformRefinementScheduler())
         sequences = self._run_adaptive_stopping(
             pipe, ["Short prompt.", "A somewhat longer prompt for the second batch row."]
         )

@@ -14,7 +14,7 @@ specific language governing permissions and limitations under the License.
 
 A callback runs at the end of a denoising step and can change pipeline state or tensors for later steps. Use it to adjust attributes or tensor variables for new behavior without rewriting the pipeline.
 
-These callbacks apply to classic [`DiffusionPipeline`] loops. In [Modular Diffusers](../modular_diffusers/overview), you can build and add custom pipeline blocks instead of `callback_on_step_end`.
+These callbacks work with classic [`DiffusionPipeline`] loops out of the box. They also work with [Modular Diffusers](../modular_diffusers/overview) pipelines once a block that runs them is inserted into the denoising loop; see [Modular pipelines](#modular-pipelines).
 
 Diffusers provides several callbacks in the pipeline [overview](../api/pipelines/overview#diffusers.callbacks.PipelineCallback).
 
@@ -55,7 +55,7 @@ output = pipeline(
 
 Official callbacks set their own tensor inputs. For a custom function, pass `callback_on_step_end_tensor_inputs` as in [Display intermediate images](#display-intermediate-images).
 
-If you want to add a new official callback, feel free to open a [feature request](https://github.com/huggingface/diffusers/issues/new/choose) or [submit a PR](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution#how-to-open-a-pr). Otherwise, you can also create your own callback as shown below.
+If you want to add a new official callback, feel free to open a [feature request](https://github.com/huggingface/diffusers/issues/new/choose) or [submit a PR](../conceptual/contribution#how-to-open-a-pr). Otherwise, you can also create your own callback as shown below.
 
 ## Early stopping
 
@@ -137,3 +137,61 @@ image = pipeline(
     callback_on_step_end_tensor_inputs=["latents"],
 ).images[0]
 ```
+
+## Modular pipelines
+
+Modular pipelines don't carry the `callback_on_step_end` and `interrupt` mechanism. It will come with first-class streaming support instead: [huggingface/diffusers#14159](https://github.com/huggingface/diffusers/pull/14159), not merged yet, adds `pipe.stream()`, which yields the pipeline state at every denoising step and ends the run when you stop iterating. For now, to reuse your existing callback functions, call [`~modular_pipelines.insert_step_callback`] on the pipeline. It adds a block to the end of every denoising loop that calls your function.
+
+```py
+import torch
+from diffusers import ModularPipeline
+from diffusers.modular_pipelines import insert_step_callback
+
+pipe = ModularPipeline.from_pretrained("stabilityai/stable-diffusion-xl-base-1.0")
+insert_step_callback(pipe)
+pipe.load_components(dtype=torch.float16)
+pipe.to("cuda")
+```
+
+`callback_on_step_end` is now an input of the pipeline, and a callback written for a `DiffusionPipeline`, such as `decode_tensors` above, works as is:
+
+```py
+image = pipe(prompt="A croissant shaped like a cute bear.", callback_on_step_end=decode_tensors, output="images")[0]
+```
+
+The callback is called with the same signature as above: the pipeline, the step index, the timestep and `callback_kwargs`. There are two differences from a [`DiffusionPipeline`]:
+
+- There is no `callback_on_step_end_tensor_inputs`. `callback_kwargs` holds every value of the denoising loop, such as `latents`, and the values the callback returns are written back.
+- A modular pipeline has no `num_timesteps` attribute, so the number of steps is in `callback_kwargs["num_timesteps"]`.
+
+[Early stopping](#early-stopping) works differently: a block cannot skip the loop it runs in, so setting `_interrupt` has no effect. Raise from the callback instead: the exception propagates out of `pipe(...)` (no image is decoded), and the pipeline stays usable afterwards.
+
+A stopped run returns nothing, so save the intermediate values you want to keep in the callback before raising.
+
+```py
+class StopGeneration(BaseException):
+    pass
+
+
+partial = {}
+
+
+def interrupt_callback(pipeline, i, t, callback_kwargs):
+    stop_idx = 10
+    if i == stop_idx:
+        partial["latents"] = callback_kwargs["latents"]
+        raise StopGeneration
+    return callback_kwargs
+
+
+try:
+    image = pipe(prompt="A photo of a cat", callback_on_step_end=interrupt_callback, output="images")[0]
+except StopGeneration:
+    print("stopped early")
+```
+
+`StopGeneration` subclasses `BaseException` so that the blocks don't log it as an error on the way out. A subclass of `Exception` stops the run too, but each block it passes through logs a traceback.
+
+The saved latents are in the form the denoising loop uses, which for many models is packed. To get an image, you may need to unpack before running the decode step.
+
+This works for every modular pipeline whose denoising loop runs its steps as blocks. Autoregressive models such as Helios and Wan-Animate-2 denoise each chunk inside one block of an outer loop, so there is no place for the callback and [`~modular_pipelines.insert_step_callback`] raises a `ValueError`.

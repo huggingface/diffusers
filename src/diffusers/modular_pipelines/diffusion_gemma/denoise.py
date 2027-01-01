@@ -17,7 +17,7 @@ import inspect
 import torch
 import torch.nn.functional as F
 
-from ...schedulers import BlockRefinementScheduler
+from ...schedulers import UniformRefinementScheduler
 from ...utils import logging
 from ...utils.import_utils import is_transformers_version
 from ..modular_pipeline import LoopSequentialPipelineBlocks, ModularPipelineBlocks, PipelineState
@@ -100,9 +100,9 @@ class DiffusionGemmaCanvasPrefillStep(ModularPipelineBlocks):
         decoder_attention_mask = F.pad(block_state.cur_attention_mask.bool(), (0, canvas_length), value=True)
         block_state.decoder_attention_mask_mapping = (
             components.model.model.decoder.create_diffusion_decoder_attention_mask(
-                config=components.model.config,
-                inputs_embeds=torch.empty((batch_size, canvas_length, 0), device=device),
-                past_key_values=block_state.past_key_values,
+                components.model.config,
+                torch.empty((batch_size, canvas_length, 0), device=device),
+                block_state.past_key_values,
                 decoder_attention_mask=decoder_attention_mask,
             )
         )
@@ -164,16 +164,15 @@ class DiffusionGemmaCanvasDenoiseStep(ModularPipelineBlocks):
         return (
             "Canvas step that runs the inner refinement loop: each step samples candidate tokens from the "
             "denoiser logits, commits the most confident ones via the scheduler, renoises the rest, and "
-            "self-conditions the next step on the previous logits. The first `corrected_steps` predictor steps "
-            "also run corrector sweeps, and adaptive stopping leaves the loop early once the prediction is "
-            "stable and confident"
+            "self-conditions the next step on the previous logits. Adaptive stopping leaves the loop early once "
+            "the prediction is stable and confident"
         )
 
     @property
     def expected_components(self) -> list[ComponentSpec]:
         return [
             ComponentSpec("model", DiffusionGemmaForBlockDiffusion),
-            ComponentSpec("scheduler", BlockRefinementScheduler),
+            ComponentSpec("scheduler", UniformRefinementScheduler),
         ]
 
     @property
@@ -181,9 +180,10 @@ class DiffusionGemmaCanvasDenoiseStep(ModularPipelineBlocks):
         return [
             InputParam(
                 "temperature",
-                type_hint=float,
-                default=0.0,
-                description="Sampling temperature (`0.0` is greedy). Other sampling knobs are scheduler config.",
+                type_hint=float | None,
+                default=None,
+                description="Sampling temperature (`0.0` or `None` is greedy). Leave unset for "
+                "`EntropyBoundScheduler`, which uses its own temperature schedule.",
             ),
             InputParam(
                 "stability_threshold",
@@ -208,7 +208,21 @@ class DiffusionGemmaCanvasDenoiseStep(ModularPipelineBlocks):
         device = block_state.cur_input_ids.device
         batch_size, canvas_length = block_state.canvas.shape
 
-        step_param_names = set(inspect.signature(components.scheduler.step).parameters)
+        accepted = set(inspect.signature(components.scheduler.step).parameters)
+        if hasattr(components.scheduler, "temperatures"):
+            if block_state.temperature is not None:
+                raise ValueError(
+                    f"`{type(components.scheduler).__name__}` uses its own temperature schedule "
+                    "(`scheduler.temperatures`); configure `t_max` / `t_min` on the scheduler instead of passing "
+                    "`temperature`."
+                )
+            temperatures = components.scheduler.temperatures.tolist()
+        else:
+            if block_state.temperature is not None and block_state.temperature < 0:
+                raise ValueError(f"`temperature` must be >= 0, got {block_state.temperature}.")
+            temperatures = [block_state.temperature or 0.0] * len(block_state.timesteps)
+
+        committed = torch.zeros_like(block_state.canvas, dtype=torch.bool) if "committed" in accepted else None
         self_conditioning_logits = None
         finished_denoising = torch.zeros(batch_size, dtype=torch.bool, device=device)
         argmax_canvas = block_state.canvas
@@ -220,7 +234,7 @@ class DiffusionGemmaCanvasDenoiseStep(ModularPipelineBlocks):
             device=device,
         )
 
-        for step_idx in range(block_state.predictor_steps):
+        for i, step_temperature in enumerate(temperatures):
             # Mark a fresh step and clone the logits so a cudagraph-compiled decoder does not overwrite the
             # tensors that self-conditioning and the scheduler read next. Both are no-ops otherwise.
             torch.compiler.cudagraph_mark_step_begin()
@@ -232,40 +246,27 @@ class DiffusionGemmaCanvasDenoiseStep(ModularPipelineBlocks):
                 decoder_position_ids=block_state.decoder_position_ids,
             ).logits.clone()
 
-            # Pass only the kwargs the chosen scheduler accepts, so any of the schedulers can drive the loop.
+            if step_temperature > 0:
+                sampling_logits = logits if step_temperature == 1 else logits / step_temperature
+            else:
+                sampling_logits = None
+
             step_kwargs = {
-                "mask_token_id": None,
-                "temperature": block_state.temperature,
+                "sampling_logits": sampling_logits,
                 "generator": block_state.generator,
+                "committed": committed,
             }
-            step_kwargs = {name: value for name, value in step_kwargs.items() if name in step_param_names}
+            step_kwargs = {name: value for name, value in step_kwargs.items() if name in accepted}
             scheduler_output = components.scheduler.step(
-                model_output=logits, timestep=step_idx, sample=block_state.canvas, return_dict=True, **step_kwargs
+                model_output=logits, step_index=i, sample=block_state.canvas, return_dict=True, **step_kwargs
             )
             block_state.canvas = scheduler_output.prev_sample
+            if committed is not None and scheduler_output.committed_mask is not None:
+                committed |= scheduler_output.committed_mask
             # Self-condition on the logits the scheduler sampled from: temperature-shaped for the reference
             # EntropyBound sampler, the raw denoiser logits for the others.
-            pred_logits = scheduler_output.pred_logits
+            pred_logits = scheduler_output.pred_logits if scheduler_output.pred_logits is not None else logits
             self_conditioning_logits = pred_logits
-
-            # Predictor-corrector (https://huggingface.co/papers/2605.22765): refine the canvas with extra Gibbs
-            # sweeps on the first `corrected_steps` predictor steps. Each sweep needs fresh logits.
-            if step_idx < block_state.corrected_steps:
-                for _ in range(block_state.corrector_steps):
-                    torch.compiler.cudagraph_mark_step_begin()
-                    corrector_logits = components.model(
-                        decoder_input_ids=block_state.canvas,
-                        past_key_values=block_state.past_key_values,
-                        self_conditioning_logits=self_conditioning_logits,
-                        decoder_attention_mask=block_state.decoder_attention_mask_mapping,
-                        decoder_position_ids=block_state.decoder_position_ids,
-                    ).logits.clone()
-                    block_state.canvas = components.scheduler.step_correct(
-                        model_output=corrector_logits,
-                        timestep=step_idx,
-                        sample=block_state.canvas,
-                        generator=block_state.generator,
-                    ).prev_sample
 
             # Adaptive stopping: freeze each example once its scheduler-shaped prediction is stable across
             # `stability_threshold` steps and confident (mean per-token entropy below `confidence_threshold`),
@@ -335,9 +336,7 @@ class DiffusionGemmaCanvasLoopWrapper(LoopSequentialPipelineBlocks):
             InputParam("prompt_attention_mask", required=True, type_hint=torch.LongTensor),
             InputParam("num_canvases", required=True, type_hint=int),
             InputParam("canvas_length", required=True, type_hint=int),
-            InputParam("predictor_steps", required=True, type_hint=int),
-            InputParam("corrected_steps", required=True, type_hint=int),
-            InputParam("corrector_steps", required=True, type_hint=int),
+            InputParam("timesteps", required=True, type_hint=torch.Tensor),
             InputParam("past_key_values", required=True, type_hint=object),
             InputParam("finished", required=True, type_hint=torch.Tensor),
             InputParam(

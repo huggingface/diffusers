@@ -38,6 +38,7 @@ from torch import Tensor, nn
 from typing_extensions import Self
 
 from .. import __version__
+from ..dependency_versions_table import deps
 from ..quantizers import DiffusersAutoQuantizer, DiffusersQuantizer
 from ..quantizers.quantization_config import QuantizationMethod
 from ..utils import (
@@ -58,10 +59,9 @@ from ..utils import (
     is_bitsandbytes_version,
     is_flashpack_available,
     is_peft_available,
-    is_torch_version,
     logging,
 )
-from ..utils.distributed_utils import is_torch_dist_rank_zero
+from ..utils.distributed_utils import is_torch_dist_rank_zero, sync_default_rng_seed
 from ..utils.hub_utils import PushToHubMixin, load_or_create_model_card, populate_model_card
 from ..utils.torch_utils import empty_device_cache
 from ._modeling_parallel import (
@@ -70,6 +70,7 @@ from ._modeling_parallel import (
     ParallelConfig,
     TensorParallelConfig,
 )
+from .attention_processor import XFORMERS_DEPRECATION_MESSAGE
 from .model_loading_utils import (
     _caching_allocator_warmup,
     _determine_device_map,
@@ -127,10 +128,7 @@ TORCH_INIT_FUNCTIONS = {
     "kaiming_normal": nn.init.kaiming_normal,
 }
 
-if is_torch_version(">=", "1.9.0"):
-    _LOW_CPU_MEM_USAGE_DEFAULT = True
-else:
-    _LOW_CPU_MEM_USAGE_DEFAULT = False
+_LOW_CPU_MEM_USAGE_DEFAULT = True
 
 
 if is_accelerate_available():
@@ -273,7 +271,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         """The only reason we overwrite `getattr` here is to gracefully deprecate accessing
         config attributes directly. See https://github.com/huggingface/diffusers/pull/3129 We need to overwrite
         __getattr__ here in addition so that we don't trigger `torch.nn.Module`'s __getattr__':
-        https://pytorch.org/docs/stable/_modules/torch/nn/modules/module.html#Module
+        https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html
         """
 
         is_in_config = "_internal_dict" in self.__dict__ and hasattr(self.__dict__["_internal_dict"], name)
@@ -284,7 +282,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             deprecate("direct config name access", "1.0.0", deprecation_message, standard_warn=False, stacklevel=3)
             return self._internal_dict[name]
 
-        # call PyTorch's https://pytorch.org/docs/stable/_modules/torch/nn/modules/module.html#Module
+        # call PyTorch's https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html
         return super().__getattr__(name)
 
     @property
@@ -313,11 +311,10 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         if gradient_checkpointing_func is None:
 
             def _gradient_checkpointing_func(module, *args):
-                ckpt_kwargs = {"use_reentrant": False} if is_torch_version(">=", "1.11.0") else {}
                 return torch.utils.checkpoint.checkpoint(
                     module.__call__,
                     *args,
-                    **ckpt_kwargs,
+                    use_reentrant=False,
                 )
 
             gradient_checkpointing_func = _gradient_checkpointing_func
@@ -392,11 +389,20 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         self.set_use_xla_flash_attention(False)
 
     def set_use_memory_efficient_attention_xformers(self, valid: bool, attention_op: Callable | None = None) -> None:
+        # Deprecated and scheduled for removal in version 0.46.0.
+        deprecate(
+            "set_use_memory_efficient_attention_xformers", "0.46.0", XFORMERS_DEPRECATION_MESSAGE, standard_warn=False
+        )
+        self._set_use_memory_efficient_attention_xformers(valid, attention_op)
+
+    def _set_use_memory_efficient_attention_xformers(self, valid: bool, attention_op: Callable | None = None) -> None:
         # Recursively walk through all the children.
         # Any children which exposes the set_use_memory_efficient_attention_xformers method
         # gets the message
         def fn_recursive_set_mem_eff(module: torch.nn.Module):
-            if hasattr(module, "set_use_memory_efficient_attention_xformers"):
+            if hasattr(module, "_set_use_memory_efficient_attention_xformers"):
+                module._set_use_memory_efficient_attention_xformers(valid, attention_op)
+            elif hasattr(module, "set_use_memory_efficient_attention_xformers"):
                 module.set_use_memory_efficient_attention_xformers(valid, attention_op)
 
             for child in module.children():
@@ -407,42 +413,18 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 fn_recursive_set_mem_eff(module)
 
     def enable_xformers_memory_efficient_attention(self, attention_op: Callable | None = None) -> None:
-        r"""
-        Enable memory efficient attention from [xFormers](https://facebookresearch.github.io/xformers/).
-
-        When this option is enabled, you should observe lower GPU memory usage and a potential speed up during
-        inference. Speed up during training is not guaranteed.
-
-        > [!WARNING] > ⚠️ When memory efficient attention and sliced attention are both enabled, memory efficient
-        attention takes > precedent.
-
-        Parameters:
-            attention_op (`Callable`, *optional*):
-                Override the default `None` operator for use as `op` argument to the
-                [`memory_efficient_attention()`](https://facebookresearch.github.io/xformers/components/ops.html#xformers.ops.memory_efficient_attention)
-                function of xFormers.
-
-        Examples:
-
-        ```py
-        >>> import torch
-        >>> from diffusers import UNet2DConditionModel
-        >>> from xformers.ops import MemoryEfficientAttentionFlashAttentionOp
-
-        >>> model = UNet2DConditionModel.from_pretrained(
-        ...     "stabilityai/stable-diffusion-2-1", subfolder="unet", torch_dtype=torch.float16
-        ... )
-        >>> model = model.to("cuda")
-        >>> model.enable_xformers_memory_efficient_attention(attention_op=MemoryEfficientAttentionFlashAttentionOp)
-        ```
-        """
-        self.set_use_memory_efficient_attention_xformers(True, attention_op)
+        # Deprecated and scheduled for removal in version 0.46.0.
+        deprecate(
+            "enable_xformers_memory_efficient_attention", "0.46.0", XFORMERS_DEPRECATION_MESSAGE, standard_warn=False
+        )
+        self._set_use_memory_efficient_attention_xformers(True, attention_op)
 
     def disable_xformers_memory_efficient_attention(self) -> None:
-        r"""
-        Disable memory efficient attention from [xFormers](https://facebookresearch.github.io/xformers/).
-        """
-        self.set_use_memory_efficient_attention_xformers(False)
+        # Deprecated and scheduled for removal in version 0.46.0.
+        deprecate(
+            "disable_xformers_memory_efficient_attention", "0.46.0", XFORMERS_DEPRECATION_MESSAGE, standard_warn=False
+        )
+        self._set_use_memory_efficient_attention_xformers(False)
 
     def enable_layerwise_casting(
         self,
@@ -664,9 +646,6 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 continue
             processor._attention_backend = backend
 
-        # Important to set the active backend so that it propagates gracefully throughout.
-        _AttentionBackendRegistry.set_active_backend(backend)
-
     def reset_attention_backend(self) -> None:
         """
         Resets the attention backend for the model. Following calls to `forward` will use the environment default, if
@@ -819,22 +798,28 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 state_dict, max_shard_size=max_shard_size, filename_pattern=weights_name_pattern
             )
 
-            # Clean the folder from a previous save
+            # Clean the folder from a previous save. Match only shards of the exact
+            # checkpoint being written (same variant and serialization format): the
+            # prefix must be anchored, or a default save (weights_name
+            # "diffusion_pytorch_model") would also match another variant's shards
+            # ("diffusion_pytorch_model.ema-00001-of-00002") via a bare startswith
+            # and delete them while leaving that variant's index behind.
             if is_main_process:
+                weights_without_ext, ext = os.path.splitext(weights_name)
+                index_file = _add_variant(
+                    SAFE_WEIGHTS_INDEX_NAME if safe_serialization else WEIGHTS_INDEX_NAME, variant
+                )
                 for filename in os.listdir(save_directory):
                     if filename in state_dict_split.filename_to_tensors.keys():
                         continue
                     full_filename = os.path.join(save_directory, filename)
                     if not os.path.isfile(full_filename):
                         continue
-                    weights_without_ext = weights_name_pattern.replace(".bin", "").replace(".safetensors", "")
-                    weights_without_ext = weights_without_ext.replace("{suffix}", "")
-                    filename_without_ext = filename.replace(".bin", "").replace(".safetensors", "")
-                    # make sure that file to be deleted matches format of sharded file, e.g. pytorch_model-00001-of-00005
-                    if (
-                        filename.startswith(weights_without_ext)
-                        and _REGEX_SHARD.fullmatch(filename_without_ext) is not None
-                    ):
+                    # only remove shards of the checkpoint being written; another variant's shards share the prefix
+                    shard_match = _REGEX_SHARD.fullmatch(filename.removesuffix(ext))
+                    is_prior_shard = shard_match is not None and shard_match.group(1) == weights_without_ext
+                    is_stale_index = filename == index_file and not state_dict_split.is_sharded
+                    if is_prior_shard or is_stale_index:
                         os.remove(full_filename)
 
             for filename, tensors in state_dict_split.filename_to_tensors.items():
@@ -981,8 +966,8 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 more information about each option see [designing a device
                 map](https://huggingface.co/docs/accelerate/en/concept_guides/big_model_inference#the-devicemap). You
                 can also refer to the [Diffusers-specific
-                documentation](https://huggingface.co/docs/diffusers/main/en/training/distributed_inference#model-sharding)
-                for more concrete examples.
+                documentation](https://huggingface.co/docs/diffusers/main/en/optimization/device_map) for more concrete
+                examples.
             max_memory (`Dict`, *optional*):
                 A dictionary device identifier for the maximum memory. Will default to the maximum memory available for
                 each GPU and the available CPU RAM if unset.
@@ -1015,8 +1000,8 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
 
         > [!TIP] > To use private or [gated models](https://huggingface.co/docs/hub/models-gated#gated-models), log-in
         with `hf > auth login`. You can also activate the special >
-        ["offline-mode"](https://huggingface.co/diffusers/installation.html#offline-mode) to use this method in a >
-        firewalled environment.
+        ["offline-mode"](https://huggingface.co/docs/diffusers/installation#cache) to use this method in a > firewalled
+        environment.
 
         Example:
 
@@ -1088,20 +1073,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         if device_map is not None and not is_accelerate_available():
             raise NotImplementedError(
                 "Loading and dispatching requires `accelerate`. Please make sure to install accelerate or set"
-                " `device_map=None`. You can install accelerate with `pip install accelerate`."
-            )
-
-        # Check if we can handle device_map and dispatching the weights
-        if device_map is not None and not is_torch_version(">=", "1.9.0"):
-            raise NotImplementedError(
-                "Loading and dispatching requires torch >= 1.9.0. Please either update your PyTorch version or set"
-                " `device_map=None`."
-            )
-
-        if low_cpu_mem_usage is True and not is_torch_version(">=", "1.9.0"):
-            raise NotImplementedError(
-                "Low memory initialization requires torch >= 1.9.0. Please either update your PyTorch version or set"
-                " `low_cpu_mem_usage=False`."
+                f" `device_map=None`. You can install accelerate with `pip install -U '{deps['accelerate']}'`."
             )
 
         if low_cpu_mem_usage is False and device_map is not None:
@@ -1134,11 +1106,6 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 low_cpu_mem_usage = True
             elif not low_cpu_mem_usage:
                 raise ValueError("Passing along a `device_map` requires `low_cpu_mem_usage=True`")
-
-        if low_cpu_mem_usage:
-            if device_map is not None and not is_torch_version(">=", "1.10"):
-                # The max memory utils require PyTorch >= 1.10 to have torch.cuda.mem_get_info.
-                raise ValueError("`low_cpu_mem_usage` and `device_map` require PyTorch >= 1.10.")
 
         user_agent = {
             "diffusers": __version__,
@@ -1239,7 +1206,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             tp_config = (
                 parallel_config
                 if isinstance(parallel_config, TensorParallelConfig)
-                else parallel_config.tensor_parallel_config
+                else getattr(parallel_config, "tensor_parallel_config", None)
             )
             if tp_config is not None and tp_config.tp_degree == 1 and tp_config.mesh is None:
                 # Nothing to shard, so take the ordinary loader rather than building 1-rank DTensors.
@@ -1254,6 +1221,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 cls._tp_plan,
                 config.get("num_attention_heads"),
                 tp_config,
+                num_key_value_heads=config.get("num_key_value_heads"),
                 device_map=device_map,
                 low_cpu_mem_usage=low_cpu_mem_usage,
                 use_flashpack=use_flashpack,
@@ -1544,8 +1512,21 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             if tp_shard_specs is not None:
                 # The weights are already sharded, so this only registers the forward hooks. `_parallel_config`
                 # was recorded by `_resolve_parallel_config` before loading.
+                from torch.distributed.tensor import DTensor
+
                 from ..hooks.tensor_parallel import apply_tensor_parallel
 
+                # Non-persistent buffers are absent from both the state dict and the checkpoint, and
+                # `init_empty_weights` leaves them as real CPU tensors, so move them across explicitly.
+                tp_device = tp_config._device
+                for name, buffer in model.named_buffers():
+                    if buffer.device != tp_device and not isinstance(buffer, DTensor):
+                        module_path, _, buffer_name = name.rpartition(".")
+                        module = model.get_submodule(module_path) if module_path else model
+                        module._buffers[buffer_name] = buffer.to(tp_device)
+
+                # Install CP hooks before attaching TP hooks to the sharded weights.
+                model._apply_context_parallel(parallel_config)
                 apply_tensor_parallel(model, tp_config, cls._tp_plan, weights_already_sharded=True)
             else:
                 model.enable_parallelism(config=parallel_config)
@@ -1566,11 +1547,6 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 raise ValueError(
                     "Calling `cuda()` is not supported for `8-bit` quantized models with the installed version of bitsandbytes. "
                     f"The current device is `{self.device}`. If you intended to move the model, please install bitsandbytes >= 0.48.0."
-                )
-            elif getattr(self, "is_loaded_in_4bit", False) and is_bitsandbytes_version("<", "0.43.2"):
-                raise ValueError(
-                    "Calling `cuda()` is not supported for `4-bit` quantized models with the installed version of bitsandbytes. "
-                    f"The current device is `{self.device}`. If you intended to move the model, please install bitsandbytes >= 0.43.2."
                 )
 
         # Checks if group offloading is enabled
@@ -1625,11 +1601,6 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 raise ValueError(
                     "Calling `to()` is not supported for `8-bit` quantized models with the installed version of bitsandbytes. "
                     f"The current device is `{self.device}`. If you intended to move the model, please install bitsandbytes >= 0.48.0."
-                )
-            elif getattr(self, "is_loaded_in_4bit", False) and is_bitsandbytes_version("<", "0.43.2"):
-                raise ValueError(
-                    "Calling `to()` is not supported for `4-bit` quantized models with the installed version of bitsandbytes. "
-                    f"The current device is `{self.device}`. If you intended to move the model, please install bitsandbytes >= 0.43.2."
                 )
         if _is_group_offload_enabled(self) and device_arg_or_kwarg_present:
             logger.warning(
@@ -1713,22 +1684,43 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         elif isinstance(config, TensorParallelConfig):
             config = ParallelConfig(tensor_parallel_config=config)
 
+        cp_config, tp_config = config.context_parallel_config, config.tensor_parallel_config
+        if config._is_combined:
+            # Validate before building the mesh, so a failed check leaves no process groups or model state behind.
+            tp_degree = tp_config.tp_degree
+            num_heads = getattr(self.config, "num_attention_heads", None)
+            divisor = tp_degree * cp_config.ulysses_degree
+            if num_heads is not None and not cp_config.ulysses_anything and num_heads % divisor != 0:
+                # Ulysses splits the heads remaining after TP.
+                raise ValueError(
+                    f"Combining tensor parallelism (`tp_degree`={tp_degree}) with Ulysses context parallelism "
+                    f"(`ulysses_degree`={cp_config.ulysses_degree}) requires the number of attention heads "
+                    f"({num_heads}) to be divisible by their product ({divisor}): TP shards the heads first, and "
+                    f"Ulysses splits what is left on each rank. Pass `ulysses_anything=True` to pad the head "
+                    f"dimension instead, or pick degrees whose product divides {num_heads}."
+                )
+
         rank = torch.distributed.get_rank()
         world_size = torch.distributed.get_world_size()
         device_type = torch._C._get_accelerator().type
-        device_module = torch.get_device_module(device_type)
-        device = torch.device(device_type, rank % device_module.device_count())
+        device = torch.device(device_type, rank % torch.accelerator.device_count())
 
         mesh = None
-        if config.context_parallel_config is not None:
-            cp_config = config.context_parallel_config
+        if config._is_combined:
+            # A user-supplied mesh is on both configs (see `ParallelConfig`). In the default one "tp" comes first,
+            # so Ulysses ranks stay contiguous for backends that require it for all-to-all.
+            mesh = cp_config.mesh or torch.distributed.device_mesh.init_device_mesh(
+                device_type=device_type,
+                mesh_shape=(tp_config.tp_degree, *cp_config.mesh_shape),
+                mesh_dim_names=("tp", *cp_config.mesh_dim_names),
+            )
+        elif cp_config is not None:
             mesh = cp_config.mesh or torch.distributed.device_mesh.init_device_mesh(
                 device_type=device_type,
                 mesh_shape=cp_config.mesh_shape,
                 mesh_dim_names=cp_config.mesh_dim_names,
             )
-        elif config.tensor_parallel_config is not None:
-            tp_config = config.tensor_parallel_config
+        elif tp_config is not None:
             mesh = tp_config.mesh or torch.distributed.device_mesh.init_device_mesh(
                 device_type=device_type,
                 mesh_shape=(tp_config.tp_degree,),
@@ -1738,6 +1730,11 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         # `config.setup()` records the mesh resolved above onto the config; see `ParallelConfig.setup`.
         config.setup(rank, world_size, device, mesh=mesh)
         self._parallel_config = config
+
+        if mesh is not None:
+            # Only the ranks of this mesh must draw the same numbers; replicas outside it keep their own seeds.
+            group = (mesh._flatten() if mesh.ndim > 1 else mesh).get_group()
+            sync_default_rng_seed(group=group, device=config._device)
         return config
 
     def enable_parallelism(
@@ -1750,11 +1747,6 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             "`enable_parallelism` is an experimental feature. The API may change in the future and breaking changes may be introduced at any time without warning."
         )
 
-        from ..hooks.context_parallel import apply_context_parallel
-        from .attention import AttentionModuleMixin
-        from .attention_dispatch import AttentionBackendName, _AttentionBackendRegistry
-        from .attention_processor import Attention, MochiAttention
-
         if self._parallel_config is not None:
             raise RuntimeError(
                 f"Parallelism is already applied to this {self.__class__.__name__}. `enable_parallelism` cannot be "
@@ -1766,7 +1758,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             config if isinstance(config, TensorParallelConfig) else getattr(config, "tensor_parallel_config", None)
         )
         if tp_config is not None:
-            from ..hooks.tensor_parallel import _check_tp_supported, _tp_degree, resolve_tp_shard_specs
+            from ..hooks.tensor_parallel import _check_tp_supported, resolve_tp_shard_specs
 
             # Before `_resolve_parallel_config`, which records the config on the model: a model that fails these
             # checks is left untouched.
@@ -1775,65 +1767,84 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
                 self._tp_plan,
                 getattr(self.config, "num_attention_heads", None),
                 tp_config,
+                num_key_value_heads=getattr(self.config, "num_key_value_heads", None),
                 model=self,
             )
-            resolve_tp_shard_specs(self, self._tp_plan, _tp_degree(tp_config))
+            resolve_tp_shard_specs(self, self._tp_plan, tp_config.tp_degree)
+            logger.warning(
+                "Sharding an in-memory model costs full checkpoint memory on every rank. Prefer "
+                "`from_pretrained(..., parallel_config=...)`, which reads only each rank's shard."
+            )
 
         config = self._resolve_parallel_config(config)
 
-        attention_classes = (Attention, MochiAttention, AttentionModuleMixin)
-
-        if config.context_parallel_config is not None:
-            for module in self.modules():
-                if not isinstance(module, attention_classes):
-                    continue
-
-                processor = module.processor
-                if processor is None or not hasattr(processor, "_attention_backend"):
-                    continue
-
-                attention_backend = processor._attention_backend
-                if attention_backend is None:
-                    attention_backend, _ = _AttentionBackendRegistry.get_active_backend()
-                else:
-                    attention_backend = AttentionBackendName(attention_backend)
-
-                if not _AttentionBackendRegistry._is_context_parallel_available(attention_backend):
-                    compatible_backends = sorted(_AttentionBackendRegistry._supports_context_parallel)
-                    raise ValueError(
-                        f"Context parallelism is enabled but the attention processor '{processor.__class__.__name__}' "
-                        f"is using backend '{attention_backend.value}' which does not support context parallelism. "
-                        f"Please set a compatible attention backend: {compatible_backends} using `model.set_attention_backend()` before "
-                        f"calling `model.enable_parallelism()`."
-                    )
-
-                # All modules use the same attention processor and backend. We don't need to
-                # iterate over all modules after checking the first processor
-                break
-
-        # Only context parallelism needs the config inside attention: it replaces the attention computation itself
-        # (Ulysses all-to-all / ring). Tensor parallelism only shards `Linear` weights, so each rank runs the ordinary
-        # attention op over its own heads and the processors must stay unaware of it.
-        if config.context_parallel_config is not None:
-            for module in self.modules():
-                if not isinstance(module, attention_classes):
-                    continue
-                processor = module.processor
-                if processor is None or not hasattr(processor, "_parallel_config"):
-                    continue
-                processor._parallel_config = config
-
-            if cp_plan is None and self._cp_plan is None:
-                raise ValueError(
-                    "`cp_plan` must be provided either as an argument or set in the model's `_cp_plan` attribute."
-                )
-            cp_plan = cp_plan if cp_plan is not None else self._cp_plan
-            apply_context_parallel(self, config.context_parallel_config, cp_plan)
+        self._apply_context_parallel(config, cp_plan)
 
         if config.tensor_parallel_config is not None:
             from ..hooks.tensor_parallel import apply_tensor_parallel
 
             apply_tensor_parallel(self, config.tensor_parallel_config, self._tp_plan)
+
+    def _apply_context_parallel(
+        self,
+        config: ParallelConfig,
+        cp_plan: dict[str, ContextParallelModelPlan] | None = None,
+    ):
+        """Install CP hooks and configure attention processors for distributed attention."""
+        from ..hooks.context_parallel import apply_context_parallel
+        from .attention import AttentionModuleMixin
+        from .attention_dispatch import AttentionBackendName, _AttentionBackendRegistry
+        from .attention_processor import Attention, MochiAttention
+
+        if config.context_parallel_config is None:
+            return
+
+        attention_classes = (Attention, MochiAttention, AttentionModuleMixin)
+
+        for module in self.modules():
+            if not isinstance(module, attention_classes):
+                continue
+
+            processor = module.processor
+            if processor is None or not hasattr(processor, "_attention_backend"):
+                continue
+
+            attention_backend = processor._attention_backend
+            if attention_backend is None:
+                attention_backend, _ = _AttentionBackendRegistry.get_active_backend()
+            else:
+                attention_backend = AttentionBackendName(attention_backend)
+
+            if not _AttentionBackendRegistry._is_context_parallel_available(attention_backend):
+                compatible_backends = sorted(_AttentionBackendRegistry._supports_context_parallel)
+                raise ValueError(
+                    f"Context parallelism is enabled but the attention processor '{processor.__class__.__name__}' "
+                    f"is using backend '{attention_backend.value}' which does not support context parallelism. "
+                    f"Please set a compatible attention backend: {compatible_backends} using `model.set_attention_backend()` before "
+                    f"calling `model.enable_parallelism()`."
+                )
+
+            # All modules use the same attention processor and backend. We don't need to
+            # iterate over all modules after checking the first processor
+            break
+
+        # Only context parallelism needs the config inside attention: it replaces the attention computation itself
+        # (Ulysses all-to-all / ring). Tensor parallelism only shards `Linear` weights, so each rank runs the ordinary
+        # attention op over its own heads and the processors must stay unaware of it.
+        for module in self.modules():
+            if not isinstance(module, attention_classes):
+                continue
+            processor = module.processor
+            if processor is None or not hasattr(processor, "_parallel_config"):
+                continue
+            processor._parallel_config = config
+
+        if cp_plan is None and self._cp_plan is None:
+            raise ValueError(
+                "`cp_plan` must be provided either as an argument or set in the model's `_cp_plan` attribute."
+            )
+        cp_plan = cp_plan if cp_plan is not None else self._cp_plan
+        apply_context_parallel(self, config.context_parallel_config, cp_plan)
 
     @classmethod
     def _load_pretrained_model(
@@ -2134,7 +2145,7 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             else:
                 raise ValueError(
                     "bitsandbytes is not installed but it seems that the model has been loaded in 4bit precision, something went wrong"
-                    " make sure to install bitsandbytes with `pip install bitsandbytes`. You also need a GPU. "
+                    f" make sure to install bitsandbytes with `pip install -U '{deps['bitsandbytes']}'`. You also need a GPU. "
                 )
 
         if exclude_embeddings:

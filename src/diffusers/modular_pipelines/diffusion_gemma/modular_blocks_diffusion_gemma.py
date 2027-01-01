@@ -35,7 +35,7 @@ class DiffusionGemmaBlocks(SequentialPipelineBlocks):
       - `decode` trims at EOS and decodes the token IDs into text
 
       Components:
-          processor (`ProcessorMixin`) model (`DiffusionGemmaForBlockDiffusion`) scheduler (`BlockRefinementScheduler`)
+          processor (`ProcessorMixin`) model (`DiffusionGemmaForBlockDiffusion`) scheduler (`UniformRefinementScheduler`)
 
       Inputs:
           prompt (`str`, *optional*):

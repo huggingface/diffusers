@@ -25,10 +25,13 @@ from ...testing_utils import enable_full_determinism, torch_device
 from ..testing_utils import (
     AttentionTesterMixin,
     BaseModelTesterConfig,
+    ComfyTesterMixin,
     MemoryTesterMixin,
     ModelTesterMixin,
     SingleFileTesterMixin,
     TaylorSeerCacheTesterMixin,
+    TensorParallelNeuronTesterMixin,
+    TensorParallelTesterMixin,
     TrainingTesterMixin,
 )
 
@@ -380,3 +383,29 @@ class TestQwenImage21TransformerSingleFile(QwenImage21TransformerTesterConfig, S
     @property
     def torch_dtype(self):
         return torch.bfloat16
+
+
+class TestQwenImage21TransformerTensorParallel(QwenImage21TransformerTesterConfig, TensorParallelTesterMixin):
+    """Tensor Parallel inference tests for QwenImage 2.1 Transformer (CUDA/XPU multi-accelerator)."""
+
+
+class TestQwenImage21TransformerTensorParallelNeuron(
+    QwenImage21TransformerTesterConfig, TensorParallelNeuronTesterMixin
+):
+    """Tensor Parallel inference test for QwenImage 2.1 Transformer on AWS Neuron."""
+
+
+class TestQwenImage21TransformerComfy(QwenImage21TransformerTesterConfig, ComfyTesterMixin):
+    @property
+    def comfy_filename(self):
+        return "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/blob/main/diffusion_models/qwen_image_2.1_int8_convrot.safetensors"
+
+    @property
+    def torch_dtype(self):
+        return torch.bfloat16
+
+    def get_dummy_inputs(self):
+        inputs = super().get_dummy_inputs()
+        for name in ("hidden_states", "encoder_hidden_states", "timestep"):
+            inputs[name] = inputs[name].to(torch.bfloat16)
+        return inputs
