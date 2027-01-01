@@ -18,7 +18,26 @@ import PIL.Image
 import pytest
 import torch
 
-from diffusers.image_processor import InpaintProcessor, VaeImageProcessor
+from diffusers.image_processor import InpaintProcessor, IPAdapterMaskProcessor, VaeImageProcessor
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_ip_adapter_mask_extreme_aspect_ratio(vertical):
+    mask = torch.zeros(1, 16, 512)
+    mask[:, :, :256] = 1
+    if vertical:
+        mask = mask.transpose(1, 2)
+
+    output = IPAdapterMaskProcessor.downsample(mask, batch_size=1, num_queries=16, value_embed_dim=1)
+    expected = (torch.arange(16) < 8).float()
+    torch.testing.assert_close(output, expected.view(1, 16, 1))
+
+    with pytest.warns(UserWarning, match="The aspect ratio of the mask"):
+        output = IPAdapterMaskProcessor.downsample(
+            mask, batch_size=1, num_queries=16, value_embed_dim=1, spatial_shape=(2, 8)
+        )
+    expected_grid = expected.view(2, 8) if vertical else (torch.arange(8) < 4).float().repeat(2, 1)
+    torch.testing.assert_close(output.view(2, 8), expected_grid)
 
 
 class TestImageProcessor:

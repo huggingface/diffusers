@@ -402,6 +402,8 @@ class Transformer2DModel(LegacyModelMixin, LegacyConfigMixin):
             batch_size, _, height, width = hidden_states.shape
             residual = hidden_states
             hidden_states, inner_dim = self._operate_on_continuous_inputs(hidden_states)
+            if cross_attention_kwargs is not None and cross_attention_kwargs.get("ip_adapter_masks") is not None:
+                cross_attention_kwargs = {**cross_attention_kwargs, "ip_adapter_mask_shape": (height, width)}
         elif self.is_input_vectorized:
             hidden_states = self.latent_image_embedding(hidden_states)
         elif self.is_input_patches:
