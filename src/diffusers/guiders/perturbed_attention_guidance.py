@@ -116,6 +116,8 @@ class PerturbedAttentionGuidance(BaseGuidance):
                 raise ValueError(
                     "`perturbed_guidance_layers` must be provided if `perturbed_guidance_config` is not specified."
                 )
+            if isinstance(perturbed_guidance_layers, int):
+                perturbed_guidance_layers = [perturbed_guidance_layers]
             perturbed_guidance_config = LayerSkipConfig(
                 indices=perturbed_guidance_layers,
                 fqn="auto",
@@ -176,7 +178,7 @@ class PerturbedAttentionGuidance(BaseGuidance):
             tuple_indices = [0]
             input_predictions = ["pred_cond"]
         elif self.num_conditions == 2:
-            tuple_indices = [0, 1]
+            tuple_indices = [0, 1] if self._is_cfg_enabled() else [0, 0]
             input_predictions = (
                 ["pred_cond", "pred_uncond"] if self._is_cfg_enabled() else ["pred_cond", "pred_cond_skip"]
             )
@@ -196,7 +198,7 @@ class PerturbedAttentionGuidance(BaseGuidance):
             tuple_indices = [0]
             input_predictions = ["pred_cond"]
         elif self.num_conditions == 2:
-            tuple_indices = [0, 1]
+            tuple_indices = [0, 1] if self._is_cfg_enabled() else [0, 0]
             input_predictions = (
                 ["pred_cond", "pred_uncond"] if self._is_cfg_enabled() else ["pred_cond", "pred_cond_skip"]
             )
@@ -242,7 +244,7 @@ class PerturbedAttentionGuidance(BaseGuidance):
     @property
     # Copied from diffusers.guiders.skip_layer_guidance.SkipLayerGuidance.is_conditional
     def is_conditional(self) -> bool:
-        return self._count_prepared == 1 or self._count_prepared == 3
+        return self._count_prepared == 1 or (self._is_slg_enabled() and self._count_prepared == self.num_conditions)
 
     @property
     # Copied from diffusers.guiders.skip_layer_guidance.SkipLayerGuidance.num_conditions
