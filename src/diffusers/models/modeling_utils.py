@@ -524,6 +524,8 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
         offload_to_disk_path: str | None = None,
         block_modules: str | None = None,
         exclude_kwargs: str | None = None,
+        num_resident_blocks: int = 0,
+        keep_non_block_modules_resident: bool = False,
     ) -> None:
         r"""
         Activates group offloading for the current model.
@@ -585,6 +587,8 @@ class ModelMixin(torch.nn.Module, PushToHubMixin):
             offload_to_disk_path=offload_to_disk_path,
             block_modules=block_modules,
             exclude_kwargs=exclude_kwargs,
+            num_resident_blocks=num_resident_blocks,
+            keep_non_block_modules_resident=keep_non_block_modules_resident,
         )
 
     def set_attention_backend(self, backend: str) -> None:
