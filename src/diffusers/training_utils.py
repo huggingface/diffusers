@@ -479,14 +479,31 @@ def parse_buckets_string(buckets_str):
 
 
 def find_nearest_bucket(h, w, bucket_options):
-    """Finds the closes bucket to the given height and width."""
-    min_metric = float("inf")
+    """Finds the bucket whose aspect ratio is closest to the given height and width.
+
+    The aspect-ratio difference is relative to the bucket size, so a smaller bucket does not win only because its
+    dimensions are smaller. Buckets with the same aspect ratio are ranked by how close their pixel count is to the
+    image's, which keeps an image from being resized to a much smaller or larger bucket of the same shape.
+    """
     best_bucket_idx = None
+    best_num, best_den, best_area_delta = None, None, None
     for bucket_idx, (bucket_h, bucket_w) in enumerate(bucket_options):
-        metric = abs(h * bucket_w - w * bucket_h)
-        if metric <= min_metric:
-            min_metric = metric
+        # Relative aspect-ratio difference 1 - min(r, 1 / r) as an exact fraction num / den, where r is the ratio
+        # between the image's and the bucket's aspect ratios. This equals the fraction cropped by the resize.
+        image_area_term = h * bucket_w
+        bucket_area_term = w * bucket_h
+        num = abs(image_area_term - bucket_area_term)
+        den = max(image_area_term, bucket_area_term)
+        area_delta = abs(h * w - bucket_h * bucket_w)
+        if best_bucket_idx is None:
+            better = True
+        elif num * best_den != best_num * den:
+            better = num * best_den < best_num * den
+        else:
+            better = area_delta < best_area_delta
+        if better:
             best_bucket_idx = bucket_idx
+            best_num, best_den, best_area_delta = num, den, area_delta
     return best_bucket_idx
 
 
