@@ -15,7 +15,7 @@ from diffusers import (
 )
 from diffusers.image_processor import VaeImageProcessor
 
-from ...testing_utils import floats_tensor, torch_device
+from ...testing_utils import assert_tensors_close, floats_tensor, torch_device
 from ..testing_utils import BasePipelineTesterConfig, MemoryTesterMixin, PipelineTesterMixin
 
 
@@ -178,6 +178,23 @@ class TestFlux2KleinInpaintPipeline(Flux2KleinInpaintPipelineTesterConfig, Pipel
         assert (output_height, output_width) == (expected_height, expected_width), (
             f"Output shape {image.shape} does not match expected shape {(expected_height, expected_width)} when conditioned on a reference image."
         )
+
+    def test_flux2_klein_inpaint_image_reference_chw_matching_latent_channels(self):
+        pipe = self.get_pipeline().to(torch_device)
+
+        ref_height = pipe.latent_channels * 4
+        ref_width = ref_height * 2
+        ref_image = floats_tensor((3, ref_height, ref_width), rng=random.Random(1)).to(torch_device)
+
+        inputs_chw = self.get_dummy_inputs()
+        inputs_chw["image_reference"] = ref_image
+        output_chw = pipe(**inputs_chw).images[0]
+
+        inputs_bchw = self.get_dummy_inputs()
+        inputs_bchw["image_reference"] = ref_image.unsqueeze(0)
+        output_bchw = pipe(**inputs_bchw).images[0]
+
+        assert_tensors_close(output_chw, output_bchw, atol=1e-5)
 
     def test_flux2_klein_inpaint_padding_mask_crop_overlay(self):
         pipe = self.get_pipeline().to(torch_device)
