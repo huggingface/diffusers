@@ -12,7 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import importlib
+import inspect
+import pkgutil
 
+import diffusers.modular_pipelines
 from diffusers.modular_pipelines import (
     AutoPipelineBlocks,
     ConditionalPipelineBlocks,
@@ -435,3 +439,73 @@ class TestConditionalBlocksBranchDefaults:
         state = pipe(prompt="p", image="i", strength=0.7)
         assert state.get("strength_seen_first") == 0.7
         assert state.get("strength") == 0.7
+
+
+# Triggers that are neither workflow inputs nor intermediate outputs. Do not add new ones: remove an entry once its
+# blockset is migrated, see https://github.com/huggingface/diffusers/issues/15100
+KNOWN_TRIGGER_VIOLATIONS = {
+    ("Cosmos3OmniBlocks", "control_videos"),
+    ("ErnieImageAutoBlocks", "use_pe"),
+    ("LTX2AutoBlocks", "conditioning_attention_mask"),
+    ("LTX2AutoBlocks", "conditioning_attention_strength"),
+    ("LTX2AutoBlocks", "enable_prompt_enhancement"),
+    ("LTX25AutoBlocks", "conditioning_attention_mask"),
+    ("LTX25AutoBlocks", "conditioning_attention_strength"),
+    ("LTX25AutoBlocks", "enable_prompt_enhancement"),
+    ("StableDiffusionXLAutoBlocks", "padding_mask_crop"),
+}
+
+
+def get_released_blocksets():
+    """Every blockset defined in a `modular_blocks_*` module that declares a `_workflow_map`."""
+    blocksets = []
+    package = diffusers.modular_pipelines
+    for module_info in pkgutil.walk_packages(package.__path__, package.__name__ + "."):
+        if not module_info.name.rsplit(".", 1)[-1].startswith("modular_blocks"):
+            continue
+        module = importlib.import_module(module_info.name)
+        for _, cls in inspect.getmembers(module, inspect.isclass):
+            if (
+                cls.__module__ == module.__name__
+                and issubclass(cls, SequentialPipelineBlocks)
+                and cls._workflow_map is not None
+            ):
+                blocksets.append(cls)
+    return blocksets
+
+
+def get_all_blocks(block):
+    yield block
+    for sub_block in block.sub_blocks.values():
+        yield from get_all_blocks(sub_block)
+
+
+def get_trigger_violations(blockset_class):
+    allowed = set()
+    for entry in blockset_class._workflow_map.values():
+        # a tuple lists alternative spellings of the same workflow
+        for workflow_inputs in entry if isinstance(entry, tuple) else (entry,):
+            allowed.update(workflow_inputs)
+
+    triggers = set()
+    for block in get_all_blocks(blockset_class()):
+        allowed.update(output.name for output in block.intermediate_outputs)
+        if isinstance(block, ConditionalPipelineBlocks):
+            triggers.update(trigger for trigger in block.block_trigger_inputs if trigger is not None)
+    return {(blockset_class.__name__, trigger) for trigger in triggers - allowed}
+
+
+class TestReleasedBlocksetTriggers:
+    def test_triggers_are_workflow_inputs_or_intermediates(self):
+        blocksets = get_released_blocksets()
+        assert blocksets, "No released blocksets found"
+        violations = set().union(*(get_trigger_violations(blockset) for blockset in blocksets))
+
+        new = sorted(violations - KNOWN_TRIGGER_VIOLATIONS)
+        assert not new, (
+            f"(blockset, trigger) pairs that are neither a `_workflow_map` input nor an intermediate output: {new}. "
+            "See the `ConditionalPipelineBlocks` docstring for alternatives."
+        )
+
+        outdated = sorted(KNOWN_TRIGGER_VIOLATIONS - violations)
+        assert not outdated, f"No longer violations, remove from `KNOWN_TRIGGER_VIOLATIONS`: {outdated}"
