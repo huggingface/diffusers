@@ -68,8 +68,6 @@ class KDPM2DiscreteSchedulerTest(SchedulerCommonTest):
             assert abs(result_mean.item() - 0.0002) < 1e-3
 
     def test_full_loop_no_noise(self):
-        if torch_device == "mps":
-            return
         scheduler_class = self.scheduler_classes[0]
         scheduler_config = self.get_scheduler_config()
         scheduler = scheduler_class(**scheduler_config)
@@ -91,17 +89,10 @@ class KDPM2DiscreteSchedulerTest(SchedulerCommonTest):
         result_sum = torch.sum(torch.abs(sample))
         result_mean = torch.mean(torch.abs(sample))
 
-        if torch_device in ["cpu", "mps"]:
-            assert abs(result_sum.item() - 20.4125) < 1e-2
-            assert abs(result_mean.item() - 0.0266) < 1e-3
-        else:
-            # CUDA
-            assert abs(result_sum.item() - 20.4125) < 1e-2
-            assert abs(result_mean.item() - 0.0266) < 1e-3
+        assert abs(result_sum.item() - 20.4125) < 1e-2
+        assert abs(result_mean.item() - 0.0266) < 1e-3
 
     def test_full_loop_device(self):
-        if torch_device == "mps":
-            return
         scheduler_class = self.scheduler_classes[0]
         scheduler_config = self.get_scheduler_config()
         scheduler = scheduler_class(**scheduler_config)
@@ -122,18 +113,10 @@ class KDPM2DiscreteSchedulerTest(SchedulerCommonTest):
         result_sum = torch.sum(torch.abs(sample))
         result_mean = torch.mean(torch.abs(sample))
 
-        if str(torch_device).startswith("cpu"):
-            # The following sum varies between 148 and 156 on mps. Why?
-            assert abs(result_sum.item() - 20.4125) < 1e-2
-            assert abs(result_mean.item() - 0.0266) < 1e-3
-        else:
-            # CUDA
-            assert abs(result_sum.item() - 20.4125) < 1e-2
-            assert abs(result_mean.item() - 0.0266) < 1e-3
+        assert abs(result_sum.item() - 20.4125) < 1e-2
+        assert abs(result_mean.item() - 0.0266) < 1e-3
 
     def test_full_loop_with_noise(self):
-        if torch_device == "mps":
-            return
         scheduler_class = self.scheduler_classes[0]
         scheduler_config = self.get_scheduler_config()
         scheduler = scheduler_class(**scheduler_config)
@@ -170,3 +153,27 @@ class KDPM2DiscreteSchedulerTest(SchedulerCommonTest):
 
     def test_exponential_sigmas(self):
         self.check_over_configs(use_exponential_sigmas=True)
+
+    def test_sigmas_interpol_finite_full_loop(self):
+        scheduler_class = self.scheduler_classes[0]
+        model = self.dummy_model()
+
+        for sigma_config in [
+            {},
+            {"use_karras_sigmas": True},
+            {"use_exponential_sigmas": True},
+            {"use_beta_sigmas": True},
+        ]:
+            scheduler = scheduler_class(**self.get_scheduler_config(**sigma_config))
+            scheduler.set_timesteps(self.num_inference_steps, device=torch_device)
+
+            assert torch.isfinite(scheduler.sigmas_interpol).all()
+            assert torch.isfinite(scheduler.timesteps).all()
+
+            sample = self.dummy_sample_deter.to(torch_device) * scheduler.init_noise_sigma
+            for t in scheduler.timesteps:
+                sample = scheduler.scale_model_input(sample, t)
+                model_output = model(sample, t)
+                sample = scheduler.step(model_output, t, sample).prev_sample
+
+            assert torch.isfinite(sample).all()
