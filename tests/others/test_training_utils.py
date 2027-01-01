@@ -55,3 +55,20 @@ class TestFindNearestBucket:
         assert find_nearest_bucket(1000, 750, buckets) == 0
         assert find_nearest_bucket(750, 1000, buckets) == 1
         assert find_nearest_bucket(1010, 1010, buckets) == 2
+
+    def test_relative_aspect_ratio_not_absolute_difference(self):
+        # A 1000x1000 image crops 40% for 600x1000 and 33% for 900x600, so 900x600 wins. Absolute aspect-ratio
+        # differences (0.4 vs 0.5) and pixel distances (400 vs 500) would both pick 600x1000 instead.
+        buckets = [(600, 1000), (900, 600)]
+        assert find_nearest_bucket(1000, 1000, buckets) == 1
+
+    def test_relative_aspect_ratio_for_non_square_image(self):
+        # A 1000x750 image crops 25% for 1024x1024 and 11% for 1536x1024. Distance from the image size alone would
+        # pick the smaller square bucket.
+        buckets = [(1024, 1024), (1536, 1024)]
+        assert find_nearest_bucket(1000, 750, buckets) == 1
+
+    def test_non_square_buckets_with_same_aspect_ratio(self):
+        buckets = [(768, 512), (1536, 1024)]
+        assert find_nearest_bucket(1536, 1024, buckets) == 1
+        assert find_nearest_bucket(768, 512, buckets) == 0
