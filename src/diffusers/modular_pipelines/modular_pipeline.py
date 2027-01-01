@@ -220,6 +220,7 @@ MODULAR_PIPELINE_MAPPING = OrderedDict(
         ("minimax-h3", _create_default_map_fn("MiniMaxH3ModularPipeline")),
         ("minimax-h3-image", _create_default_map_fn("MiniMaxH3ImageModularPipeline")),
         ("minimax-music3", _create_default_map_fn("MiniMaxMusic3ModularPipeline")),
+        ("diffusion-gemma", _create_default_map_fn("DiffusionGemmaModularPipeline")),
         ("pan2", _create_default_map_fn("PAN2ModularPipeline")),
         ("pika-h3-flex", _create_default_map_fn("PikaH3FlexModularPipeline")),
         ("p-image-oss", _create_default_map_fn("PImageOSSModularPipeline")),
