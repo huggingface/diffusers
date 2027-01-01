@@ -8,6 +8,14 @@ Shared reference for pipeline-related conventions, patterns, and gotchas.
 
 When adding a new pipeline (or reviewing one), skim `pipeline_flux.py`, `pipeline_flux2.py`, `pipeline_qwenimage.py`, `pipeline_wan.py` first to establish the pattern. Most conventions (class structure, mixin set, `__call__` shape — input validation → encode prompt → timesteps → latent prep → denoise loop → decode — `encode_prompt` / `prepare_latents` shape, `output_type` / `generator` / `progress_bar` plumbing, `@torch.no_grad()` on `__call__`, LoRA mixin, `from_single_file` support, etc.) are easiest to internalize by comparison rather than from a fixed list.
 
+## Changes in `transformers` behavior
+
+If a pipeline relies on newer behavior of an existing `transformers` class, always check the minimum version with `is_transformers_version("<", minimum_version)`. Older versions can import the class and silently produce incorrect results.
+
+If the whole pipeline needs the behavior, check in `__init__`. If only one code path needs it, check in the method or helper that uses it. Avoid module-level checks because they can break `AutoPipelineFor*` imports for unrelated pipelines. On older versions, raise `ImportError` naming the minimum version and the required feature.
+
+For example, `Ideogram46Pipeline.__init__` checks for `transformers>=5.18.0` because the text encoder needs the `tie_last_hidden_states` config flag.
+
 ## File structure
 
 ```

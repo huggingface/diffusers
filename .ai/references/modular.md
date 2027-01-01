@@ -6,6 +6,14 @@ Shared reference for modular pipeline conventions, patterns, and gotchas.
 
 When adding a new modular pipeline (or reviewing one), skim `src/diffusers/modular_pipelines/qwenimage/`, `src/diffusers/modular_pipelines/flux2/`, `src/diffusers/modular_pipelines/wan/`, and `src/diffusers/modular_pipelines/helios/` first to establish the pattern. Most conventions (file split between `encoders.py` / `before_denoise.py` / `denoise.py` / `decoders.py`, how `expected_components` / `inputs` / `intermediate_outputs` are declared, the denoise-loop wrapping with `LoopSequentialPipelineBlocks`, top-level assembly via `AutoPipelineBlocks` / `SequentialPipelineBlocks` in `modular_blocks_<model>.py`, the `ModularPipeline` subclass shape, the guider-abstracted denoise body, `kwargs_type="denoiser_input_fields"` plumbing) are easiest to internalize by comparison rather than from a fixed list.
 
+## Changes in `transformers` behavior
+
+If a block relies on newer behavior of an existing `transformers` class, always check the minimum version with `is_transformers_version("<", minimum_version)`. Older versions can import the class and silently produce incorrect results.
+
+Run the check in the block's `__call__` or the helper that uses the feature. A module-level check can prevent users from importing unrelated blocks. On older versions, raise `ImportError` naming the minimum version and the required feature.
+
+For example, `_encode_prompts` in `modular_pipelines/ideogram4_6/encoders.py` checks for `transformers>=5.18.0` because the text encoder needs the `tie_last_hidden_states` config flag.
+
 ## Running a modular pipeline
 
 This section provides guidance on how to execute pipelines and blocks — in scripts, debugging sessions, and tests alike.
