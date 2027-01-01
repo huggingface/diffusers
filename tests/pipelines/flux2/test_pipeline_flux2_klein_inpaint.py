@@ -179,6 +179,16 @@ class TestFlux2KleinInpaintPipeline(Flux2KleinInpaintPipelineTesterConfig, Pipel
             f"Output shape {image.shape} does not match expected shape {(expected_height, expected_width)} when conditioned on a reference image."
         )
 
+    def test_image_reference_chw_height_matches_latent_channels(self):
+        pipe = self.get_pipeline().to(torch_device)
+        height = pipe.latent_channels * 4
+        reference = floats_tensor((3, height, 32), rng=random.Random(1)).to(torch_device)
+
+        expected = pipe(**self.get_dummy_inputs(), image_reference=reference.unsqueeze(0)).images
+        actual = pipe(**self.get_dummy_inputs(), image_reference=reference).images
+
+        torch.testing.assert_close(actual, expected)
+
     def test_flux2_klein_inpaint_padding_mask_crop_overlay(self):
         pipe = self.get_pipeline().to(torch_device)
         inputs = self.get_dummy_inputs()
