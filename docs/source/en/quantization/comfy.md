@@ -53,6 +53,45 @@ image = pipe(
 ).images[0]
 ```
 
+## Convert a Diffusers checkpoint
+
+From a Diffusers checkout, run [convert_diffusers_to_comfy.py](https://github.com/huggingface/diffusers/blob/main/scripts/convert_diffusers_to_comfy.py) with a Hub model ID or local path. The script writes one safetensors file and keeps the Diffusers parameter names.
+
+```bash
+python scripts/convert_diffusers_to_comfy.py Tongyi-MAI/Z-Image-Turbo z-image-int8.safetensors --subfolder transformer
+```
+
+The script loads the model in BF16 and quantizes eligible linear layers one at a time. It leaves precision-sensitive layers in floating point. By default it uses INT8 and applies ConvRot when the input width is divisible by 256. Use `--quant-format` to select `float8_e4m3fn`, `float8_e5m2`, `nvfp4`, or `mxfp8`.
+
+Pass the original model ID or local path as `config` so `from_single_file` can reconstruct the model. Include `subfolder` if the model's `config.json` is in a subfolder.
+
+```python
+from diffusers import ComfyQuantizationConfig, ZImageTransformer2DModel
+
+transformer = ZImageTransformer2DModel.from_single_file(
+    "z-image-int8.safetensors",
+    config="Tongyi-MAI/Z-Image-Turbo",
+    subfolder="transformer",
+    quantization_config=ComfyQuantizationConfig(),
+)
+```
+
+### Mix formats in one checkpoint
+
+Use `--layer-format PATTERN FORMAT` to override `--quant-format` for eligible linear layers. Patterns match full Diffusers module names without `.weight`. Quote wildcards so the shell leaves them intact. If several patterns match, the last one wins.
+
+```bash
+python scripts/convert_diffusers_to_comfy.py Tongyi-MAI/Z-Image-Turbo z-image-mixed.safetensors \
+    --subfolder transformer --quant-format int8_tensorwise \
+    --layer-format 'layers.*.attention.*' float8_e4m3fn \
+    --layer-format 'layers.*.feed_forward.*' nvfp4 \
+    --layer-format 'layers.0.feed_forward.*' bf16
+```
+
+This keeps the first block's feed-forward layers in BF16. Other eligible layers outside the patterns use INT8. INT8 requires both linear dimensions to be multiples of four, so the script leaves incompatible layers in BF16.
+
+To quantize only selected layers, set `--quant-format bf16` and specify their formats with `--layer-format`. Load the resulting file with the same `from_single_file` call as above. The loader reads each layer's format from the file.
+
 ## Validated formats
 
 The quantizer reads each layer's uint8 JSON `comfy_quant` marker, or the `_quantization_metadata` entry in the safetensors header, and bundles the packed weight with its scales and other sidecar tensors before checkpoint conversion.
