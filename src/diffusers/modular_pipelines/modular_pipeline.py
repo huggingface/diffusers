@@ -30,6 +30,7 @@ from tqdm.auto import tqdm
 from typing_extensions import Self
 
 from ..configuration_utils import ConfigMixin, FrozenDict
+from ..guiders import BaseGuidance
 from ..models.auto_model import AutoModel
 from ..models.modeling_utils import ModelMixin
 from ..pipelines.pipeline_loading_utils import (
@@ -2996,6 +2997,11 @@ class ModularPipeline(ConfigMixin, PushToHubMixin):
             - If `output` is list[str]: Dictionary mapping output names to their values from the state (e.g.
               `output=["image", "latents"]`)
         """
+        # Prompt encoding reads num_conditions before denoising sets the first timestep.
+        guider = getattr(self, "guider", None)
+        if isinstance(guider, BaseGuidance):
+            guider._reset_step_state()
+
         if state is None:
             state = PipelineState()
         else:
