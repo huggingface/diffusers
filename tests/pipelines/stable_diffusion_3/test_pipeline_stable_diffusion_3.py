@@ -1,4 +1,5 @@
 import gc
+import logging
 
 import numpy as np
 import pytest
@@ -13,9 +14,13 @@ from transformers import (
 )
 
 from diffusers import AutoencoderKL, FlowMatchEulerDiscreteScheduler, SD3Transformer2DModel, StableDiffusion3Pipeline
+from diffusers.modular_pipelines.stable_diffusion_3.encoders import (
+    _get_t5_prompt_embeds as modular_get_t5_prompt_embeds,
+)
 
 from ...models.testing_utils.lora import check_if_lora_correctly_set
 from ...testing_utils import (
+    CaptureLogger,
     assert_tensors_close,
     backend_empty_cache,
     numpy_cosine_similarity_distance,
@@ -171,6 +176,54 @@ class TestStableDiffusion3Pipeline(StableDiffusion3PipelineTesterConfig, Pipelin
 
         assert not torch.allclose(output_full, output_skip, atol=1e-5), "Outputs should differ when layers are skipped"
         assert output_full.shape == output_skip.shape, "Outputs should have the same shape"
+
+    def test_t5_prompt_truncation_warning(self):
+        components = self.get_dummy_components()
+        pipe = self.pipeline_class(**components).to(torch_device)
+        pipe.set_progress_bar_config(disable=None)
+
+        max_sequence_length = 8
+        prompt = "one two three four five six seven eight nine ten"
+        untruncated_ids = pipe.tokenizer_3(prompt, padding="longest", return_tensors="pt").input_ids
+        expected_removed_text = pipe.tokenizer_3.batch_decode(untruncated_ids[:, max_sequence_length - 1 : -1])
+        assert expected_removed_text != [""]
+        assert "nine ten" in expected_removed_text[0]
+
+        expected_warning = f"The following part of your input was truncated because `max_sequence_length` is set to  {max_sequence_length} tokens: {expected_removed_text}"
+
+        logger = logging.getLogger("diffusers.pipelines.stable_diffusion_3.pipeline_stable_diffusion_3")
+        prev_level = logger.level
+        logger.setLevel(logging.WARNING)
+        try:
+            with CaptureLogger(logger) as cap_logger:
+                pipe.encode_prompt(
+                    prompt="forest",
+                    prompt_2="forest",
+                    prompt_3=prompt,
+                    max_sequence_length=max_sequence_length,
+                    device=torch_device,
+                )
+        finally:
+            logger.setLevel(prev_level)
+
+        assert expected_warning in cap_logger.out
+
+        modular_logger = logging.getLogger("diffusers.modular_pipelines.stable_diffusion_3.encoders")
+        prev_modular_level = modular_logger.level
+        modular_logger.setLevel(logging.WARNING)
+        try:
+            with CaptureLogger(modular_logger) as modular_cap_logger:
+                modular_get_t5_prompt_embeds(
+                    pipe.text_encoder_3,
+                    pipe.tokenizer_3,
+                    prompt=prompt,
+                    max_sequence_length=max_sequence_length,
+                    device=torch_device,
+                )
+        finally:
+            modular_logger.setLevel(prev_modular_level)
+
+        assert expected_warning in modular_cap_logger.out
 
 
 class TestStableDiffusion3PipelineLoRA(StableDiffusion3PipelineTesterConfig, LoraTesterMixin):
