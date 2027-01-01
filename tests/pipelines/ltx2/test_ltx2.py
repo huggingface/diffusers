@@ -65,6 +65,29 @@ class LTX2PipelineTesterConfig(LTX2BaseTesterConfig):
         }
 
 
+class _TokenizerWithoutBos:
+    """The real test tokenizer, made to add no special tokens, as Gemma 4's tokenizer behaves.
+
+    There is no tiny Gemma 4 tokenizer to test with, and Gemma 3's adds `<bos>` by itself.
+    """
+
+    def __init__(self, tokenizer):
+        self._tokenizer = tokenizer
+
+    def __getattr__(self, name):
+        return getattr(self._tokenizer, name)
+
+    def __setattr__(self, name, value):
+        if name == "_tokenizer":
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self._tokenizer, name, value)
+
+    def __call__(self, *args, **kwargs):
+        kwargs["add_special_tokens"] = False
+        return self._tokenizer(*args, **kwargs)
+
+
 class TestLTX2Pipeline(LTX2PipelineTesterConfig, PipelineTesterMixin):
     def test_inference(self):
         # Run on CPU: the expected slices below are CPU-specific.
@@ -148,6 +171,22 @@ class TestLTX2Pipeline(LTX2PipelineTesterConfig, PipelineTesterMixin):
 
     def test_inference_batch_single_identical(self, batch_size=2, expected_max_diff=2e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+
+    def test_prompt_embeds_do_not_depend_on_whether_the_tokenizer_adds_bos(self):
+        pipe = self.get_pipeline()
+        prompts = ["a robot dancing", "a cat"]
+        expected, expected_mask = pipe._get_gemma_prompt_embeds(prompts, max_sequence_length=16, device="cpu")
+
+        # A tokenizer that does not add <bos> itself (Gemma 4) must give the same embeddings, and a prompt that
+        # already starts with <bos> must not get a second one.
+        pipe.tokenizer = _TokenizerWithoutBos(pipe.tokenizer)
+        assert pipe.tokenizer("a robot").input_ids[:1] != [pipe.tokenizer.bos_token_id]
+        embeds, mask = pipe._get_gemma_prompt_embeds(
+            ["a robot dancing", "<bos>a cat"], max_sequence_length=16, device="cpu"
+        )
+
+        assert torch.equal(mask, expected_mask)
+        assert_tensors_close(embeds, expected, atol=1e-6, rtol=1e-6)
 
     def test_auto_duration_produces_a_grid_valid_frame_count(self):
         pipe = self.get_pipeline_with_duration_head()
