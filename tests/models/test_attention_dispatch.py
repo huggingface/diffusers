@@ -388,3 +388,152 @@ class TestNativeAttentionRocmKVPacking:
         monkeypatch.setattr(attention_dispatch, "_rocm_sdpa_pack_kv_min_bytes", lambda device: None)
         ref = dispatch_attention_fn(query, key, value, backend=AttentionBackendName.NATIVE)
         assert torch.equal(out, ref)
+
+
+@is_attention
+@is_context_parallel
+class TestTemplatedRingAttentionCheckpoint:
+    """CPU regression test ensuring ring backward unpacks `ctx.saved_tensors` only once under AC."""
+
+    @pytest.mark.parametrize("use_reentrant", [False, True])
+    def test_backward_under_activation_checkpointing(self, monkeypatch, use_reentrant):
+        import threading
+
+        from torch.utils.checkpoint import checkpoint
+
+        def forward_op(
+            ctx,
+            q,
+            k,
+            v,
+            attn_mask,
+            dropout_p,
+            is_causal,
+            scale,
+            enable_gqa,
+            return_lse,
+            _save_ctx=True,
+            _parallel_config=None,
+        ):
+            s = torch.einsum("bqhd,bkhd->bhqk", q, k) * scale
+            lse = torch.logsumexp(s, dim=-1)
+            out = torch.einsum("bhqk,bkhd->bqhd", torch.softmax(s, dim=-1), v)
+            if _save_ctx:
+                ctx.save_for_backward(q, k, v)
+            return out, lse.transpose(1, 2)
+
+        def backward_op(ctx, grad_out, query=None, key=None, value=None, out=None, lse=None):
+            # Mirror built-in backward ops (_native_flash, _native_cudnn, etc.), which read
+            # `ctx.saved_tensors` on every ring iteration.
+            saved_q, saved_k, saved_v = ctx.saved_tensors
+            query = saved_q if query is None else query
+            key = saved_k if key is None else key
+            value = saved_v if value is None else value
+            scale = query.shape[-1] ** -0.5
+            s = torch.einsum("bqhd,bkhd->bhqk", query, key) * scale
+            p = torch.exp(s - lse.transpose(1, 2).unsqueeze(-1))
+            do = grad_out.to(p.dtype)
+            dv = torch.einsum("bhqk,bqhd->bkhd", p, do)
+            dp = torch.einsum("bqhd,bkhd->bhqk", do, value)
+            delta = (do * out).sum(-1).transpose(1, 2).unsqueeze(-1)
+            ds = p * (dp - delta)
+            dq = torch.einsum("bhqk,bkhd->bqhd", ds, key) * scale
+            dk = torch.einsum("bhqk,bqhd->bkhd", ds, query) * scale
+            return dq, dk, dv
+
+        ring_degree = 2
+        torch.manual_seed(0)
+        b, seq_len, heads, dim = 1, 8 * ring_degree, 2, 16
+        scale = dim**-0.5
+        q = torch.randn(b, seq_len, heads, dim, dtype=torch.float64)
+        k = torch.randn(b, seq_len, heads, dim, dtype=torch.float64)
+        v = torch.randn(b, seq_len, heads, dim, dtype=torch.float64)
+        grad_out = torch.randn(b, seq_len, heads, dim, dtype=torch.float64)
+
+        qr, kr, vr = (t.clone().requires_grad_() for t in (q, k, v))
+        ref_out = F.scaled_dot_product_attention(
+            qr.transpose(1, 2), kr.transpose(1, 2), vr.transpose(1, 2), scale=scale
+        ).transpose(1, 2)
+        ref_out.backward(grad_out)
+
+        barrier = threading.Barrier(ring_degree)
+        gather_slots = [None] * ring_degree
+        permute_slots = [None] * ring_degree
+        rank_local = threading.local()
+
+        def fake_all_gather(tensor, gather_dim, group):
+            r = rank_local.rank
+            gather_slots[r] = tensor.clone()
+            barrier.wait()
+            out = torch.cat(gather_slots, dim=gather_dim)
+            barrier.wait()
+            return out
+
+        def fake_permute(tensor, permute_indices, group):
+            r = rank_local.rank
+            permute_slots[permute_indices[r]] = tensor.clone()
+            barrier.wait()
+            out = permute_slots[r]
+            barrier.wait()
+            return out
+
+        monkeypatch.setattr(attention_dispatch.funcol, "all_gather_tensor", fake_all_gather)
+        monkeypatch.setattr(attention_dispatch.funcol, "permute_tensor", fake_permute)
+        monkeypatch.setattr(attention_dispatch, "_wait_tensor", lambda tensor: tensor)
+
+        results = [None] * ring_degree
+        errors = [None] * ring_degree
+
+        def worker(r):
+            try:
+                rank_local.rank = r
+                fake_mesh = types.SimpleNamespace(get_group=lambda: None)
+                cp_cfg = types.SimpleNamespace(
+                    _ring_mesh=fake_mesh,
+                    _ring_local_rank=r,
+                    ring_degree=ring_degree,
+                    convert_to_fp32=True,
+                )
+                par_cfg = types.SimpleNamespace(context_parallel_config=cp_cfg)
+                sl = slice(r * seq_len // ring_degree, (r + 1) * seq_len // ring_degree)
+                ql, kl, vl = (t[:, sl].clone().requires_grad_() for t in (q, k, v))
+
+                def run_ring(qi, ki, vi):
+                    return attention_dispatch.TemplatedRingAttention.apply(
+                        qi,
+                        ki,
+                        vi,
+                        None,
+                        0.0,
+                        False,
+                        scale,
+                        False,
+                        False,
+                        forward_op,
+                        backward_op,
+                        par_cfg,
+                    )
+
+                out_l = checkpoint(run_ring, ql, kl, vl, use_reentrant=use_reentrant)
+                out_l.backward(grad_out[:, sl])
+                results[r] = (ql.grad.clone(), kl.grad.clone(), vl.grad.clone())
+            except BaseException as exc:  # noqa: BLE001
+                errors[r] = exc
+                barrier.abort()
+
+        threads = [threading.Thread(target=worker, args=(r,)) for r in range(ring_degree)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        for exc in errors:
+            if exc is not None:
+                raise exc
+
+        dq = torch.cat([res[0] for res in results], dim=1)
+        dk = torch.cat([res[1] for res in results], dim=1)
+        dv = torch.cat([res[2] for res in results], dim=1)
+        torch.testing.assert_close(dq, qr.grad, atol=1e-6, rtol=1e-6)
+        torch.testing.assert_close(dk, kr.grad, atol=1e-6, rtol=1e-6)
+        torch.testing.assert_close(dv, vr.grad, atol=1e-6, rtol=1e-6)
