@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
 import torch
 
 from diffusers import JoyImageEditTransformer3DModel
@@ -104,3 +105,41 @@ class TestJoyImageEditTransformerAttention(JoyImageEditTransformerTesterConfig, 
 
 class TestJoyImageEditTransformerCompile(JoyImageEditTransformerTesterConfig, TorchCompileTesterMixin):
     pass
+
+
+class TestJoyImageEditTransformerEncoderAttentionMask:
+    """Regression test for #15569: padding text tokens must not affect the output."""
+
+    @pytest.mark.parametrize("mask_dtype", [torch.long, torch.bool])
+    def test_padding_tokens_do_not_affect_output(self, mask_dtype):
+        torch.manual_seed(0)
+        model = JoyImageEditTransformer3DModel(
+            patch_size=[1, 2, 2],
+            in_channels=16,
+            hidden_size=32,
+            num_attention_heads=2,
+            text_dim=16,
+            num_layers=1,
+            rope_dim_list=[4, 6, 6],
+            theta=256,
+        ).eval()
+
+        latents = torch.randn(1, 16, 1, 4, 4)
+        text = torch.randn(1, 5, 16)
+        padded_text = torch.cat([text, torch.zeros(1, 7, 16)], dim=1)
+        mask = torch.tensor([[1] * 5 + [0] * 7], dtype=mask_dtype)
+        timestep = torch.tensor([500.0])
+
+        with torch.no_grad():
+            unpadded = model(
+                hidden_states=latents, timestep=timestep, encoder_hidden_states=text, return_dict=False
+            )[0]
+            padded = model(
+                hidden_states=latents,
+                timestep=timestep,
+                encoder_hidden_states=padded_text,
+                encoder_attention_mask=mask,
+                return_dict=False,
+            )[0]
+
+        assert torch.allclose(unpadded, padded, atol=1e-5), (unpadded - padded).abs().max().item()

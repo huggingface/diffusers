@@ -107,11 +107,22 @@ class JoyImageAttnProcessor:
         attn: "JoyImageAttention",
         hidden_states: torch.Tensor,  # image stream  (B, S_img, D)
         encoder_hidden_states: torch.Tensor = None,  # text stream  (B, S_txt, D)
+        encoder_attention_mask: torch.Tensor = None,  # text padding mask  (B, S_txt), 1/True = valid token
         image_rotary_emb: Tuple[torch.Tensor, torch.Tensor] | None = None,
         **kwargs,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         if encoder_hidden_states is None:
             raise ValueError("JoyImageAttnProcessor requires encoder_hidden_states (text stream)")
+
+        # Joint key mask in [image, text] order: image tokens are always valid, text padding
+        # tokens (mask 0/False) must not be attended to.
+        attention_mask = None
+        if encoder_attention_mask is not None:
+            image_mask = torch.ones(
+                (hidden_states.shape[0], hidden_states.shape[1]), dtype=torch.bool, device=hidden_states.device
+            )
+            attention_mask = torch.cat([image_mask, encoder_attention_mask.to(torch.bool)], dim=1)
+            attention_mask = attention_mask[:, None, None, :]
 
         heads = attn.heads
 
@@ -155,7 +166,7 @@ class JoyImageAttnProcessor:
             joint_query,
             joint_key,
             joint_value,
-            attn_mask=None,
+            attn_mask=attention_mask,
             dropout_p=0.0,
             is_causal=False,
             backend=self._attention_backend,
@@ -224,6 +235,7 @@ class JoyImageAttention(nn.Module, AttentionModuleMixin):
         self,
         hidden_states: torch.Tensor,
         encoder_hidden_states: torch.Tensor | None = None,
+        encoder_attention_mask: torch.Tensor | None = None,
         image_rotary_emb: Tuple[torch.Tensor, torch.Tensor] | None = None,
         **kwargs,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -235,7 +247,9 @@ class JoyImageAttention(nn.Module, AttentionModuleMixin):
                 f"{self.processor.__class__.__name__} and will be ignored."
             )
         kwargs = {k: w for k, w in kwargs.items() if k in attn_parameters}
-        return self.processor(self, hidden_states, encoder_hidden_states, image_rotary_emb, **kwargs)
+        return self.processor(
+            self, hidden_states, encoder_hidden_states, encoder_attention_mask, image_rotary_emb, **kwargs
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -286,6 +300,7 @@ class JoyImageTransformerBlock(nn.Module):
         encoder_hidden_states: torch.Tensor,
         temb: torch.Tensor,
         image_rotary_emb: Tuple[torch.Tensor, torch.Tensor] | None = None,
+        encoder_attention_mask: torch.Tensor | None = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         # modulation
         (
@@ -314,6 +329,7 @@ class JoyImageTransformerBlock(nn.Module):
         img_attn, txt_attn = self.attn(
             hidden_states=img_modulated,
             encoder_hidden_states=txt_modulated,
+            encoder_attention_mask=encoder_attention_mask,
             image_rotary_emb=image_rotary_emb,
         )
 
@@ -527,6 +543,7 @@ class JoyImageEditTransformer3DModel(ModelMixin, ConfigMixin, AttentionMixin):
         hidden_states: torch.Tensor,
         timestep: torch.Tensor,
         encoder_hidden_states: torch.Tensor = None,
+        encoder_attention_mask: torch.Tensor = None,
         return_dict: bool = True,
     ) -> Transformer2DModelOutput | tuple[torch.Tensor]:
         """
@@ -539,6 +556,10 @@ class JoyImageEditTransformer3DModel(ModelMixin, ConfigMixin, AttentionMixin):
                 Used to indicate denoising step.
             encoder_hidden_states (`torch.Tensor`, *optional*):
                 Conditional embeddings (embeddings computed from the input conditions such as prompts) to use.
+            encoder_attention_mask (`torch.Tensor` of shape `(batch_size, text_sequence_length)`, *optional*):
+                Mask for `encoder_hidden_states` where 1 (or `True`) marks a valid text token and 0 (or `False`)
+                marks padding. Padding tokens are excluded from the joint attention so that a prompt's result does
+                not depend on the other prompts in the batch.
             return_dict (`bool`, *optional*, defaults to `True`):
                 Whether or not to return a [`~models.transformer_2d.Transformer2DModelOutput`] instead of a plain
                 tuple.
@@ -584,13 +605,16 @@ class JoyImageEditTransformer3DModel(ModelMixin, ConfigMixin, AttentionMixin):
         # main loop
         for block in self.double_blocks:
             if torch.is_grad_enabled() and self.gradient_checkpointing:
-                img, txt = self._gradient_checkpointing_func(block, img, txt, vec, (vis_freqs, txt_freqs))
+                img, txt = self._gradient_checkpointing_func(
+                    block, img, txt, vec, (vis_freqs, txt_freqs), encoder_attention_mask
+                )
             else:
                 img, txt = block(
                     hidden_states=img,
                     encoder_hidden_states=txt,
                     temb=vec,
                     image_rotary_emb=(vis_freqs, txt_freqs),
+                    encoder_attention_mask=encoder_attention_mask,
                 )
 
         # final layer
