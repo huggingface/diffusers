@@ -19,36 +19,37 @@ from dataclasses import dataclass
 import torch
 
 from ..configuration_utils import ConfigMixin, register_to_config
-from ..utils import BaseOutput
-from .scheduling_utils import SchedulerMixin
+from ..utils import deprecate
+from .scheduling_utils import DiscreteSchedulerOutput, SchedulerMixin
 
 
 @dataclass
-class BlockRefinementSchedulerOutput(BaseOutput):
+class BlockRefinementSchedulerOutput(DiscreteSchedulerOutput):
     """
-    Output class for block refinement scheduling.
+    Deprecated output class for [`BlockRefinementScheduler`], kept for one release.
 
-    Args:
-        prev_sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
-            Updated block tokens after the current refinement step.
-        transfer_index (`torch.BoolTensor` of shape `(batch_size, block_length)`):
-            Boolean mask indicating which tokens were committed (mask-filling).
-        editing_transfer_index (`torch.BoolTensor` of shape `(batch_size, block_length)`):
-            Boolean mask indicating which tokens were edited (non-mask replacement).
-        sampled_tokens (`torch.LongTensor` of shape `(batch_size, block_length)`):
-            Sampled token IDs from the model logits.
-        sampled_probs (`torch.Tensor` of shape `(batch_size, block_length)`):
-            Probabilities of the sampled tokens.
-        pred_logits (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
-            The denoiser logits, passed through for self-conditioning the next step.
+    It is now a [`DiscreteSchedulerOutput`] with two deprecated aliases: `transfer_index` for `committed_mask` and
+    `editing_transfer_index` for `edited_mask`. The aliases resolve on attribute access only — `BaseOutput.__getitem__`
+    and iteration see dataclass fields, so `output["transfer_index"]` will not work.
     """
 
-    prev_sample: torch.LongTensor
-    transfer_index: torch.BoolTensor
-    editing_transfer_index: torch.BoolTensor
-    sampled_tokens: torch.LongTensor
-    sampled_probs: torch.Tensor
-    pred_logits: torch.Tensor
+    @property
+    def transfer_index(self) -> torch.BoolTensor:
+        deprecate(
+            "transfer_index",
+            "1.0.0",
+            "`transfer_index` is deprecated; use `committed_mask`, which every discrete scheduler now returns.",
+        )
+        return self.committed_mask
+
+    @property
+    def editing_transfer_index(self) -> torch.BoolTensor | None:
+        deprecate(
+            "editing_transfer_index",
+            "1.0.0",
+            "`editing_transfer_index` is deprecated; use `edited_mask`, which every discrete scheduler now returns.",
+        )
+        return self.edited_mask
 
 
 class BlockRefinementScheduler(SchedulerMixin, ConfigMixin):
@@ -61,6 +62,16 @@ class BlockRefinementScheduler(SchedulerMixin, ConfigMixin):
 
     Optionally supports editing: after all mask tokens are resolved, tokens can be replaced if the model predicts a
     different token with confidence above a positive `editing_threshold` (`None`, `0.0`, or negative disables editing).
+
+    This scheduler models the absorbing (masked) corruption process. For the uniform process, where every position
+    always holds a real token and there is no mask token, use [`UniformRefinementScheduler`].
+
+    Args:
+        block_length (`int`, defaults to 32):
+            The block size this scheduler is configured for. Pipelines read it as their default block size; the commit
+            quota itself is taken from the width of `sample`.
+        num_inference_steps (`int`, defaults to 32):
+            The number of refinement steps the commit quota is spread across.
     """
 
     order = 1
@@ -70,245 +81,85 @@ class BlockRefinementScheduler(SchedulerMixin, ConfigMixin):
         self,
         block_length: int = 32,
         num_inference_steps: int = 32,
-        threshold: float = 0.95,
-        editing_threshold: float | None = None,
-        minimal_topk: int = 1,
     ):
-        self.num_inference_steps = num_inference_steps
-        self.timesteps = torch.arange(self.num_inference_steps - 1, -1, -1, dtype=torch.long)
-        self._transfer_schedule: torch.LongTensor | None = None
-        # committed positions for the uniform corruption mode (no mask token); reset at the start of each block
-        self._committed: torch.BoolTensor | None = None
+        self.set_timesteps(num_inference_steps)
 
-    def set_timesteps(
-        self,
-        num_inference_steps: int,
-        device: str | torch.device | None = None,
-        block_length: int | None = None,
-    ) -> None:
+    def set_timesteps(self, num_inference_steps: int, device: str | torch.device | None = None) -> None:
         if num_inference_steps <= 0:
             raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
-        if block_length is None:
-            block_length = self.config.block_length
-        elif block_length <= 0:
-            raise ValueError(f"`block_length` must be > 0, got {block_length}.")
         self.num_inference_steps = num_inference_steps
-        self.timesteps = torch.arange(self.num_inference_steps - 1, -1, -1, device=device, dtype=torch.long)
-        self._transfer_schedule = self.get_num_transfer_tokens(block_length, self.num_inference_steps).to(
-            device=device if device is not None else "cpu"
-        )
-        self._committed = None
-
-    def get_num_transfer_tokens(self, block_length: int, num_inference_steps: int) -> torch.LongTensor:
-        """Evenly distribute `block_length` token commits across `num_inference_steps` steps."""
-        if num_inference_steps <= 0:
-            return torch.zeros((0,), dtype=torch.long)
-        base = block_length // num_inference_steps
-        remainder = block_length % num_inference_steps
-        out = torch.full((num_inference_steps,), base, dtype=torch.long)
-        out[:remainder] += 1
-        return out
-
-    # --- SAR sampling utilities ---
-
-    @staticmethod
-    def _top_p_filtering(logits: torch.Tensor, top_p: float | None) -> torch.Tensor:
-        """Nucleus (top-p) logit filtering."""
-        if top_p is None or top_p >= 1.0:
-            return logits
-        if not (0.0 < top_p <= 1.0):
-            raise ValueError(f"`top_p` must be in (0, 1], got {top_p}.")
-
-        sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=-1)
-        sorted_probs = torch.softmax(sorted_logits, dim=-1)
-        cumulative_probs = sorted_probs.cumsum(dim=-1)
-
-        sorted_indices_to_remove = cumulative_probs > float(top_p)
-        sorted_indices_to_remove[..., 1:] = sorted_indices_to_remove[..., :-1].clone()
-        sorted_indices_to_remove[..., 0] = 0
-
-        sorted_logits = sorted_logits.masked_fill(sorted_indices_to_remove, torch.finfo(sorted_logits.dtype).min)
-        filtered = logits.scatter(-1, sorted_indices, sorted_logits)
-        return filtered
-
-    @staticmethod
-    def _top_k_filtering(logits: torch.Tensor, top_k: int | None) -> torch.Tensor:
-        """Top-k logit filtering."""
-        if top_k is None or top_k <= 0:
-            return logits
-        if top_k >= logits.shape[-1]:
-            return logits
-        values, _ = torch.topk(logits, k=top_k, dim=-1)
-        min_keep = values[..., -1, None]
-        return logits.masked_fill(logits < min_keep, torch.finfo(logits.dtype).min)
-
-    @staticmethod
-    def _sample_from_logits(
-        logits: torch.Tensor,
-        *,
-        temperature: float,
-        top_k: int | None,
-        top_p: float | None,
-        generator: torch.Generator | None,
-        use_multinomial: bool,
-    ) -> tuple[torch.LongTensor, torch.Tensor]:
-        """Sample tokens from logits with temperature scaling, top-k, and top-p."""
-        if temperature < 0:
-            raise ValueError(f"`temperature` must be >= 0, got {temperature}.")
-
-        vocab_size = logits.shape[-1]
-        flat_logits = logits.reshape(-1, vocab_size)
-
-        if temperature == 0.0 or not use_multinomial:
-            probs = torch.softmax(flat_logits.float(), dim=-1)
-            token = flat_logits.argmax(dim=-1, keepdim=True)
-            token_prob = torch.gather(probs, -1, token)
-            return token.view(*logits.shape[:-1]), token_prob.view(*logits.shape[:-1])
-
-        scaled = flat_logits
-        if temperature != 1.0:
-            scaled = flat_logits / temperature
-
-        filtered = BlockRefinementScheduler._top_k_filtering(scaled, top_k=top_k)
-        filtered = BlockRefinementScheduler._top_p_filtering(filtered, top_p=top_p)
-
-        probs = torch.softmax(filtered.float(), dim=-1)
-        token = torch.multinomial(probs, num_samples=1, generator=generator)
-        token_prob = torch.gather(probs, -1, token)
-
-        return token.view(*logits.shape[:-1]), token_prob.view(*logits.shape[:-1])
+        self.timesteps = 1 - torch.arange(num_inference_steps, device=device) / num_inference_steps
 
     def step(
         self,
         model_output: torch.Tensor,
-        timestep: int | torch.Tensor,
+        step_index: int | torch.Tensor,
         sample: torch.LongTensor,
         *,
-        mask_token_id: int | None = None,
-        temperature: float = 0.0,
-        top_p: float | None = None,
-        top_k: int | None = None,
-        sampling_method: str = "auto",
-        threshold: float | None = None,
-        editing_threshold: float | None = None,
-        minimal_topk: int | None = None,
+        sampling_logits: torch.Tensor | None = None,
+        mask_token_id: int,
         prompt_mask: torch.BoolTensor | None = None,
+        threshold: float = 0.95,
+        editing_threshold: float | None = None,
         generator: torch.Generator | None = None,
         return_dict: bool = True,
-    ) -> (
-        BlockRefinementSchedulerOutput
-        | tuple[torch.LongTensor, torch.BoolTensor, torch.BoolTensor, torch.LongTensor, torch.Tensor]
-    ):
+    ) -> BlockRefinementSchedulerOutput | tuple:
         """
-        Perform a single refinement step: sample from logits, commit confident tokens, and optionally edit existing
-        ones.
+        Fill masked positions and optionally edit previously resolved tokens.
 
         Args:
             model_output (`torch.Tensor` of shape `(batch_size, block_length, vocab_size)`):
-                Raw logits from the model for the current block.
-            timestep (`int` or `torch.Tensor`):
-                Current step index within the block's refinement schedule.
+                Raw model logits used to compute the confidence of each predicted token.
+            step_index (`int` or `torch.Tensor`):
+                Zero-based index of the current step in the block.
             sample (`torch.LongTensor` of shape `(batch_size, block_length)`):
-                Current block token IDs (contains mask tokens for uncommitted positions in the mask-based mode).
-            mask_token_id (`int`, *optional*):
-                Token ID used for masked positions. When `None`, the scheduler runs in uniform corruption mode: it
-                tracks committed positions internally (resetting at `timestep == 0`) and renoises the uncommitted ones
-                with uniformly random tokens, matching DiffusionGemma's block refinement sampler.
-            temperature (`float`):
-                Sampling temperature.
-            top_p (`float`, *optional*):
-                Nucleus sampling cutoff.
-            top_k (`int`, *optional*):
-                Top-k sampling cutoff.
-            sampling_method (`str`):
-                Sampling method (`auto`, `greedy`, `multinomial`).
-            threshold (`float`, *optional*):
-                Confidence threshold for committing tokens. Defaults to config value.
+                Current token IDs.
+            sampling_logits (`torch.Tensor`, *optional*):
+                Logits used to sample candidate tokens. If omitted, the scheduler selects the most likely token at each
+                position.
+            mask_token_id (`int`):
+                Token ID that marks positions to fill.
+            prompt_mask (`torch.BoolTensor` of shape `(block_length,)`, *optional*):
+                Positions protected from editing across the batch.
+            threshold (`float`, *optional*, defaults to 0.95):
+                Commit predictions above this confidence even when the step quota is met.
             editing_threshold (`float`, *optional*):
-                Confidence threshold for editing non-mask tokens; must be positive to enable editing. Defaults to
-                config value.
-            minimal_topk (`int`, *optional*):
-                Minimum tokens to commit per step. Defaults to config value.
-            prompt_mask (`torch.BoolTensor`, *optional*):
-                Boolean mask of shape `(block_length,)` where `True` marks prompt (non-editable) positions.
+                Replace a resolved token if a different prediction exceeds this confidence. Omit this argument or pass
+                a nonpositive value to disable editing.
             generator (`torch.Generator`, *optional*):
-                RNG for sampling.
-            return_dict (`bool`):
-                Whether to return a `BlockRefinementSchedulerOutput` or a tuple.
-        """
-        if threshold is None:
-            threshold = float(self.config.threshold)
-        if editing_threshold is None:
-            editing_threshold = self.config.editing_threshold
-        if minimal_topk is None:
-            minimal_topk = self.config.minimal_topk
+                Random number generator for reproducible sampling.
+            return_dict (`bool`, *optional*, defaults to `True`):
+                Whether to return a [`DiscreteSchedulerOutput`] or a tuple.
 
-        # Sample from logits
-        use_multinomial = sampling_method == "multinomial" or (sampling_method == "auto" and temperature != 0.0)
-        sampled_tokens, sampled_probs = self._sample_from_logits(
-            model_output,
-            temperature=temperature,
-            top_k=top_k,
-            top_p=top_p,
-            generator=generator,
-            use_multinomial=use_multinomial,
-        )
+        Returns:
+            [`DiscreteSchedulerOutput`] or `tuple`:
+                Use `prev_sample` as the input to the next step. If `return_dict=False`, the first tuple element
+                contains the updated token IDs.
+        """
+        if isinstance(step_index, torch.Tensor):
+            step_index = step_index.item()
+        if threshold < 0.0:
+            raise ValueError(f"`threshold` must be >= 0 (use > 1 to commit on quota alone), got {threshold}.")
+        if sampling_logits is None:
+            sampled_tokens = model_output.argmax(dim=-1)
+        else:
+            probs = sampling_logits.flatten(0, 1).float().softmax(dim=-1)
+            sampled_tokens = torch.multinomial(probs, 1, generator=generator).view(model_output.shape[:-1])
+        sampled_probs = model_output.float().softmax(dim=-1).gather(-1, sampled_tokens.unsqueeze(-1)).squeeze(-1)
 
         batch_size, block_length = sample.shape
-
-        if isinstance(timestep, torch.Tensor):
-            step_index = int(timestep.item())
-        else:
-            step_index = int(timestep)
-
-        # --- Uniform corruption mode (DiffusionGemma): no mask token, committed positions tracked as state ---
-        if mask_token_id is None:
-            if step_index == 0 or self._committed is None or self._committed.shape != sample.shape:
-                self._committed = torch.zeros_like(sample, dtype=torch.bool)
-            committed = self._committed
-            confidence = sampled_probs.to(dtype=torch.float32)
-
-            # Cumulative quota: evenly distribute the block across the steps, commit what is still owed
-            steps_done = step_index + 1
-            target = (steps_done * block_length + self.num_inference_steps - 1) // self.num_inference_steps
-            needed = (target - committed.sum(dim=-1)).clamp(min=0)
-
-            masked_confidence = confidence.masked_fill(committed, float("-inf"))
-            ranks = masked_confidence.argsort(dim=-1, descending=True).argsort(dim=-1)
-            transfer_index = ~committed & ((ranks < needed[:, None]) | (confidence > threshold))
-
-            editing_transfer_index = torch.zeros_like(transfer_index)
-            if editing_threshold is not None:
-                editing_transfer_index = (
-                    committed & (sampled_tokens != sample) & (confidence > float(editing_threshold))
-                )
-
-            prev_sample = torch.where(transfer_index | editing_transfer_index, sampled_tokens, sample)
-            self._committed = committed | transfer_index
-            random_tokens = torch.randint(
-                low=0, high=model_output.shape[-1], size=sample.shape, device=sample.device, generator=generator
-            )
-            prev_sample = torch.where(self._committed, prev_sample, random_tokens)
-
-            if not return_dict:
-                return prev_sample, transfer_index, editing_transfer_index, sampled_tokens, sampled_probs, model_output
-            return BlockRefinementSchedulerOutput(
-                prev_sample=prev_sample,
-                transfer_index=transfer_index,
-                editing_transfer_index=editing_transfer_index,
-                sampled_tokens=sampled_tokens,
-                sampled_probs=sampled_probs,
-                pred_logits=model_output,
-            )
-
         active_block = sample == mask_token_id
         masks_remaining = active_block.any()
 
         # --- Mask-filling transfer ---
-        transfer_index = torch.zeros_like(sampled_tokens, dtype=torch.bool)
-        if masks_remaining and self._transfer_schedule is not None:
-            clamped_step = min(step_index, len(self._transfer_schedule) - 1)
-            num_to_transfer = int(self._transfer_schedule[clamped_step].item())
+        committed_mask = torch.zeros_like(sampled_tokens, dtype=torch.bool)
+        if masks_remaining:
+            # Per-step quota: `block_length` commits spread evenly over the schedule, remainder on the first steps.
+            # Integer arithmetic off `step_index`, and clamped so a schedule overrun keeps the final step's quota
+            # (matching the previous `_transfer_schedule` lookup).
+            quota_step = min(step_index, self.num_inference_steps - 1)
+            base, remainder = divmod(block_length, self.num_inference_steps)
+            num_to_transfer = base + (1 if quota_step < remainder else 0)
 
             confidence = torch.where(
                 active_block,
@@ -319,202 +170,84 @@ class BlockRefinementScheduler(SchedulerMixin, ConfigMixin):
             for b in range(batch_size):
                 high_conf = confidence[b] > threshold
                 if high_conf.sum().item() >= num_to_transfer:
-                    transfer_index[b] = high_conf
+                    committed_mask[b] = high_conf
                 else:
                     k = min(num_to_transfer, int(active_block[b].sum().item()))
                     if k > 0:
                         _, idx = torch.topk(confidence[b], k=k)
-                        transfer_index[b, idx] = True
+                        committed_mask[b, idx] = True
 
-        # --- Editing transfer (non-mask, non-prompt positions) ---
-        editing_enabled = editing_threshold is not None and editing_threshold > 0.0
-        editing_transfer_index = torch.zeros_like(sampled_tokens, dtype=torch.bool)
-        if editing_enabled:
-            if prompt_mask is None:
-                prompt_mask = torch.zeros(block_length, device=sample.device, dtype=torch.bool)
-            editable = (~active_block) & (~prompt_mask.unsqueeze(0))
+        # --- Editing transfer (already-resolved, non-prompt positions) ---
+        edited_mask = torch.zeros_like(sampled_tokens, dtype=torch.bool)
+        if editing_threshold is not None and editing_threshold > 0.0:
+            editable = ~active_block
+            if prompt_mask is not None:
+                editable = editable & (~prompt_mask.unsqueeze(0))
             editing_conf = torch.where(
                 editable,
                 sampled_probs.to(dtype=torch.float32),
                 torch.full_like(sampled_probs, -torch.inf, dtype=torch.float32),
             )
-            high_conf_edit = editing_conf > float(editing_threshold)
-            token_changed = sampled_tokens != sample
-            editing_transfer_index = high_conf_edit & token_changed & editable
+            edited_mask = (editing_conf > float(editing_threshold)) & (sampled_tokens != sample) & editable
 
-        # Apply transfers
-        final_transfer = transfer_index | editing_transfer_index
         prev_sample = sample.clone()
+        final_transfer = committed_mask | edited_mask
         if final_transfer.any():
             prev_sample[final_transfer] = sampled_tokens[final_transfer]
 
+        pred_logits = model_output if sampling_logits is None else sampling_logits
         if not return_dict:
-            return prev_sample, transfer_index, editing_transfer_index, sampled_tokens, sampled_probs, model_output
+            return prev_sample, sampled_tokens, sampled_probs, pred_logits, committed_mask, edited_mask
         return BlockRefinementSchedulerOutput(
             prev_sample=prev_sample,
-            transfer_index=transfer_index,
-            editing_transfer_index=editing_transfer_index,
-            sampled_tokens=sampled_tokens,
+            pred_original_sample=sampled_tokens,
             sampled_probs=sampled_probs,
-            pred_logits=model_output,
+            pred_logits=pred_logits,
+            committed_mask=committed_mask,
+            edited_mask=edited_mask,
         )
-
-    @staticmethod
-    def check_eos_finished(
-        cur_x: torch.LongTensor,
-        sampled_tokens: torch.LongTensor,
-        final_transfer: torch.BoolTensor,
-        finished: torch.BoolTensor,
-        eos_token_id: int,
-        mask_token_id: int,
-        prompt_length: int,
-    ) -> torch.BoolTensor:
-        """
-        Update per-batch finished flags when EOS tokens are committed.
-
-        Args:
-            cur_x (`torch.LongTensor` of shape `(batch_size, seq_len)`):
-                Current full sequence including all blocks up to the current window.
-            sampled_tokens (`torch.LongTensor` of shape `(batch_size, block_length)`):
-                Tokens sampled by the scheduler in this step.
-            final_transfer (`torch.BoolTensor` of shape `(batch_size, block_length)`):
-                Combined mask of committed and edited positions.
-            finished (`torch.BoolTensor` of shape `(batch_size,)`):
-                Current per-batch finished flags.
-            eos_token_id (`int`):
-                EOS token ID.
-            mask_token_id (`int`):
-                Mask token ID.
-            prompt_length (`int`):
-                Number of prompt tokens at the start of the sequence.
-
-        Returns:
-            `torch.BoolTensor`: Updated finished flags.
-        """
-        batch_size = cur_x.shape[0]
-        for b in range(batch_size):
-            if finished[b]:
-                continue
-            eos_in_commits = (sampled_tokens[b][final_transfer[b]] == eos_token_id).any().item()
-            if not eos_in_commits:
-                continue
-            eos_pos = (cur_x[b] == eos_token_id).nonzero(as_tuple=True)
-            if len(eos_pos[0]) == 0:
-                continue
-            eos_pos = int(eos_pos[0][0].item())
-            # The first generated token sits at index `prompt_length`; allow EOS there.
-            if eos_pos < prompt_length:
-                continue
-            if (cur_x[b, prompt_length:eos_pos] != mask_token_id).all().item():
-                finished[b] = True
-        return finished
-
-    def check_block_should_continue(
-        self,
-        step_idx: int,
-        masks_remaining: bool,
-        editing_enabled: bool,
-        editing_transfer_index: torch.BoolTensor,
-        post_steps: int,
-        max_post_steps: int,
-        finished: torch.BoolTensor,
-    ) -> bool:
-        """
-        Determine whether the inner refinement loop should continue for the current block.
-
-        Args:
-            step_idx (`int`):
-                Current refinement step index within this block.
-            masks_remaining (`bool`):
-                Whether any mask tokens remain in the block.
-            editing_enabled (`bool`):
-                Whether editing mode is active.
-            editing_transfer_index (`torch.BoolTensor`):
-                Which tokens were edited in this step.
-            post_steps (`int`):
-                Number of post-mask editing steps taken so far.
-            max_post_steps (`int`):
-                Maximum allowed post-mask editing steps.
-            finished (`torch.BoolTensor`):
-                Per-batch finished flags (from EOS detection).
-
-        Returns:
-            `bool`: `True` if refinement should continue, `False` to break.
-        """
-        if finished.all():
-            return False
-        if not masks_remaining and not editing_enabled:
-            return False
-        if not masks_remaining and not editing_transfer_index.any():
-            return False
-        if masks_remaining and step_idx >= self.num_inference_steps:
-            return False
-        if not masks_remaining and post_steps > max_post_steps:
-            return False
-        return True
 
     def add_noise(
         self,
         original_samples: torch.LongTensor,
-        attention_mask: torch.LongTensor,
+        noise_level: float | torch.Tensor,
         *,
-        prompt_length: int,
-        block_length: int,
         mask_token_id: int,
         generator: torch.Generator | None = None,
-    ) -> tuple[torch.LongTensor, torch.LongTensor, torch.BoolTensor, torch.BoolTensor]:
+    ) -> tuple[torch.LongTensor, torch.BoolTensor]:
         """
-        Apply the forward (noising) process for semi-autoregressive block masking.
+        Apply the forward (noising) process: replace each position with `mask_token_id` with probability `noise_level`.
 
-        For each block after the prompt, a random fraction of valid (non-padding) tokens are replaced with
-        `mask_token_id`. Two complementary views are returned: `noisy` and `noisy_rev`, where the masked positions in
-        one are the unmasked positions in the other.
+        `noise_level` is the corruption level in `[0, 1]`, so it *is* the expected masking fraction — `1` masks
+        everything, `0` masks nothing.
 
         Args:
             original_samples (`torch.LongTensor` of shape `(batch_size, seq_len)`):
                 Clean token IDs.
-            attention_mask (`torch.LongTensor` of shape `(batch_size, seq_len)`):
-                Padding mask (1 for valid, 0 for padding).
-            prompt_length (`int`):
-                Number of leading prompt tokens to keep unmasked.
-            block_length (`int`):
-                Block size for masking.
+            noise_level (`float` or `torch.Tensor`):
+                Masking probability. A scalar applies to the whole batch; a tensor of shape `(batch_size,)` or
+                `(batch_size, 1)` gives a per-example rate.
             mask_token_id (`int`):
-                Token ID to use for masked positions.
+                Token used to replace masked positions.
             generator (`torch.Generator`, *optional*):
                 RNG for reproducibility.
 
         Returns:
-            `tuple[torch.LongTensor, torch.LongTensor, torch.BoolTensor, torch.BoolTensor]`:
-                `(noisy, noisy_rev, masked, masked_rev)` — the two complementary noisy sequences and their
-                corresponding boolean masks.
+            `tuple[torch.LongTensor, torch.BoolTensor]`: the noisy tokens and the boolean mask of noised positions.
         """
-        batch_size, seq_len = original_samples.shape
-        device = original_samples.device
+        if not isinstance(noise_level, torch.Tensor):
+            noise_level = torch.full(
+                (original_samples.shape[0], 1), float(noise_level), device=original_samples.device, dtype=torch.float32
+            )
+        else:
+            noise_level = noise_level.to(device=original_samples.device, dtype=torch.float32)
+            if noise_level.ndim == 1:
+                noise_level = noise_level[:, None]
 
-        noisy = original_samples.clone()
-        noisy_rev = original_samples.clone()
-        masked = torch.zeros_like(original_samples, dtype=torch.bool)
-        masked_rev = torch.zeros_like(original_samples, dtype=torch.bool)
-
-        valid = attention_mask.to(dtype=torch.bool)
-        for block_start in range(prompt_length, seq_len, block_length):
-            block_end = min(seq_len, block_start + block_length)
-            seg_len = block_end - block_start
-            if seg_len <= 0:
-                continue
-
-            p_mask = torch.rand((batch_size, 1), device=device, generator=generator)
-            seg = torch.rand((batch_size, seg_len), device=device, generator=generator) < p_mask
-            seg = seg & valid[:, block_start:block_end]
-            seg_rev = (~seg) & valid[:, block_start:block_end]
-
-            masked[:, block_start:block_end] = seg
-            masked_rev[:, block_start:block_end] = seg_rev
-
-        noisy = torch.where(masked, torch.full_like(noisy, mask_token_id), noisy)
-        noisy_rev = torch.where(masked_rev, torch.full_like(noisy_rev, mask_token_id), noisy_rev)
-        return noisy, noisy_rev, masked, masked_rev
+        draw = torch.rand(original_samples.shape, device=original_samples.device, generator=generator)
+        mask = draw < noise_level
+        noisy = torch.where(mask, torch.full_like(original_samples, mask_token_id), original_samples)
+        return noisy, mask
 
 
 __all__ = ["BlockRefinementScheduler", "BlockRefinementSchedulerOutput"]

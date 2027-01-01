@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -22,11 +23,51 @@ from tqdm.auto import tqdm
 
 from ...callbacks import MultiPipelineCallbacks, PipelineCallback
 from ...schedulers import BlockRefinementScheduler
-from ...utils import BaseOutput, logging, replace_example_docstring
+from ...utils import BaseOutput, deprecate, logging, replace_example_docstring
 from ..pipeline_utils import DiffusionPipeline
 
 
 logger = logging.get_logger(__name__)
+
+
+def _top_p_filtering(logits: torch.Tensor, top_p: float | None) -> torch.Tensor:
+    """Nucleus (top-p) logit filtering."""
+    if top_p is None or top_p == 1.0:
+        return logits
+    if not (0.0 < top_p <= 1.0):
+        raise ValueError(f"`top_p` must be in (0, 1], got {top_p}.")
+
+    sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=-1)
+    sorted_probs = torch.softmax(sorted_logits, dim=-1)
+    cumulative_probs = sorted_probs.cumsum(dim=-1)
+
+    sorted_indices_to_remove = cumulative_probs > float(top_p)
+    sorted_indices_to_remove[..., 1:] = sorted_indices_to_remove[..., :-1].clone()
+    sorted_indices_to_remove[..., 0] = 0
+
+    sorted_logits = sorted_logits.masked_fill(sorted_indices_to_remove, torch.finfo(sorted_logits.dtype).min)
+    filtered = logits.scatter(-1, sorted_indices, sorted_logits)
+    return filtered
+
+
+def _top_k_filtering(logits: torch.Tensor, top_k: int | None) -> torch.Tensor:
+    """Top-k logit filtering."""
+    if top_k is None or top_k <= 0:
+        return logits
+    if top_k >= logits.shape[-1]:
+        return logits
+    values, _ = torch.topk(logits, k=top_k, dim=-1)
+    min_keep = values[..., -1, None]
+    return logits.masked_fill(logits < min_keep, torch.finfo(logits.dtype).min)
+
+
+def prepare_sampling_logits(logits, temperature, top_k=None, top_p=None):
+    if temperature < 0:
+        raise ValueError(f"`temperature` must be >= 0, got {temperature}.")
+    if temperature == 0:
+        return None
+    scaled = logits if temperature == 1 else logits / temperature
+    return _top_p_filtering(_top_k_filtering(scaled, top_k), top_p)
 
 
 EXAMPLE_DOC_STRING = """
@@ -44,7 +85,7 @@ EXAMPLE_DOC_STRING = """
         >>> scheduler = BlockRefinementScheduler()
 
         >>> pipe = LLaDA2Pipeline(model=model, scheduler=scheduler, tokenizer=tokenizer)
-        >>> output = pipe(prompt="What is the meaning of life?", gen_length=256)
+        >>> output = pipe(prompt="What is the meaning of life?", gen_length=256, threshold=0.7, editing_threshold=0.5)
         >>> print(output.texts[0])
         ```
 """
@@ -187,8 +228,8 @@ class LLaDA2Pipeline(DiffusionPipeline):
         block_length: int,
         num_inference_steps: int,
         minimal_topk: int,
-        threshold: float,
-        sampling_method: str,
+        threshold: float | None,
+        sampling_method: str | None,
         output_type: str,
         callback_on_step_end: Callable | PipelineCallback | MultiPipelineCallbacks | None,
         callback_on_step_end_tensor_inputs: list[str] | None,
@@ -217,9 +258,9 @@ class LLaDA2Pipeline(DiffusionPipeline):
             raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
         if minimal_topk <= 0:
             raise ValueError(f"`minimal_topk` must be > 0, got {minimal_topk}.")
-        if not (0.0 <= threshold <= 1.0) and not (threshold > 1.0):
+        if threshold is not None and threshold < 0.0:
             raise ValueError(f"`threshold` must be in [0, 1] (or > 1 to force top-k commits), got {threshold}.")
-        if sampling_method not in {"auto", "greedy", "multinomial"}:
+        if sampling_method is not None and sampling_method not in {"auto", "greedy", "multinomial"}:
             raise ValueError(
                 f"`sampling_method` must be one of {{'auto','greedy','multinomial'}}, got {sampling_method!r}."
             )
@@ -239,6 +280,17 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 f"{[k for k in callback_on_step_end_tensor_inputs if k not in self._callback_tensor_inputs]}"
             )
 
+    def prepare_extra_step_kwargs(self, generator, mask_token_id, threshold, editing_threshold):
+        # Pass only what this scheduler's `step` accepts.
+        accepted = set(inspect.signature(self.scheduler.step).parameters)
+        extra_step_kwargs = {
+            "generator": generator,
+            "mask_token_id": mask_token_id,
+            "threshold": threshold,
+            "editing_threshold": editing_threshold,
+        }
+        return {k: v for k, v in extra_step_kwargs.items() if k in accepted}
+
     @torch.no_grad()
     @replace_example_docstring(EXAMPLE_DOC_STRING)
     def __call__(
@@ -255,9 +307,9 @@ class LLaDA2Pipeline(DiffusionPipeline):
         temperature: float = 0.0,
         top_p: float | None = None,
         top_k: int | None = None,
-        sampling_method: str = "multinomial",
-        threshold: float = 0.7,
-        editing_threshold: float | None = 0.5,
+        sampling_method: str | None = None,
+        threshold: float = 0.95,
+        editing_threshold: float | None = None,
         max_post_steps: int = 16,
         minimal_topk: int = 1,
         eos_early_stop: bool = True,
@@ -266,7 +318,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
         generator: torch.Generator | None = None,
         output_type: str = "text",
         return_dict: bool = True,
-        callback_on_step_end: Callable[[int, int, dict], None]
+        callback_on_step_end: Callable[[Any, int, int, dict], dict]
         | PipelineCallback
         | MultiPipelineCallbacks
         | None = None,
@@ -299,32 +351,33 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 Block size for refinement. If not provided, the scheduler's configured `block_length` is used.
             num_inference_steps (`int`):
                 Number of refinement steps per block.
-            temperature (`float`):
+            temperature (`float`, *optional*):
                 Sampling temperature.
             top_p (`float`, *optional*):
                 Nucleus sampling cutoff.
             top_k (`int`, *optional*):
                 Top-k sampling cutoff.
-            sampling_method (`str`):
-                Sampling method (`auto`, `greedy`, `multinomial`).
-            threshold (`float`):
+            sampling_method (`str`, *optional*):
+                Deprecated. Use `temperature=0.0` for greedy sampling and `temperature > 0` for multinomial sampling.
+            threshold (`float`, *optional*):
                 Confidence threshold for committing tokens.
             editing_threshold (`float`, *optional*):
                 Confidence threshold for editing already-committed (non-mask) tokens. When positive, after all mask
-                tokens in a block are resolved, the pipeline continues refining: if the model predicts a different
-                token with confidence above this threshold, the existing token is replaced. Set to `None`, `0.0`, or a
-                negative value to disable editing. Defaults to `0.5`.
-            max_post_steps (`int`):
-                Maximum number of additional refinement iterations after all mask tokens in a block are resolved. Only
-                used when `editing_threshold` is enabled. Defaults to `16`.
-            minimal_topk (`int`):
-                Minimum number of tokens to commit per step.
+                tokens in a block are resolved the pipeline keeps refining: if the model predicts a different token
+                with confidence above this threshold, the existing token is replaced. `None`, `0.0`, or a negative
+                value disables editing.
+            max_post_steps (`int`, *optional*, defaults to 16):
+                Number of additional editing steps allowed after the first editing pass. Editing stops early when a
+                pass makes no changes.
+            minimal_topk (`int`, *optional*, defaults to 1):
+                Minimum number of tokens to commit per step; `num_inference_steps` is capped at `gen_length //
+                minimal_topk`.
             eos_early_stop (`bool`):
                 Whether to stop after committing EOS in a block.
             eos_token_id (`int`, *optional*):
                 EOS token ID to use for early stopping.
             mask_token_id (`int`, *optional*):
-                Mask token ID to use for the template.
+                Mask token ID to use for the template. Falls back to the tokenizer's `mask_token_id`.
             generator (`torch.Generator`, *optional*):
                 RNG for sampling.
             output_type (`str`, defaults to `"text"`):
@@ -334,7 +387,8 @@ class LLaDA2Pipeline(DiffusionPipeline):
                 Whether to return a [`LLaDA2PipelineOutput`] instead of a tuple.
             callback_on_step_end (`Callable` or `PipelineCallback`, *optional*):
                 Callback executed after each refinement step with signature `callback_on_step_end(self, step: int,
-                timestep: int, callback_kwargs: Dict)`.
+                timestep: int, callback_kwargs: Dict)`. The step index starts at zero in each block and continues
+                through editing.
             callback_on_step_end_tensor_inputs (`List[str]`, *optional*):
                 Tensor keys to pass to the callback. Allowed keys: `block_x`, `transfer_index`,
                 `editing_transfer_index`, `sampled_tokens`, `sampled_probs`, `active_block`.
@@ -356,7 +410,7 @@ class LLaDA2Pipeline(DiffusionPipeline):
             callback_on_step_end_tensor_inputs = ["block_x"]
 
         if block_length is None:
-            block_length = self.scheduler.config.block_length
+            block_length = getattr(self.scheduler.config, "block_length", 32)
 
         self.check_inputs(
             prompt=prompt,
@@ -401,8 +455,6 @@ class LLaDA2Pipeline(DiffusionPipeline):
 
         num_inference_steps = min(num_inference_steps, gen_length // minimal_topk)
 
-        self.scheduler.set_timesteps(num_inference_steps, device=device, block_length=block_length)
-
         # 3. Build attention mask and position IDs
         num_blocks = (prompt_length + gen_length + block_length - 1) // block_length
         total_length = num_blocks * block_length
@@ -425,10 +477,21 @@ class LLaDA2Pipeline(DiffusionPipeline):
         self._num_timesteps = num_inference_steps * max(num_blocks - prefill_blocks, 0)
 
         finished = torch.zeros((batch_size,), device=device, dtype=torch.bool)
-        editing_enabled = editing_threshold is not None and editing_threshold > 0.0
         global_step = 0
 
         # 5. Block-wise refinement loop
+        self.scheduler.set_timesteps(num_inference_steps, device=device)
+        extra_step_kwargs = self.prepare_extra_step_kwargs(generator, mask_token_id, threshold, editing_threshold)
+        editing_enabled = editing_threshold is not None and editing_threshold > 0
+        if sampling_method is not None:
+            deprecate(
+                "sampling_method",
+                "1.0.0",
+                "Passing `sampling_method` to `LLaDA2Pipeline.__call__` is deprecated; use `temperature=0.0` for "
+                "greedy sampling and `temperature > 0` for multinomial sampling instead.",
+            )
+            if sampling_method == "greedy":
+                temperature = 0.0
         outer_progress_bar_config = getattr(self, "_progress_bar_config", {}).copy()
         block_progress_bar_config = {**outer_progress_bar_config, "position": 0, "desc": "Blocks"}
         for num_block in tqdm(range(prefill_blocks, num_blocks), **block_progress_bar_config):
@@ -437,16 +500,14 @@ class LLaDA2Pipeline(DiffusionPipeline):
             block_attn_mask = attn_mask[:, :current_window_end]
             block_position_ids = position_ids[:, :current_window_end]
 
-            # Identify which positions in the block are prompt (non-editable).
+            # Prompt positions inside this block are frozen. The scheduler is free to propose edits
+            # there; the pipeline drops them, the way inpainting pipelines blend the original latents
+            # back in by mask. This replaces the scheduler's old `prompt_mask` argument.
             block_start_pos = num_block * block_length
-            prompt_mask_in_block = torch.zeros(block_length, device=device, dtype=torch.bool)
+            editable = torch.ones((1, block_length), device=device, dtype=torch.bool)
             if block_start_pos < prompt_length:
-                prompt_end_in_block = min(prompt_length - block_start_pos, block_length)
-                prompt_mask_in_block[:prompt_end_in_block] = True
+                editable[:, : min(prompt_length - block_start_pos, block_length)] = False
 
-            post_steps = 0
-            step_idx = 0
-            should_continue = True
             inner_progress_bar_config = {
                 **outer_progress_bar_config,
                 "position": 1,
@@ -455,81 +516,82 @@ class LLaDA2Pipeline(DiffusionPipeline):
             }
             progress_bar = tqdm(total=num_inference_steps, **inner_progress_bar_config)
 
-            while should_continue:
+            post_steps = 0
+            editing = False
+            for t in range(num_inference_steps + (max_post_steps + 1 if editing_enabled else 0)):
                 block_tokens = block_x[:, -block_length:]
-                masks_remaining = (block_tokens == mask_token_id).any()
-
-                if not masks_remaining:
-                    post_steps += 1
+                active_block = block_tokens == mask_token_id
 
                 logits = self.model(block_x, attention_mask=block_attn_mask, position_ids=block_position_ids).logits
                 block_logits = logits[:, -block_length:, :]
-
                 scheduler_output = self.scheduler.step(
-                    model_output=block_logits,
-                    timestep=step_idx,
-                    sample=block_tokens,
-                    mask_token_id=mask_token_id,
-                    temperature=temperature,
-                    top_p=top_p,
-                    top_k=top_k,
-                    sampling_method=sampling_method,
-                    threshold=threshold,
-                    editing_threshold=editing_threshold,
-                    minimal_topk=minimal_topk,
-                    prompt_mask=prompt_mask_in_block,
-                    generator=generator,
-                    return_dict=True,
+                    block_logits,
+                    t,
+                    block_tokens,
+                    sampling_logits=prepare_sampling_logits(block_logits, temperature, top_k, top_p),
+                    **extra_step_kwargs,
                 )
-
-                transfer_index = scheduler_output.transfer_index
-                editing_transfer_index = scheduler_output.editing_transfer_index
-                sampled_tokens = scheduler_output.sampled_tokens
-                sampled_probs = scheduler_output.sampled_probs
-                active_block = block_tokens == mask_token_id
-                final_transfer = transfer_index | editing_transfer_index
-
-                # Freeze rows that already emitted EOS so further blocks don't extend them.
+                committed_mask = scheduler_output.committed_mask
+                edited_mask = scheduler_output.edited_mask
+                if edited_mask is None:
+                    edited_mask = torch.zeros_like(committed_mask)
+                edited_mask = edited_mask & editable
+                final_transfer = (committed_mask | edited_mask) & editable
                 if eos_early_stop and finished.any():
                     final_transfer = final_transfer & ~finished[:, None]
-
                 if final_transfer.any():
                     block_x[:, -block_length:] = torch.where(
                         final_transfer, scheduler_output.prev_sample, block_tokens
                     )
 
                 if eos_early_stop and eos_token_id is not None:
-                    finished = self.scheduler.check_eos_finished(
-                        cur_x=block_x,
-                        sampled_tokens=scheduler_output.sampled_tokens,
-                        final_transfer=final_transfer,
-                        finished=finished,
-                        eos_token_id=eos_token_id,
-                        mask_token_id=mask_token_id,
-                        prompt_length=prompt_length,
-                    )
+                    for b in range(block_x.shape[0]):
+                        if finished[b]:
+                            continue
+                        if (
+                            not (scheduler_output.pred_original_sample[b][final_transfer[b]] == eos_token_id)
+                            .any()
+                            .item()
+                        ):
+                            continue
+                        eos_pos = (block_x[b] == eos_token_id).nonzero(as_tuple=True)
+                        if len(eos_pos[0]) == 0:
+                            continue
+                        eos_pos = int(eos_pos[0][0].item())
+                        # The first generated token sits at index `prompt_length`; allow EOS there.
+                        if eos_pos < prompt_length:
+                            continue
+                        if (block_x[b, prompt_length:eos_pos] != mask_token_id).all().item():
+                            finished[b] = True
 
                 if callback_on_step_end is not None:
-                    callback_kwargs = {}
-                    for k in callback_on_step_end_tensor_inputs:
-                        callback_kwargs[k] = locals()[k]
-                    callback_outputs = callback_on_step_end(self, global_step, step_idx, callback_kwargs)
+                    callback_tensors = {
+                        "block_x": block_x,
+                        "transfer_index": scheduler_output.committed_mask,
+                        "editing_transfer_index": edited_mask,
+                        "sampled_tokens": scheduler_output.pred_original_sample,
+                        "sampled_probs": scheduler_output.sampled_probs,
+                        "active_block": active_block,
+                    }
+                    callback_kwargs = {k: callback_tensors[k] for k in callback_on_step_end_tensor_inputs}
+                    callback_outputs = callback_on_step_end(self, global_step, t, callback_kwargs)
                     block_x = callback_outputs.pop("block_x", block_x)
 
                 global_step += 1
-                if masks_remaining:
-                    step_idx += 1
+                if finished.all():
+                    break
+                if editing:
+                    post_steps += 1
+                    if not edited_mask.any() or post_steps > max_post_steps:
+                        break
+                else:
                     progress_bar.update(1)
-
-                should_continue = self.scheduler.check_block_should_continue(
-                    step_idx=step_idx,
-                    masks_remaining=masks_remaining,
-                    editing_enabled=editing_enabled,
-                    editing_transfer_index=editing_transfer_index,
-                    post_steps=post_steps,
-                    max_post_steps=max_post_steps,
-                    finished=finished,
-                )
+                    if not (block_x[:, -block_length:] == mask_token_id).any():
+                        if not editing_enabled:
+                            break
+                        editing = True
+                    elif t + 1 == num_inference_steps:
+                        break
 
             progress_bar.close()
             x[:, :current_window_end] = block_x
