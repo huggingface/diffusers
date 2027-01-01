@@ -17,7 +17,15 @@ from typing import Callable
 
 import torch
 
-from .modular_pipeline import BlockState, LoopSequentialPipelineBlocks, ModularPipeline, ModularPipelineBlocks
+from .modular_pipeline import (
+    BlockState,
+    IterativePipelineBlocks,
+    LoopSequentialPipelineBlocks,
+    ModularLoopPipelineBlocks,
+    ModularPipeline,
+    ModularPipelineBlocks,
+    PipelineState,
+)
 from .modular_pipeline_utils import InputParam
 
 
@@ -62,6 +70,38 @@ class StepCallbackBlock(ModularPipelineBlocks):
                 setattr(block_state, name, value)
 
         return components, block_state
+
+
+class LoopStepCallbackBlock(ModularLoopPipelineBlocks):
+    """
+    The [`StepCallbackBlock`] for a denoising loop that is an [`IterativePipelineBlocks`]. Its steps share the
+    pipeline state, so `callback_kwargs` holds every value of the pipeline state.
+    """
+
+    @property
+    def description(self) -> str:
+        return "Step within the denoising loop that calls `callback_on_step_end`."
+
+    @property
+    def inputs(self) -> list[InputParam]:
+        return StepCallbackBlock().inputs
+
+    def __call__(
+        self, components: ModularPipeline, state: PipelineState, i: int, t: torch.Tensor
+    ) -> tuple[ModularPipeline, PipelineState]:
+        block_state = self.get_block_state(state)
+        if block_state.callback_on_step_end is None:
+            return components, state
+
+        callback_kwargs = dict(state.values)
+        callback_kwargs["num_timesteps"] = len(state.get("timesteps"))
+        callback_outputs = block_state.callback_on_step_end(components, i, t, callback_kwargs) or {}
+        # Only the values already in the state are written back, so a callback cannot add a new one.
+        for name, value in callback_outputs.items():
+            if name in state.values:
+                state.set(name, value)
+
+        return components, state
 
 
 def insert_step_callback(pipeline_or_blocks: ModularPipeline | ModularPipelineBlocks):
@@ -111,6 +151,9 @@ def insert_step_callback(pipeline_or_blocks: ModularPipeline | ModularPipelineBl
             for sub_block in block.sub_blocks.values()
         ):
             loops.append(block)
+        # The same loop written as an `IterativePipelineBlocks` declares `i` and `t` as its loop variables.
+        if isinstance(block, IterativePipelineBlocks) and set(block.loop_variables) == {"i", "t"}:
+            loops.append(block)
 
     if not loops:
         raise ValueError(
@@ -119,4 +162,7 @@ def insert_step_callback(pipeline_or_blocks: ModularPipeline | ModularPipelineBl
         )
 
     for loop in loops:
-        loop.sub_blocks["step_callback"] = StepCallbackBlock()
+        if isinstance(loop, IterativePipelineBlocks):
+            loop.sub_blocks["step_callback"] = LoopStepCallbackBlock()
+        else:
+            loop.sub_blocks["step_callback"] = StepCallbackBlock()
