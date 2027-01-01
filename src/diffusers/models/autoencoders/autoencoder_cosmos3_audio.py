@@ -583,7 +583,8 @@ class Cosmos3AVAEAudioTokenizer(ModelMixin, ConfigMixin):
 
         hidden_states = sample
         if self.config.normalize_volume:
-            hidden_states = hidden_states / (hidden_states.abs().max() + 1e-5) * 0.95
+            peak = hidden_states.abs().amax(dim=(1, 2), keepdim=True)
+            hidden_states = hidden_states / (peak + 1e-5) * 0.95
 
         if force_pad or not self.training:
             sample_length = hidden_states.shape[-1]
