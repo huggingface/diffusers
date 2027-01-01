@@ -74,6 +74,8 @@ class MiniMaxMusic3ModularPipelineTesterConfig(BaseModularPipelineTesterConfig):
     batch_params = frozenset()
     optional_params = frozenset(["num_inference_steps", "output_type"])
     output_name = "audios"
+    latents_output_name = "latent_chunks"
+    expected_latents_shape = (1, 8, 17)
     expected_workflow_defaults = {
         None: {
             "components": {
@@ -109,8 +111,12 @@ class MiniMaxMusic3ModularPipelineTesterConfig(BaseModularPipelineTesterConfig):
 
 
 class TestMiniMaxMusic3ModularPipelineFast(MiniMaxMusic3ModularPipelineTesterConfig, ModularPipelineTesterMixin):
-    @pytest.mark.skip(reason=_SAMPLING_SKIP)
-    def test_float16_inference(self):
+    @pytest.mark.skip(reason="Nested denoising loop; `insert_step_callback` is not supported.")
+    def test_step_callback(self):
+        pass
+
+    @pytest.mark.skip(reason="Nested denoising loop; `insert_step_callback` is not supported.")
+    def test_step_callback_early_stop(self):
         pass
 
     @pytest.mark.skip(reason="The pipeline generates a single waveform per call; there is no num_images_per_prompt.")

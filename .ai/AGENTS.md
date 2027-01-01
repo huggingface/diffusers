@@ -6,23 +6,23 @@ We recommend developing in a virtual environment managed by [uv](https://docs.as
 
 ```bash
 uv venv && source .venv/bin/activate
-uv pip install -e .                       # provides diffusers-cli
+uv pip install -e .                       # provides the diffusers CLI
 ```
 
 List the available skills, and what each one is for, with:
 
 ```bash
-diffusers-cli skills list
+diffusers skills list
 ```
 
 Install them with:
 
 ```bash
-diffusers-cli skills add <skill name>      # install one, or --all for every skill
-                                          # --claude / --codex / --cursor to pick one target
+diffusers skills add <skill name>          # install one, or --all for every skill
+                                              # --claude / --codex / --cursor to pick one target
 ```
 
-`diffusers-cli skills update` refreshes what you installed.
+`diffusers skills update` refreshes what you installed.
 
 Skills used to be installed through the `Makefile`, which symlinked the project-level `.claude/skills` and
 `.agents/skills` at `.ai/skills` in this repo. Remove those links if they exist — otherwise the install writes through
@@ -36,7 +36,7 @@ At the start of a session, confirm the setup and tell the user what you find:
 
 ```bash
 python utils/check_ai.py                  # guides and skills are consistent
-diffusers-cli skills list                 # which skills are installed
+diffusers skills list                     # which skills are installed
 ```
 
 Claude Code and Codex can also install via plugins
@@ -56,6 +56,14 @@ Everything a PR reviewer sees must come from a human, or be approved by one for 
 - **Don't commit unless the user approved the exact commit message, and never push or open a PR on
   your own.** The user decides when anything is published, each time.
 - **Don't post to GitHub directly** — no comments, reviews, or replies. Draft when asked and hand the text to the user.
+
+## Report potential issues
+
+When you hit a bug, a confusing API, or a wrong doc in diffusers that is not part of your task, don't silently work around it. Tell the user, so they can decide whether to open an issue.
+
+- Tell the user what happened and how you got past it, and suggest they open an issue for it.
+- If you draft the issue, search for an existing one first and follow [reporting.md](references/reporting.md). Add a short proposed fix if you understand the cause. Don't guess.
+- Remind them of the [contribution guide](https://huggingface.co/docs/diffusers/main/en/conceptual/contribution): the report is a contribution on its own, and a fix PR waits for a maintainer's reply on the issue.
 
 ## Code formatting
 

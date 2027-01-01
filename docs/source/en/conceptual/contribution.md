@@ -19,7 +19,7 @@ We ❤️ contributions from the open-source community! Everyone is welcome, and
 
 Everyone is encouraged to start by saying 👋 in our public Discord channel. We discuss the latest trends in diffusion models, ask questions, show off personal projects, help each other with contributions, or just hang out ☕. <a href="https://Discord.gg/G7tWnz98XR"><img alt="Join us on Discord" src="https://img.shields.io/discord/823813159592001537?color=5865F2&logo=discord&logoColor=white"></a>
 
-Whichever way you choose to contribute, we strive to be part of an open, welcoming, and kind community. Please, read our [code of conduct](https://github.com/huggingface/diffusers/blob/main/CODE_OF_CONDUCT.md) and be mindful to respect it during your interactions. We also recommend you become familiar with the [ethical guidelines](https://huggingface.co/docs/diffusers/conceptual/ethical_guidelines) that guide our project and ask you to adhere to the same principles of transparency and responsibility.
+Whichever way you choose to contribute, we strive to be part of an open, welcoming, and kind community. Please, read our [code of conduct](https://github.com/huggingface/diffusers/blob/main/CODE_OF_CONDUCT.md) and be mindful to respect it during your interactions. We also recommend you become familiar with the [ethical guidelines](./ethical_guidelines) that guide our project and ask you to adhere to the same principles of transparency and responsibility.
 
 We enormously value feedback from the community, so please do not be afraid to speak up if you believe you have valuable feedback that can help improve the library - every message, comment, issue, and pull request (PR) is read and considered.
 
@@ -27,26 +27,26 @@ We enormously value feedback from the community, so please do not be afraid to s
 
 You can contribute in many ways ranging from answering questions on issues and discussions to adding new diffusion models to the core library.
 
-In the following, we give an overview of different ways to contribute, ranked by difficulty in ascending order. All of them are valuable to the community.
+In the following, we give an overview of different ways to contribute, ranked by the time commitment required, in ascending order. All of them are valuable to the community.
 
-* 1. Asking and answering questions on [the Diffusers discussion forum](https://discuss.huggingface.co/c/discussion-related-to-httpsgithubcomhuggingfacediffusers) or on [Discord](https://discord.gg/G7tWnz98XR).
-* 2. Opening new issues on [the GitHub Issues tab](https://github.com/huggingface/diffusers/issues/new/choose) or new discussions on [the GitHub Discussions tab](https://github.com/huggingface/diffusers/discussions/new/choose).
-* 3. Answering issues on [the GitHub Issues tab](https://github.com/huggingface/diffusers/issues) or discussions on [the GitHub Discussions tab](https://github.com/huggingface/diffusers/discussions).
-* 4. Fix a simple issue, marked by the "Good first issue" label, see [here](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22).
+* 1. Asking and answering questions on [GitHub Discussions](https://github.com/huggingface/diffusers/discussions) or on [Discord](https://discord.gg/G7tWnz98XR).
+* 2. Opening new issues on [the GitHub Issues tab](https://github.com/huggingface/diffusers/issues/new/choose).
+* 3. Answering issues on [the GitHub Issues tab](https://github.com/huggingface/diffusers/issues).
+* 4. Share your thoughts on an open design question, marked by the "idea-contribution-welcome" label, see [here](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3Aidea-contribution-welcome).
 * 5. Contribute to the [documentation](https://github.com/huggingface/diffusers/tree/main/docs/source).
-* 6. Contribute a [Community Pipeline](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3Acommunity-examples).
+* 6. Publish a pipeline or model on the Hub as remote code with [Modular Diffusers](../modular_diffusers/overview).
 * 7. Contribute to the [examples](https://github.com/huggingface/diffusers/tree/main/examples).
-* 8. Fix a more difficult issue, marked by the "Good second issue" label, see [here](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22Good+second+issue%22).
-* 9. Add a new pipeline, model, or scheduler, see ["New Pipeline/Model"](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+pipeline%2Fmodel%22) and ["New scheduler"](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+scheduler%22) issues. For this contribution, please have a look at [Design Philosophy](https://huggingface.co/docs/diffusers/main/en/conceptual/philosophy).
+* 8. Fix an issue marked by the "contributions-welcome" label, see [here](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3Acontributions-welcome). The most challenging ones are part of the [Diffusers MVP program](https://github.com/huggingface/diffusers/issues/12635).
+* 9. Add a new pipeline, model, or scheduler to the library. For this contribution we usually work with the model authors directly; as a community contributor, start on the Hub (6) instead. See the open ["New Pipeline/Model"](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+pipeline%2Fmodel%22) and ["New scheduler"](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22New+scheduler%22) issues, and read the [Design Philosophy](./philosophy) first.
 
 As said before, **all contributions are valuable to the community**.
 In the following, we will explain each contribution a bit more in detail.
 
-For all contributions 4 - 9, you will need to open a PR. It is explained in detail how to do so in [Opening a pull request](#how-to-open-a-pr).
+For contributions 5 to 9, except 6 which lives on the Hub, you will need to open a PR. It is explained in detail how to do so in [Opening a pull request](#how-to-open-a-pr).
 
-### 1. Asking and answering questions on the Diffusers discussion forum or on the Diffusers Discord
+### 1. Asking and answering questions on GitHub Discussions or on Discord
 
-Any question or comment related to the Diffusers library can be asked on the [discussion forum](https://discuss.huggingface.co/c/discussion-related-to-httpsgithubcomhuggingfacediffusers/) or on [Discord](https://discord.gg/G7tWnz98XR). Such questions and comments include (but are not limited to):
+Any question or comment related to the Diffusers library can be asked on [GitHub Discussions](https://github.com/huggingface/diffusers/discussions) or on [Discord](https://discord.gg/G7tWnz98XR). Such questions and comments include (but are not limited to):
 - Reports of training or inference experiments in an attempt to share knowledge
 - Presentation of personal projects
 - Questions to non-official training examples
@@ -58,7 +58,7 @@ Any question or comment related to the Diffusers library can be asked on the [di
 - Ethical questions regarding diffusion models
 - ...
 
-Every question that is asked on the forum or on Discord actively encourages the community to publicly
+Every question that is asked on GitHub Discussions or on Discord actively encourages the community to publicly
 share knowledge and might very well help a beginner in the future who has the same question you're
 having. Please do pose any questions you might have.
 In the same spirit, you are of immense help to the community by answering such questions because this way you are publicly documenting knowledge for everybody to learn from.
@@ -68,42 +68,49 @@ the quality of the publicly documented knowledge. In the same way, well-posed an
 In short, a high quality question or answer is *precise*, *concise*, *relevant*, *easy-to-understand*, *accessible*, and *well-formatted/well-posed*. For more information, please have a look through the [How to write a good issue](#how-to-write-a-good-issue) section.
 
 **NOTE about channels**:
-[*The forum*](https://discuss.huggingface.co/c/discussion-related-to-httpsgithubcomhuggingfacediffusers/63) is much better indexed by search engines, such as Google. Posts are ranked by popularity rather than chronologically. Hence, it's easier to look up questions and answers that we posted some time ago.
-In addition, questions and answers posted in the forum can easily be linked to.
+[*GitHub Discussions*](https://github.com/huggingface/diffusers/discussions) is indexed by search engines and every thread can be linked to, so questions and answers posted there stay findable for the next person with the same problem.
 In contrast, *Discord* has a chat-like format that invites fast back-and-forth communication.
 While it will most likely take less time for you to get an answer to your question on Discord, your
-question won't be visible anymore over time. Also, it's much harder to find information that was posted a while back on Discord. We therefore strongly recommend using the forum for high-quality questions and answers in an attempt to create long-lasting knowledge for the community. If discussions on Discord lead to very interesting answers and conclusions, we recommend posting the results on the forum to make the information more available for future readers.
+question won't be visible anymore over time, and it's much harder to find information that was posted a while back. We therefore recommend GitHub Discussions for questions and answers meant to last. If a conversation on Discord leads to an interesting conclusion, post the result as a discussion so future readers can find it.
 
 ### 2. Opening new issues on the GitHub issues tab
 
-The 🧨 Diffusers library is robust and reliable thanks to the users who notify us of
-the problems they encounter. So thank you for reporting an issue.
+The 🧨 Diffusers library is robust and reliable thanks to the users who notify us of the problems they encounter. **Opening an issue is the most valuable contribution you can make.**
+
+With AI agents, it has become much easier to implement a PR once the problem is identified and a solution is agreed on. What we cannot produce ourselves is the knowledge of where the library fails in real use. That only comes from people who generate, train, and build with Diffusers. Reporting a problem, showing us how to reproduce it, and discussing what should change is the part of the work we can't do without you.
+
+If you work with an AI agent, set it up as described in [Coding with AI agents](#coding-with-ai-agents). Agents are good at working around problems, so these problems often never reach us. The [agent guide](https://github.com/huggingface/diffusers/blob/main/.ai/AGENTS.md) asks agents to tell you about them.
 
 Remember, GitHub issues are reserved for technical questions directly related to the Diffusers library, bug reports, feature requests, or feedback on the library design.
 
-In a nutshell, this means that everything that is **not** related to the **code of the Diffusers library** (including the documentation) should **not** be asked on GitHub, but rather on either the [forum](https://discuss.huggingface.co/c/discussion-related-to-httpsgithubcomhuggingfacediffusers/63) or [Discord](https://discord.gg/G7tWnz98XR).
+In a nutshell, this means that everything that is **not** related to the **code of the Diffusers library** (including the documentation) should **not** be asked as an issue, but rather on [GitHub Discussions](https://github.com/huggingface/diffusers/discussions) or [Discord](https://discord.gg/G7tWnz98XR).
 
 **Please consider the following guidelines when opening a new issue**:
 - Make sure you have searched whether your issue has already been asked before (use the search bar on GitHub under Issues).
 - Please never report a new issue on another (related) issue. If another issue is highly related, please
 open a new issue nevertheless and link to the related issue.
-- Make sure your issue is written in English. Please use one of the great, free online translation services, such as [DeepL](https://www.deepl.com/translator) to translate from your native language to English if you are not comfortable in English.
+- Make sure your issue is written in English.
 - Check whether your issue might be solved by updating to the newest Diffusers version. Before posting your issue, please make sure that `python -c "import diffusers; print(diffusers.__version__)"` is higher or matches the latest Diffusers version.
 - Remember that the more effort you put into opening a new issue, the higher the quality of your answer will be and the better the overall quality of the Diffusers issues.
+- Keep it concise. An issue that states the problem directly and is easy to read gets resolved faster. A long one where we can't quickly get to the point might be overlooked.
 
 New issues usually include the following.
 
-#### 2.1. Reproducible, minimal bug reports
+#### 2.1. Reproducible, real-use-case, minimal bug reports
 
-A bug report should always have a reproducible code snippet and be as minimal and concise as possible.
+A bug report should always have a reproducible code snippet, come from a real use case, and be as minimal and concise as possible.
 This means in more detail:
 - Narrow the bug down as much as you can, **do not just dump your whole code file**.
 - Format your code.
 - Do not include any external libraries except for Diffusers depending on them.
-- **Always** provide all necessary information about your environment; for this, you can run: `diffusers-cli env` in your shell and copy-paste the displayed information to the issue.
+- **Always** provide all necessary information about your environment; for this, you can run: `diffusers env` in your shell and copy-paste the displayed information to the issue.
 - Explain the issue. If the reader doesn't know what the issue is and why it is an issue, (s)he cannot solve it.
 - **Always** make sure the reader can reproduce your issue with as little effort as possible. If your code snippet cannot be run because of missing libraries or undefined variables, the reader cannot help you. Make sure your reproducible code snippet is as minimal as possible and can be copy-pasted into a simple Python shell.
+- Keep it a real use case. Minimal means removing what is unrelated, not replacing the real thing with a contrived example. Whenever possible, the snippet should run end to end, with a real checkpoint, real inputs, and the output you got. See [what counts as a reproduction](https://github.com/huggingface/diffusers/blob/main/.ai/references/reporting.md#bug-reports) for an example.
 - If in order to reproduce your issue a model and/or dataset is required, make sure the reader has access to that model or dataset. You can always upload your model or dataset to the [Hub](https://huggingface.co) to make it easily downloadable. Try to keep your model and dataset as small as possible, to make the reproduction of your issue as effortless as possible.
+- Tell us how you found the bug: what you were doing when you ran into it. We prioritize bugs that someone hit while using the library. A bug found by reading the code is lower priority for us.
+- If something used to work, name the last Diffusers version where it worked, or the PR that changed the behavior if you know it.
+- If you changed something from the documented example, like the dtype, the scheduler, or a config option, point it out.
 
 For more information, please have a look through the [How to write a good issue](#how-to-write-a-good-issue) section.
 
@@ -129,7 +136,7 @@ You can open a feature request [here](https://github.com/huggingface/diffusers/i
 
 #### 2.3 Feedback
 
-Feedback about the library design and why it is good or not good helps the core maintainers immensely to build a user-friendly library. To understand the philosophy behind the current design philosophy, please have a look [here](https://huggingface.co/docs/diffusers/conceptual/philosophy). If you feel like a certain design choice does not fit with the current design philosophy, please explain why and how it should be changed. If a certain design choice follows the design philosophy too much, hence restricting use cases, explain why and how it should be changed.
+Feedback about the library design and why it is good or not good helps the core maintainers immensely to build a user-friendly library. To understand the philosophy behind the current design philosophy, please have a look [here](./philosophy). If you feel like a certain design choice does not fit with the current design philosophy, please explain why and how it should be changed. If a certain design choice follows the design philosophy too much, hence restricting use cases, explain why and how it should be changed.
 If a certain design choice is very useful for you, please also leave a note as this is great feedback for future design decisions.
 
 You can open an issue about feedback [here](https://github.com/huggingface/diffusers/issues/new?assignees=&labels=&template=feedback.md&title=).
@@ -139,7 +146,7 @@ You can open an issue about feedback [here](https://github.com/huggingface/diffu
 Technical questions are mainly about why certain code of the library was written in a certain way, or what a certain part of the code does. Please make sure to link to the code in question and please provide details on
 why this part of the code is difficult to understand.
 
-You can open an issue about a technical question [here](https://github.com/huggingface/diffusers/issues/new?assignees=&labels=bug&template=bug-report.yml).
+You can open an issue about a technical question [here](https://github.com/huggingface/diffusers/issues/new).
 
 #### 2.5 Proposal to add a new model, scheduler, or pipeline
 
@@ -149,14 +156,18 @@ If the diffusion model community released a new model, pipeline, or scheduler th
 * Link to any of its open-source implementation(s).
 * Link to the model weights if they are available.
 
-If you are willing to contribute to the model yourself, let us know so we can best guide you. Also, don't forget
-to tag the original author of the component (model, scheduler, pipeline, etc.) by GitHub handle if you can find it.
+Also, don't forget to tag the original author of the component (model, scheduler, pipeline, etc.) by GitHub handle if you can find it.
+
+If you want to bring the model to Diffusers yourself, see [Publish a pipeline or model on the Hub](#6-publish-a-pipeline-or-model-on-the-hub) and [Adding pipelines, models, schedulers](#9-adding-pipelines-models-schedulers).
 
 You can open a request for a model/pipeline/scheduler [here](https://github.com/huggingface/diffusers/issues/new?assignees=&labels=New+model%2Fpipeline%2Fscheduler&template=new-model-addition.yml).
 
 ### 3. Answering issues on the GitHub issues tab
 
-Answering issues on GitHub might require some technical knowledge of Diffusers, but we encourage everybody to give it a try even if you are not 100% certain that your answer is correct.
+Sharing a meaningful insight in a discussion is harder than opening a PR, and more valuable to us. Anyone can ask an AI agent to analyze an issue and write a fix, so an answer that an agent could have written does not add much. What we want is what is unique to you: your experience with the library, your use case, and your judgment.
+
+When an issue already describes the problem and proposes a fix, tell us whether you agree or disagree and why, point out a use case the proposal would break, or add something the discussion has missed. There's no single right answer, so please don't restate the issue or post another version of the same fix. Comment only when you have something to add. If your feedback is used, we will credit you as a co-author of the PR, even if you did not implement it.
+
 Some tips to give a high-quality answer to an issue:
 - Be as concise and minimal as possible.
 - Stay on topic. An answer to the issue should concern the issue and only the issue.
@@ -165,22 +176,17 @@ Some tips to give a high-quality answer to an issue:
 
 Also, many issues tend to be simply off-topic, duplicates of other issues, or irrelevant. It is of great
 help to the maintainers if you can answer such issues, encouraging the author of the issue to be
-more precise, provide the link to a duplicated issue or redirect them to [the forum](https://discuss.huggingface.co/c/discussion-related-to-httpsgithubcomhuggingfacediffusers/63) or [Discord](https://discord.gg/G7tWnz98XR).
+more precise, provide the link to a duplicated issue or redirect them to [GitHub Discussions](https://github.com/huggingface/diffusers/discussions) or [Discord](https://discord.gg/G7tWnz98XR).
 
-If you have verified that the issued bug report is correct and requires a correction in the source code,
-please have a look at the next sections.
+For contributions 5 to 9, except [6](#6-publish-a-pipeline-or-model-on-the-hub), you need to open a PR. The [Opening a pull request](#how-to-open-a-pr) section explains how.
 
-For all of the following contributions, you will need to open a PR. It is explained in detail how to do so in the [Opening a pull request](#how-to-open-a-pr) section.
+### 4. Sharing your thoughts on an "idea-contribution-welcome" issue
 
-### 4. Fixing a "Good first issue"
+Issues marked by the [idea-contribution-welcome](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3Aidea-contribution-welcome) label are open design questions. We are looking for a discussion there, not a PR. Tell us how you would use the feature, what would break for you, or which option you would pick and why. A few sentences are enough.
 
-*Good first issues* are marked by the [Good first issue](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) label. Usually, the issue already
-explains how a potential solution should look so that it is easier to fix.
-If the issue hasn't been closed and you would like to try to fix this issue, you can just leave a message "I would like to try this issue.". There are usually three scenarios:
-- a.) The issue description already proposes a fix. In this case and if the solution makes sense to you, you can open a PR or draft PR to fix it.
-- b.) The issue description does not propose a fix. In this case, you can ask what a proposed fix could look like and someone from the Diffusers team should answer shortly. If you have a good idea of how to fix it, feel free to directly open a PR.
-- c.) There is already an open PR to fix the issue, but the issue hasn't been closed yet. If the PR has gone stale, you can simply open a new PR and link to the stale PR. PRs often go stale if the original contributor who wanted to fix the issue suddenly cannot find the time anymore to proceed. This often happens in open-source and is very normal. In this case, the community will be very happy if you give it a new try and leverage the knowledge of the existing PR. If there is already a PR and it is active, you can help the author by giving suggestions, reviewing the PR or even asking whether you can contribute to the PR.
+If your feedback shapes what we end up building, you are credited as a co-author on the PR.
 
+If you have an idea of your own, the [ideas track](https://github.com/huggingface/diffusers/issues/14529) of the Diffusers MVP program is the place for it: tell us one idea that would increase the impact of Diffusers, in a few sentences and without implementation details.
 
 ### 5. Contribute to the documentation
 
@@ -196,85 +202,15 @@ Contributing to the library can have many forms:
 - Update outdated code examples.
 - Translating the documentation to another language.
 
-Anything displayed on [the official Diffusers doc page](https://huggingface.co/docs/diffusers/index) is part of the official documentation and can be corrected, adjusted in the respective [documentation source](https://github.com/huggingface/diffusers/tree/main/docs/source).
+Anything displayed on [the official Diffusers doc page](../index) is part of the official documentation and can be corrected, adjusted in the respective [documentation source](https://github.com/huggingface/diffusers/tree/main/docs/source).
 
 Please have a look at [this page](https://github.com/huggingface/diffusers/tree/main/docs) on how to verify changes made to the documentation locally.
 
-### 6. Contribute a community pipeline
+### 6. Publish a pipeline or model on the Hub
 
-> [!TIP]
-> Read the [Community pipelines](../using-diffusers/custom_pipeline_overview#community-pipelines-and-components) guide to learn more about the difference between a GitHub and Hugging Face Hub community pipeline. If you're interested in why we have community pipelines, take a look at GitHub Issue [#841](https://github.com/huggingface/diffusers/issues/841) (basically, we can't maintain all the possible ways diffusion models can be used for inference but we also don't want to prevent the community from building them).
+With [Modular Diffusers](../modular_diffusers/overview), a pipeline can live as remote code in any Hub repo. Anyone can load it with `from_pretrained(..., trust_remote_code=True)`, without waiting on a Diffusers release. If you’re a community contributor bringing a new pipeline or model, start here. See custom blocks to publish a pipeline and custom models to publish a model.
 
-Contributing a community pipeline is a great way to share your creativity and work with the community. It lets you build on top of the [`DiffusionPipeline`] so that anyone can load and use it by setting the `custom_pipeline` parameter. This section will walk you through how to create a simple pipeline where the UNet only does a single forward pass and calls the scheduler once (a "one-step" pipeline).
-
-1. Create a one_step_unet.py file for your community pipeline. This file can contain whatever package you want to use as long as it's installed by the user. Make sure you only have one pipeline class that inherits from [`DiffusionPipeline`] to load model weights and the scheduler configuration from the Hub. Add a UNet and scheduler to the `__init__` function.
-
-    You should also add the `register_modules` function to ensure your pipeline and its components can be saved with [`~DiffusionPipeline.save_pretrained`].
-
-```py
-from diffusers import DiffusionPipeline
-import torch
-
-class UnetSchedulerOneForwardPipeline(DiffusionPipeline):
-    def __init__(self, unet, scheduler):
-        super().__init__()
-
-        self.register_modules(unet=unet, scheduler=scheduler)
-```
-
-1. In the forward pass (which we recommend defining as `__call__`), you can add any feature you'd like. For the "one-step" pipeline, create a random image and call the UNet and scheduler once by setting `timestep=1`.
-
-```py
-  from diffusers import DiffusionPipeline
-  import torch
-
-  class UnetSchedulerOneForwardPipeline(DiffusionPipeline):
-      def __init__(self, unet, scheduler):
-          super().__init__()
-
-          self.register_modules(unet=unet, scheduler=scheduler)
-
-      def __call__(self):
-          image = torch.randn(
-              (1, self.unet.config.in_channels, self.unet.config.sample_size, self.unet.config.sample_size),
-          )
-          timestep = 1
-
-          model_output = self.unet(image, timestep).sample
-          scheduler_output = self.scheduler.step(model_output, timestep, image).prev_sample
-
-          return scheduler_output
-```
-
-Now you can run the pipeline by passing a UNet and scheduler to it or load pretrained weights if the pipeline structure is identical.
-
-```py
-from diffusers import DDPMScheduler, UNet2DModel
-
-scheduler = DDPMScheduler()
-unet = UNet2DModel()
-
-pipeline = UnetSchedulerOneForwardPipeline(unet=unet, scheduler=scheduler)
-output = pipeline()
-# load pretrained weights
-pipeline = UnetSchedulerOneForwardPipeline.from_pretrained("google/ddpm-cifar10-32", use_safetensors=True)
-output = pipeline()
-```
-
-You can either share your pipeline as a GitHub community pipeline or Hub community pipeline.
-
-<hfoptions id="pipeline type">
-<hfoption id="GitHub pipeline">
-
-Share your GitHub pipeline by opening a pull request on the Diffusers [repository](https://github.com/huggingface/diffusers) and add the one_step_unet.py file to the [examples/community](https://github.com/huggingface/diffusers/tree/main/examples/community) subfolder.
-
-</hfoption>
-<hfoption id="Hub pipeline">
-
-Share your Hub pipeline by creating a model repository on the Hub and uploading the one_step_unet.py file to it.
-
-</hfoption>
-</hfoptions>
+Let us know under the matching [model request](https://github.com/huggingface/diffusers/issues/new?assignees=&labels=New+model%2Fpipeline%2Fscheduler&template=new-model-addition.yml) (open one if there is none): we give feedback on the implementation and feature the ones we like in our [Community Modular Diffusers Blocks](https://huggingface.co/collections/diffusers-modular/community-modular-diffusers-blocks) collection. From there we decide how to support the model in the library: we may upstream your version, work with the authors on an official one, or simply point people at yours. Tell us where you hit friction along the way, too: confusing APIs, missing docs, bugs. That feedback is worth as much to us as the pipeline.
 
 ### 7. Contribute to training examples
 
@@ -287,7 +223,7 @@ We support two types of training examples:
 
 Research training examples are located in [examples/research_projects](https://github.com/huggingface/diffusers/tree/main/examples/research_projects) whereas official training examples include all folders under [examples](https://github.com/huggingface/diffusers/tree/main/examples) except the `research_projects` and `community` folders.
 The official training examples are maintained by the Diffusers' core maintainers whereas the research training examples are maintained by the community.
-This is because of the same reasons put forward in [6. Contribute a community pipeline](#6-contribute-a-community-pipeline) for official pipelines vs. community pipelines: It is not feasible for the core maintainers to maintain all possible training methods for diffusion models.
+This is for the same reason the library keeps a small set of official pipelines and community pipelines live on the Hub: it is not feasible for the core maintainers to maintain all possible training methods for diffusion models.
 If the Diffusers core maintainers and the community consider a certain training paradigm to be too experimental or not popular enough, the corresponding training code should be put in the `research_projects` folder and maintained by the author.
 
 Both official training and research examples consist of a directory that contains one or more training scripts, a `requirements.txt` file, and a `README.md` file. In order for the user to make use of the
@@ -321,27 +257,40 @@ Once an example script works, please make sure to add a comprehensive `README.md
 
 If you are contributing to the official training examples, please also make sure to add a test to its folder such as [examples/dreambooth/test_dreambooth.py](https://github.com/huggingface/diffusers/blob/main/examples/dreambooth/test_dreambooth.py). This is not necessary for non-official training examples.
 
-### 8. Fixing a "Good second issue"
+### 8. Fixing a "contributions-welcome" issue
 
-*Good second issues* are marked by the [Good second issue](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22Good+second+issue%22) label. Good second issues are
-usually more complicated to solve than [Good first issues](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22).
-The issue description usually gives less guidance on how to fix the issue and requires
-a decent understanding of the library by the interested contributor.
-If you are interested in tackling a good second issue, feel free to open a PR to fix it and link the PR to the issue. If you see that a PR has already been opened for this issue but did not get merged, have a look to understand why it wasn't merged and try to open an improved PR.
-Good second issues are usually more difficult to get merged compared to good first issues, so don't hesitate to ask for help from the core maintainers. If your PR is almost finished the core maintainers can also jump into your PR and commit to it in order to get it merged.
+Unless an issue has the `contributions-welcome` label or a maintainer asks for a PR, please don't open a PR for an issue someone else reported. For most issues, the report and the discussion that follows are the contribution, and the fix is usually easy once those are done.
+
+The [contributions-welcome](https://github.com/huggingface/diffusers/issues?q=is%3Aopen+is%3Aissue+label%3Acontributions-welcome) label marks the exceptions: issues where we would like help from the community with the implementation. Some come with a proposed fix. Others only describe the problem, and require a decent understanding of the library.
+
+If you are interested in tackling one, share your take on the issue and the approach you have in mind as a comment, in a few sentences, and get an acknowledgment from a maintainer before you open the PR. If a PR has already been opened for the issue but did not get merged, have a look to understand why before you propose something new.
+
+The hardest of these are listed in the [Diffusers MVP program](https://github.com/huggingface/diffusers/issues/12635). They take more time, and the program rewards the contributors who take them on.
+
+We often work on these issues with contributors we already know from their bug reports, discussions, and earlier PRs, so the contributions above are a good way to get started.
 
 ### 9. Adding pipelines, models, schedulers
 
 > [!TIP]
 > If you are the model's author, please get in touch so we can coordinate the integration with you: open a feature request, or drop a comment if one is already open.
 >
-> If you are a community contributor, please also let us know you're interested under the feature request, and start with a Hub repo at the same time. See the [Modular Diffusers](../modular_diffusers/overview) guide to get started, and [custom blocks](../modular_diffusers/custom_blocks) or [custom models](../using-diffusers/automodel) for publishing as remote code on the Hub.
+> If you are a community contributor, start with a Hub repo first, see [Publish a pipeline or model on the Hub](#6-publish-a-pipeline-or-model-on-the-hub), and let us know under the feature request that you're interested in upstreaming it.
 
 Pipelines, models, and schedulers are the most important pieces of the Diffusers library.
 They provide easy access to state-of-the-art diffusion technologies and thus allow the community to
 build powerful generative AI applications.
 
 By adding a new model, pipeline, or scheduler you might enable a new powerful use case for any of the user interfaces relying on Diffusers which can be of immense value for the whole generative AI ecosystem.
+
+#### When new model or pipeline support is released
+
+A new model or pipeline may be included in a release if you coordinate the integration with the Diffusers team in advance. Feel free to reach out to us, either via an issue on the Diffusers repository or by emailing to `diffusers@huggingface.co`.
+
+A release does not happen automatically when a model or pipeline pull request is merged. Before a release, maintainers first check that the integration is complete and that release tests pass.
+
+New model or pipeline support normally goes into the next minor release. The integration is merged into `main` and the release branch is created from it. The release contains all changes merged since the previous release, rather than only the model or pipeline integration.
+
+Release notes highlight the new model or pipeline and also summarize the other changes included in the release. Patch releases are normally reserved for fixes to an existing release.
 
 Diffusers has a couple of open feature requests for all three components - feel free to gloss over them
 if you don't know yet what specific component you would like to add:
@@ -383,28 +332,25 @@ To learn more, read this section of the [~Don't~ Repeat Yourself*](https://huggi
 
 **The better your issue is written, the higher the chances that it will be quickly resolved.**
 
-1. Make sure that you've used the correct template for your issue. You can pick between *Bug Report*, *Feature Request*, *Feedback about API Design*, *New model/pipeline/scheduler addition*, *Forum*, or a blank issue. Make sure to pick the correct one when opening [a new issue](https://github.com/huggingface/diffusers/issues/new/choose).
+1. Make sure that you've used the correct template for your issue. You can pick between *Bug Report*, *Feature Request*, *Feedback about API Design*, *New model/pipeline/scheduler addition*, or a blank issue. Make sure to pick the correct one when opening [a new issue](https://github.com/huggingface/diffusers/issues/new/choose). Usage questions belong on [GitHub Discussions](https://github.com/huggingface/diffusers/discussions), not in an issue.
 2. **Be precise**: Give your issue a fitting title. Try to formulate your issue description as simple as possible. The more precise you are when submitting an issue, the less time it takes to understand the issue and potentially solve it. Make sure to open an issue for one issue only and not for multiple issues. If you found multiple issues, simply open multiple issues. If your issue is a bug, try to be as precise as possible about what bug it is - you should not just write "Error in diffusers".
 3. **Reproducibility**: No reproducible code snippet == no solution. If you encounter a bug, maintainers **have to be able to reproduce** it. Make sure that you include a code snippet that can be copy-pasted into a Python interpreter to reproduce the issue. Make sure that your code snippet works, *i.e.* that there are no missing imports or missing links to images, ... Your issue should contain an error message **and** a code snippet that can be copy-pasted without any changes to reproduce the exact same error message. If your issue is using local model weights or local data that cannot be accessed by the reader, the issue cannot be solved. If you cannot share your data or model, try to make a dummy model or dummy data.
 4. **Minimalistic**: Try to help the reader as much as you can to understand the issue as quickly as possible by staying as concise as possible. Remove all code / all information that is irrelevant to the issue. If you have found a bug, try to create the easiest code example you can to demonstrate your issue, do not just dump your whole workflow into the issue as soon as you have found a bug. E.g., if you train a model and get an error at some point during the training, you should first try to understand what part of the training code is responsible for the error and try to reproduce it with a couple of lines. Try to use dummy data instead of full datasets.
-5. Add links. If you are referring to a certain naming, method, or model make sure to provide a link so that the reader can better understand what you mean. If you are referring to a specific PR or issue, make sure to link it to your issue. Do not assume that the reader knows what you are talking about. The more links you add to your issue the better.
-6. Formatting. Make sure to nicely format your issue by formatting code into Python code syntax, and error messages into normal code syntax. See the [official GitHub formatting docs](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax) for more information.
-7. Think of your issue not as a ticket to be solved, but rather as a beautiful entry to a well-written encyclopedia. Every added issue is a contribution to publicly available knowledge. By adding a nicely written issue you not only make it easier for maintainers to solve your issue, but you are helping the whole community to better understand a certain aspect of the library.
+5. **Context**: Tell us what you were working on when you hit the bug or needed the feature, like an app built on Diffusers, a research project, or an agent you ran to find bugs in the library. A sentence or two is enough, and a link to the project is welcome. We get more issues and PRs than we can handle at once, so context helps us prioritize by impact.
+6. Add links. If you are referring to a certain naming, method, or model make sure to provide a link so that the reader can better understand what you mean. If you are referring to a specific PR or issue, make sure to link it to your issue. Do not assume that the reader knows what you are talking about. The more links you add to your issue the better.
+7. Formatting. Make sure to nicely format your issue by formatting code into Python code syntax, and error messages into normal code syntax. See the [official GitHub formatting docs](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax) for more information.
+8. Think of your issue not as a ticket to be solved, but rather as a beautiful entry to a well-written encyclopedia. Every added issue is a contribution to publicly available knowledge. By adding a nicely written issue you not only make it easier for maintainers to solve your issue, but you are helping the whole community to better understand a certain aspect of the library.
 
 ## How to write a good PR
 
-1. Be a chameleon. Understand existing design patterns and syntax and make sure your code additions flow seamlessly into the existing code base. Pull requests that significantly diverge from existing design patterns or user interfaces will not be merged.
-2. Be laser focused. A pull request should solve one problem and one problem only. Make sure to not fall into the trap of "also fixing another problem while we're adding it". It is much more difficult to review pull requests that solve multiple, unrelated problems at once.
-3. If helpful, try to add a code snippet that displays an example of how your addition can be used.
-4. The title of your pull request should be a summary of its contribution.
-5. If your pull request addresses an issue, please mention the issue number in
-the pull request description to make sure they are linked (and people
-consulting the issue know you are working on it);
-6. To indicate a work in progress please prefix the title with `[WIP]`. These
-are useful to avoid duplicated work, and to differentiate it from PRs ready
-to be merged;
-7. Try to formulate and format your text as explained in [How to write a good issue](#how-to-write-a-good-issue).
-8. Make sure existing tests pass;
+1. Always start from an issue. Find the issue your pull request addresses, or open one if nobody has, and give maintainers a chance to respond before you write code. The workflow that works best for us is to open an issue, then a discussion of the solution, then a PR based on that discussion. It lets us focus our time on the most impactful issues, agree on the scope before code exists, and avoid duplicate work. Mention the issue number in the PR description (e.g. `Fixes #1234`) so the two are linked. Please don't open a PR for an issue someone else reported, unless it has the `contributions-welcome` label or a maintainer asked for one.
+2. Be a chameleon. Understand existing design patterns and syntax and make sure your code additions flow seamlessly into the existing code base. Pull requests that significantly diverge from existing design patterns or user interfaces will not be merged.
+3. Be laser focused. A pull request should solve one problem and one problem only. Make sure to not fall into the trap of "also fixing another problem while we're adding it". It is much more difficult to review pull requests that solve multiple, unrelated problems at once.
+4. Fix patterns, not one-offs. One problem can span many files: if the same bug recurs across the codebase, search for every instance and fix them all in one PR with a clear, systematic scope (e.g. "fix mutable defaults across all schedulers"), rather than one PR per instance.
+5. The title of your pull request should be a summary of its contribution. To indicate a work in progress, prefix the title with `[WIP]`; this avoids duplicated work and separates the PR from ones ready to be merged.
+6. Try to formulate and format your text as explained in [How to write a good issue](#how-to-write-a-good-issue).
+7. Review your own diff before opening the PR. Read it as a reviewer would and fix what you find. We highly recommend running the [`self-review`](https://github.com/huggingface/diffusers/blob/main/.ai/skills/self-review/SKILL.md) skill: it runs the same rubric as the `@claude` CI reviewer. Set up your agent as described in [Coding with AI agents](#coding-with-ai-agents) and follow [AI-assisted and agentic contributions](#ai-assisted-and-agentic-contributions). Mention in the description the findings you deliberately left as they are, so the reviewer knows they were a call and not an oversight.
+8. Make sure existing tests pass.
 9. Add high-coverage tests. No quality testing = no merge.
 - If you are adding new `@slow` tests, make sure they pass using
 `RUN_SLOW=1 python -m pytest tests/test_my_new_model.py`.
@@ -596,7 +542,7 @@ The repository keeps AI-agent configuration in [`.ai/`](https://github.com/huggi
   - `custom-blocks` — packaging a `ModularPipelineBlocks` subclass for the Hub
 
 Whichever route you take, ask your agent to confirm its own setup before you start — `python utils/check_ai.py`
-checks that the guides and skills are consistent, and `diffusers-cli skills list` shows which skills it actually has.
+checks that the guides and skills are consistent, and `diffusers skills list` shows which skills it actually has.
 
 ### AI-assisted and agentic contributions
 
@@ -605,7 +551,7 @@ AI agents are welcome for contributing to Diffusers. We encourage you to set up 
 AI-assisted contributions are welcome, but they must be coordinated, scoped, and verified to keep review load manageable. PRs that do not follow these guidelines may be closed without detailed review.
 
 - **Coordinate before opening a PR.** Find or open an issue, review similar PRs (open and recently closed), and wait for an explicit acknowledgment from a maintainer on that issue before opening a PR. This gives us a chance to discuss scope, avoid duplicate work, and confirm the approach.
-- **Fix patterns, not one-offs.** If you spot an recurring issue, search the codebase for similar instances and open a *single* issue with a clear, systematic scope (e.g. "fix mutable defaults across all schedulers") rather than many issues or PRs for individual instances.
+- **Fix patterns, not one-offs.** If you spot a recurring issue, search the codebase for similar instances and open a *single* issue with a clear, systematic scope (e.g. "fix mutable defaults across all schedulers") rather than many issues or PRs for individual instances.
 - **Self-review before opening.** Run the [`self-review`](https://github.com/huggingface/diffusers/blob/main/.ai/skills/self-review/SKILL.md) skill — it reviews your diff against [`.ai/references/review-rules.md`](https://github.com/huggingface/diffusers/blob/main/.ai/references/review-rules.md), the same rubric the `@claude` CI reviewer uses — and address what it reports — it's a helper, not authoritative, and can be wrong. Focus on the blocking issues that make sense to you, and clean up dead/unused code as much as possible. If you disagree with a suggestion, it's fine to leave it for the reviewer to discuss after the PR is opened — the notes you share (see below) tell the reviewer it was a deliberate call.
 - **Share your self-review notes.** Please post the final self-review report — the round that reflects the diff you're submitting — on the PR, in the description or as a comment, including findings you intentionally did not fix and why. It helps the reviewer see what has already been checked and which calls were deliberate, and usually saves a few rounds of back-and-forth.
 - **Keep your PR communication concise.** Everything a reviewer reads on your PR — the description, commit messages, comments and replies, code comments — must be easy for a human to understand. If your agent drafted it, don't just skim it. Read it, and ask the agent to revise until it says something sensible and concise that you would write yourself. You are the author of everything you post.
