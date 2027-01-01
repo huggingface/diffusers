@@ -348,6 +348,8 @@ class DDIMParallelScheduler(SchedulerMixin, ConfigMixin):
         Raises:
             ValueError: If `num_inference_steps` is larger than `self.config.num_train_timesteps`.
         """
+        if num_inference_steps <= 0:
+            raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
 
         if num_inference_steps > self.config.num_train_timesteps:
             raise ValueError(
