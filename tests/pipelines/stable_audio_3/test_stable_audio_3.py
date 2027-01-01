@@ -22,6 +22,7 @@ from transformers.models.t5gemma.configuration_t5gemma import T5GemmaModuleConfi
 from diffusers import (
     AutoencoderSAME,
     FlowMatchEulerDiscreteScheduler,
+    StableAudio3AudioToAudioPipeline,
     StableAudio3DiTModel,
     StableAudio3Pipeline,
 )
@@ -237,6 +238,71 @@ class TestStableAudio3Pipeline(StableAudio3PipelineTesterConfig, PipelineTesterM
 
         sig = inspect.signature(StableAudio3Pipeline.__call__)
         assert sig.parameters["silence_padding_duration"].default == 0.0
+
+    @pytest.mark.parametrize("guidance_scale", [1.0, 3.0])
+    def test_stable_audio_3_passes_zero_local_add_cond(self, guidance_scale):
+        pipe = self.get_pipeline().to(torch_device)
+        with torch.no_grad():
+            for block in pipe.transformer.transformer_blocks:
+                block.to_local_embed[0].bias.fill_(0.5)
+                block.to_local_embed[-1].bias.fill_(0.25)
+
+        seen_local_add_cond = []
+
+        def _capture_hook(_module, _args, kwargs):
+            seen_local_add_cond.append(kwargs.get("local_add_cond"))
+
+        handle = pipe.transformer.register_forward_pre_hook(_capture_hook, with_kwargs=True)
+        try:
+            inputs = self.get_dummy_inputs()
+            latents_with_cond = pipe(**inputs, guidance_scale=guidance_scale, output_type="latent").audios
+        finally:
+            handle.remove()
+
+        expected_batch = 2 if guidance_scale > 1.0 else 1
+        expected_dim = pipe.transformer.config.local_add_cond_dim
+        assert len(seen_local_add_cond) == 2
+        for cond in seen_local_add_cond:
+            assert cond is not None
+            assert cond.shape == (expected_batch, expected_dim, 4)
+            assert torch.all(cond == 0)
+
+        def _drop_cond_hook(_module, args, kwargs):
+            kwargs["local_add_cond"] = None
+            return args, kwargs
+
+        drop_handle = pipe.transformer.register_forward_pre_hook(_drop_cond_hook, with_kwargs=True)
+        try:
+            inputs = self.get_dummy_inputs()
+            latents_without_cond = pipe(**inputs, guidance_scale=guidance_scale, output_type="latent").audios
+        finally:
+            drop_handle.remove()
+
+        assert not torch.allclose(latents_with_cond, latents_without_cond)
+
+    def test_stable_audio_3_audio2audio_passes_zero_local_add_cond(self):
+        components = self.get_dummy_components()
+        pipe = StableAudio3AudioToAudioPipeline(**components).to(torch_device)
+
+        seen_local_add_cond = []
+
+        def _capture_hook(_module, _args, kwargs):
+            seen_local_add_cond.append(kwargs.get("local_add_cond"))
+
+        handle = pipe.transformer.register_forward_pre_hook(_capture_hook, with_kwargs=True)
+        try:
+            inputs = self.get_dummy_inputs()
+            inputs["audio"] = torch.zeros(1, 2, 16, device=torch_device)
+            pipe(**inputs)
+        finally:
+            handle.remove()
+
+        expected_dim = pipe.transformer.config.local_add_cond_dim
+        assert len(seen_local_add_cond) == 2
+        for cond in seen_local_add_cond:
+            assert cond is not None
+            assert cond.shape == (1, expected_dim, 4)
+            assert torch.all(cond == 0)
 
 
 class TestStableAudio3PipelineMemory(StableAudio3PipelineTesterConfig, MemoryTesterMixin):
