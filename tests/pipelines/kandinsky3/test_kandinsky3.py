@@ -28,6 +28,7 @@ from diffusers import (
     VQModel,
 )
 from diffusers.image_processor import VaeImageProcessor
+from diffusers.models.unets.unet_kandinsky3 import Kandinsky3AttentionPooling
 from diffusers.schedulers.scheduling_ddpm import DDPMScheduler
 
 from ...testing_utils import (
@@ -157,6 +158,29 @@ class TestKandinsky3Pipeline(Kandinsky3PipelineTesterConfig, PipelineTesterMixin
 
     def test_inference_batch_single_identical(self, batch_size=3, expected_max_diff=1e-2):
         super().test_inference_batch_single_identical(batch_size=batch_size, expected_max_diff=expected_max_diff)
+
+    def test_attention_pooling_ignores_padding_of_longer_prompts(self):
+        torch.manual_seed(0)
+        pooling = Kandinsky3AttentionPooling(num_channels=8, context_dim=16, head_dim=8).eval()
+        # Two prompts of different lengths share one batch padded to the longest (as in `process_embeds`):
+        # the padding of the short prompt is zeroed and masked out.
+        short_len, long_len = 5, 12
+        x = torch.randn(2, 8)
+        context = torch.randn(2, long_len, 16)
+        context[0, short_len:] = 0
+        mask = torch.ones(2, long_len)
+        mask[0, short_len:] = 0
+        additive_mask = ((1 - mask) * -10000.0).unsqueeze(1)
+
+        with torch.no_grad():
+            batched = pooling(x, context, additive_mask)
+            single_short = pooling(
+                x[:1], context[:1, :short_len], ((1 - mask[:1, :short_len]) * -10000.0).unsqueeze(1)
+            )
+            single_long = pooling(x[1:], context[1:], additive_mask[1:])
+
+        assert_tensors_close(batched[:1], single_short, atol=1e-5, rtol=1e-5, msg="short prompt, batched vs single")
+        assert_tensors_close(batched[1:], single_long, atol=1e-5, rtol=1e-5, msg="long prompt, batched vs single")
 
 
 class TestKandinsky3PipelineMemory(Kandinsky3PipelineTesterConfig, MemoryTesterMixin):
