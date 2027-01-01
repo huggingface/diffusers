@@ -491,3 +491,16 @@ def test_logit_normal_sigmas():
     assert sigmas[2].item() == pytest.approx(1.0 / (1.0 + math.exp(-1.25)), abs=1e-6)
     # The first entry is (almost) pure noise, clamped at logsnr_max = 18.
     assert sigmas[0].item() == pytest.approx(1.0 - 1.0 / (1.0 + math.exp(9.0)), abs=1e-6)
+
+
+def test_ideogram46_lazy_transformers_version_check(monkeypatch):
+    import importlib
+    import sys
+
+    module_name = "diffusers.pipelines.ideogram4_6.pipeline_ideogram4_6"
+    monkeypatch.delitem(sys.modules, module_name, raising=False)
+    monkeypatch.setattr("diffusers.utils.import_utils.is_transformers_version", lambda *args, **kwargs: True)
+
+    mod = importlib.import_module(module_name)
+    with pytest.raises(ImportError, match="transformers>=5.18.0"):
+        mod.Ideogram46Pipeline(None, None, None, None, None)
