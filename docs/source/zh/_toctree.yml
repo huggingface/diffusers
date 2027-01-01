@@ -13,7 +13,7 @@
   isExpanded: false
   sections:
   - local: using-diffusers/schedulers
-    title: Load schedulers and models
+    title: 加载调度器和模型
   - local: tutorials/autopipeline
     title: AutoPipeline
   - local: using-diffusers/guiders
@@ -29,19 +29,19 @@
   isExpanded: false
   sections:
   - local: training/distributed_inference
-    title: Distributed inference
+    title: 分布式推理
 
 - title: Inference optimization
   isExpanded: false
   sections:
   - local: optimization/fp16
-    title: Accelerate inference
+    title: 加速推理
   - local: optimization/cache
-    title: Caching
+    title: 缓存
   - local: optimization/memory
-    title: Reduce memory usage
+    title: 降低内存占用
   - local: optimization/speed-memory-optims
-    title: Compile and offloading quantized models
+    title: 编译与卸载量化模型
   - title: Community optimizations
     sections:
     - local: optimization/pruna
@@ -49,7 +49,7 @@
     - local: optimization/xformers
       title: xFormers
     - local: optimization/tome
-      title: Token merging
+      title: 词元合并
     - local: optimization/deepcache
       title: DeepCache
     - local: optimization/tgate
@@ -63,19 +63,19 @@
   isExpanded: false
   sections:
   - local: hybrid_inference/overview
-    title: Overview
+    title: 概览
   - local: hybrid_inference/vae_encode
     title: VAE Encode
   - local: hybrid_inference/api_reference
-    title: API Reference
+    title: API 参考
 
 - title: Modular Diffusers
   isExpanded: false
   sections:
   - local: modular_diffusers/overview
-    title: Overview
+    title: 概览
   - local: modular_diffusers/quickstart
-    title: Quickstart
+    title: 快速上手
   - local: modular_diffusers/modular_diffusers_states
     title: States
   - local: modular_diffusers/pipeline_block
@@ -95,15 +95,15 @@
   isExpanded: false
   sections:
   - local: training/overview
-    title: Overview
+    title: 概览
   - local: training/adapt_a_model
-    title: Adapt a model to a new task
+    title: 让模型适配新任务
   - local: tutorials/basic_training
     title: 训练扩散模型
   - title: Models
     sections:
     - local: training/text2image
-      title: Text-to-image
+      title: 文本生成图像
     - local: training/kandinsky
       title: Kandinsky 2.2
     - local: training/controlnet
@@ -113,7 +113,7 @@
   - title: Methods
     sections:
     - local: training/text_inversion
-      title: Textual Inversion
+      title: 文本反演
     - local: training/dreambooth
       title: DreamBooth
     - local: training/lora
@@ -143,18 +143,29 @@
   - local: using-diffusers/helios
     title: Helios
 
+- title: 图像生成配方
+  isExpanded: false
+  sections:
+  - local: using-diffusers/unconditional_image_generation
+    title: 无条件图像生成
+  - local: using-diffusers/depth2img
+    title: 文本引导的深度图转图像生成
+  - local: using-diffusers/image_quality
+    title: FreeU
+
 - title: Resources
   isExpanded: false
   sections:
   - title: Task recipes
     sections:
     - local: community_projects
-      title: Projects built with Diffusers
+      title: 基于 Diffusers 构建的项目
     - local: conceptual/philosophy
-      title: Philosophy
+      title: 设计理念
     - local: conceptual/contribution
-      title: How to contribute?
+      title: 如何贡献？
     - local: conceptual/ethical_guidelines
-      title: Diffusers' Ethical Guidelines
+      title: Diffusers 伦理准则
     - local: conceptual/evaluation
-      title: Evaluating Diffusion Models
+      title: 评估扩散模型
+
