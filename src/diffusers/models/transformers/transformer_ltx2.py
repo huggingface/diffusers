@@ -1127,6 +1127,7 @@ class LTX2VideoTransformer3DModel(
             "encoder_attention_mask": ContextParallelInput(split_dim=1, expected_dims=2, split_output=False),
             "audio_encoder_hidden_states": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
             "audio_encoder_attention_mask": ContextParallelInput(split_dim=1, expected_dims=2, split_output=False),
+            "video_keyframes_mask": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
         },
         # RoPE outputs are (B, T, D) for rope_type="interleaved" and (B, H, T, D // 2) for rope_type="split";
         # dim -2 is the sequence axis T in both layouts.

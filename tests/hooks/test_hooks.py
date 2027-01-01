@@ -453,14 +453,28 @@ class TestHooks:
         from diffusers.models._modeling_parallel import ContextParallelConfig, ContextParallelInput
 
         hook = ContextParallelSplitHook({}, ContextParallelConfig(ulysses_degree=2))
-        cp_input = ContextParallelInput(split_dim=1, expected_dims=2, split_output=False)
+        cp_input_2d = ContextParallelInput(split_dim=1, expected_dims=2, split_output=False)
+        cp_input_3d = ContextParallelInput(split_dim=1, expected_dims=3, split_output=False)
         x = torch.tensor([500.0])
         cp_logger = get_logger("diffusers.hooks.context_parallel")
 
         with CaptureLogger(cp_logger) as cap_log:
-            out_1 = hook._prepare_cp_input(x, cp_input)
-            out_2 = hook._prepare_cp_input(x, cp_input)
+            out_1 = hook._prepare_cp_input(x, cp_input_2d)
+            out_2 = hook._prepare_cp_input(x, cp_input_2d)
+            out_3 = hook._prepare_cp_input(x, cp_input_3d)
 
         assert out_1 is x
         assert out_2 is x
-        assert cap_log.out.count("split will not be applied") == 1
+        assert out_3 is x
+        assert (
+            cap_log.out.count(
+                "Expected input tensor to have 2 dimensions, but got 1 dimensions, split will not be applied."
+            )
+            == 1
+        )
+        assert (
+            cap_log.out.count(
+                "Expected input tensor to have 3 dimensions, but got 1 dimensions, split will not be applied."
+            )
+            == 1
+        )

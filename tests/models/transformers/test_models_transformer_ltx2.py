@@ -171,6 +171,7 @@ class TestLTX2Transformer(LTX2TransformerTesterConfig, ModelTesterMixin):
             "encoder_attention_mask": (1, 2),
             "audio_encoder_hidden_states": (1, 3),
             "audio_encoder_attention_mask": (1, 2),
+            "video_keyframes_mask": (1, 3),
         }
         assert set(plan[""].keys()) == set(expected_inputs.keys())
         for name, (split_dim, expected_dims) in expected_inputs.items():
