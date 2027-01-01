@@ -385,6 +385,13 @@ class Cosmos2VideoToWorldPipeline(DiffusionPipeline):
             padding = last_frame.repeat(1, 1, num_padding_frames, 1, 1)
             video = torch.cat([video, padding], dim=2)
 
+        if video.shape[0] != batch_size:
+            if batch_size % video.shape[0] != 0:
+                raise ValueError(
+                    f"Conditioning `video` batch size ({video.shape[0]}) must divide effective batch size ({batch_size})."
+                )
+            video = video.repeat_interleave(batch_size // video.shape[0], dim=0)
+
         if isinstance(generator, list):
             init_latents = [
                 retrieve_latents(self.vae.encode(video[i].unsqueeze(0)), generator=generator[i])
