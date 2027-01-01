@@ -202,6 +202,9 @@ class CMStochasticIterativeScheduler(SchedulerMixin, ConfigMixin):
         if num_inference_steps is not None and timesteps is not None:
             raise ValueError("Can only pass one of `num_inference_steps` or `timesteps`.")
 
+        if num_inference_steps is not None and num_inference_steps <= 0:
+            raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
+
         # Follow DDPMScheduler custom timesteps logic
         if timesteps is not None:
             for i in range(1, len(timesteps)):

@@ -317,6 +317,8 @@ class HeunDiscreteScheduler(SchedulerMixin, ConfigMixin):
             raise ValueError("Cannot set `timesteps` with `config.use_exponential_sigmas = True`.")
         if timesteps is not None and self.config.use_beta_sigmas:
             raise ValueError("Cannot set `timesteps` with `config.use_beta_sigmas = True`.")
+        if num_inference_steps is not None and num_inference_steps <= 0:
+            raise ValueError(f"`num_inference_steps` must be > 0, got {num_inference_steps}.")
 
         num_inference_steps = num_inference_steps or len(timesteps)
         self.num_inference_steps = num_inference_steps

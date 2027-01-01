@@ -19,6 +19,16 @@ class CMStochasticIterativeSchedulerTest(SchedulerCommonTest):
         config.update(**kwargs)
         return config
 
+    def test_set_timesteps_zero_raises(self):
+        # num_inference_steps=0 used to crash with a raw ZeroDivisionError/TypeError
+        # (or produce a silently empty schedule) instead of a clear ValueError (see #15648).
+        scheduler_class = self.scheduler_classes[0]
+        scheduler_config = self.get_scheduler_config()
+        scheduler = scheduler_class(**scheduler_config)
+
+        with self.assertRaises(ValueError):
+            scheduler.set_timesteps(0)
+
     # Override test_step_shape to add CMStochasticIterativeScheduler-specific logic regarding timesteps
     # Problem is that we don't know two timesteps that will always be in the timestep schedule from only the scheduler
     # config; scaled sigma_max is always in the timestep schedule, but sigma_min is in the sigma schedule while scaled
