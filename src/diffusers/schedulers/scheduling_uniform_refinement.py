@@ -100,7 +100,12 @@ class UniformRefinementScheduler(SchedulerMixin, ConfigMixin):
             sampled_tokens = model_output.argmax(dim=-1)
         else:
             probs = sampling_logits.flatten(0, 1).float().softmax(dim=-1)
-            sampled_tokens = torch.multinomial(probs, 1, generator=generator).view(model_output.shape[:-1])
+            rand_device = generator.device if generator is not None else probs.device
+            sampled_tokens = (
+                torch.multinomial(probs.to(rand_device), 1, generator=generator)
+                .to(probs.device)
+                .view(model_output.shape[:-1])
+            )
         sampled_probs = model_output.float().softmax(dim=-1).gather(-1, sampled_tokens.unsqueeze(-1)).squeeze(-1)
 
         block_length = sample.shape[1]
@@ -126,9 +131,10 @@ class UniformRefinementScheduler(SchedulerMixin, ConfigMixin):
 
         prev_sample = torch.where(committed_mask | edited_mask, sampled_tokens, sample)
 
+        rand_device = generator.device if generator is not None else sample.device
         random_tokens = torch.randint(
-            low=0, high=model_output.shape[-1], size=sample.shape, device=sample.device, generator=generator
-        )
+            low=0, high=model_output.shape[-1], size=sample.shape, device=rand_device, generator=generator
+        ).to(sample.device)
         prev_sample = torch.where(committed | committed_mask, prev_sample, random_tokens)
 
         pred_logits = model_output if sampling_logits is None else sampling_logits

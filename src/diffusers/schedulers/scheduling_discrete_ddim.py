@@ -151,7 +151,12 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
             sampled_tokens = model_output.argmax(dim=-1)
         else:
             probs = sampling_logits.flatten(0, 1).float().softmax(dim=-1)
-            sampled_tokens = torch.multinomial(probs, 1, generator=generator).view(model_output.shape[:-1])
+            rand_device = generator.device if generator is not None else probs.device
+            sampled_tokens = (
+                torch.multinomial(probs.to(rand_device), 1, generator=generator)
+                .to(probs.device)
+                .view(model_output.shape[:-1])
+            )
         sampled_probs = model_output.float().softmax(dim=-1).gather(-1, sampled_tokens.unsqueeze(-1)).squeeze(-1)
 
         vocab_size = model_output.shape[-1]
@@ -165,11 +170,16 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
 
         route_probs = torch.stack([clean_mass, stay_mass, noise_mass], dim=-1)
         route_probs = route_probs / route_probs.sum(dim=-1, keepdim=True)
-        routes = torch.multinomial(route_probs.view(-1, 3), num_samples=1, generator=generator).view_as(sample)
+        rand_device = generator.device if generator is not None else sample.device
+        routes = (
+            torch.multinomial(route_probs.view(-1, 3).to(rand_device), num_samples=1, generator=generator)
+            .to(sample.device)
+            .view_as(sample)
+        )
 
         random_tokens = torch.randint(
-            low=0, high=vocab_size, size=sample.shape, device=sample.device, generator=generator
-        )
+            low=0, high=vocab_size, size=sample.shape, device=rand_device, generator=generator
+        ).to(sample.device)
         prev_sample = torch.where(routes == 0, sampled_tokens, sample)
         prev_sample = torch.where(routes == 2, random_tokens, prev_sample)
 
@@ -197,7 +207,8 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         k_eff = min(max(1, int(self.config.corrector_k)), seq_len)
 
         if selection == "random":
-            scores = torch.rand(batch_size, seq_len, device=sample.device, generator=generator)
+            rand_device = generator.device if generator is not None else sample.device
+            scores = torch.rand(batch_size, seq_len, device=rand_device, generator=generator).to(sample.device)
             return torch.topk(scores, k=k_eff, dim=-1).indices
 
         if selection == "lowest_maxprob":
@@ -212,7 +223,8 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
             raise ValueError(f"Unknown `corrector_selection`: {selection!r}.")
 
         keys = confidence / float(self.config.corrector_selection_tau)
-        u = torch.rand(keys.shape, device=keys.device, generator=generator).clamp_(1e-12, 1.0 - 1e-12)
+        rand_device = generator.device if generator is not None else keys.device
+        u = torch.rand(keys.shape, device=rand_device, generator=generator).to(keys.device).clamp_(1e-12, 1.0 - 1e-12)
         keys = keys + (-torch.log(-torch.log(u)))
         return torch.topk(keys, k=k_eff, dim=-1).indices
 
@@ -252,7 +264,9 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         vocab_size = model_output.shape[-1]
 
         # Match the reference corrector, which forms the conditional in float64 (the LOO correction reaches ~log(K)).
-        loo_logits = self._to_loo_logits(model_output.double(), sample, alpha_s)
+        # MPS has no float64 support, so fall back to float32 there.
+        compute_dtype = torch.float32 if model_output.device.type == "mps" else torch.float64
+        loo_logits = self._to_loo_logits(model_output.to(dtype=compute_dtype), sample, alpha_s)
         loo_log_probs = torch.log_softmax(loo_logits, dim=-1)
         if alpha_s >= 1.0:
             cond_log_probs = loo_log_probs
@@ -265,9 +279,12 @@ class DiscreteDDIMScheduler(SchedulerMixin, ConfigMixin):
         positions = self._select_positions(sample, cond_log_probs, generator)
         rows = torch.arange(sample.shape[0], device=sample.device).unsqueeze(-1).expand_as(positions)
         chosen_probs = cond_log_probs[rows, positions].exp()
-        resampled = torch.multinomial(
-            chosen_probs.reshape(-1, vocab_size), num_samples=1, generator=generator
-        ).view_as(positions)
+        rand_device = generator.device if generator is not None else chosen_probs.device
+        resampled = (
+            torch.multinomial(chosen_probs.reshape(-1, vocab_size).to(rand_device), num_samples=1, generator=generator)
+            .to(sample.device)
+            .view_as(positions)
+        )
 
         prev_sample = sample.clone()
         prev_sample[rows, positions] = resampled

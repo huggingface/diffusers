@@ -144,7 +144,12 @@ class BlockRefinementScheduler(SchedulerMixin, ConfigMixin):
             sampled_tokens = model_output.argmax(dim=-1)
         else:
             probs = sampling_logits.flatten(0, 1).float().softmax(dim=-1)
-            sampled_tokens = torch.multinomial(probs, 1, generator=generator).view(model_output.shape[:-1])
+            rand_device = generator.device if generator is not None else probs.device
+            sampled_tokens = (
+                torch.multinomial(probs.to(rand_device), 1, generator=generator)
+                .to(probs.device)
+                .view(model_output.shape[:-1])
+            )
         sampled_probs = model_output.float().softmax(dim=-1).gather(-1, sampled_tokens.unsqueeze(-1)).squeeze(-1)
 
         batch_size, block_length = sample.shape
@@ -244,7 +249,8 @@ class BlockRefinementScheduler(SchedulerMixin, ConfigMixin):
             if noise_level.ndim == 1:
                 noise_level = noise_level[:, None]
 
-        draw = torch.rand(original_samples.shape, device=original_samples.device, generator=generator)
+        rand_device = generator.device if generator is not None else original_samples.device
+        draw = torch.rand(original_samples.shape, device=rand_device, generator=generator).to(original_samples.device)
         mask = draw < noise_level
         noisy = torch.where(mask, torch.full_like(original_samples, mask_token_id), original_samples)
         return noisy, mask

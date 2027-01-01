@@ -116,7 +116,12 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
         entropy_bound = float(self.config.entropy_bound)
         scaled_logits = sampling_logits
         probs = sampling_logits.flatten(0, 1).float().softmax(dim=-1)
-        sampled_tokens = torch.multinomial(probs, 1, generator=generator).view(model_output.shape[:-1])
+        rand_device = generator.device if generator is not None else probs.device
+        sampled_tokens = (
+            torch.multinomial(probs.to(rand_device), 1, generator=generator)
+            .to(probs.device)
+            .view(model_output.shape[:-1])
+        )
         sampled_probs = model_output.float().softmax(dim=-1).gather(-1, sampled_tokens.unsqueeze(-1)).squeeze(-1)
 
         token_entropy = torch.distributions.Categorical(
@@ -135,9 +140,10 @@ class EntropyBoundScheduler(SchedulerMixin, ConfigMixin):
         if step_index == self.num_inference_steps - 1:
             accepted_index = torch.ones_like(accepted_index)
 
+        rand_device = generator.device if generator is not None else sample.device
         random_tokens = torch.randint(
-            low=0, high=model_output.shape[-1], size=sample.shape, device=sample.device, generator=generator
-        )
+            low=0, high=model_output.shape[-1], size=sample.shape, device=rand_device, generator=generator
+        ).to(sample.device)
         prev_sample = torch.where(accepted_index, sampled_tokens, random_tokens)
 
         if not return_dict:
