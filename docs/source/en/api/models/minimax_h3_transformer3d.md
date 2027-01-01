@@ -17,7 +17,11 @@ MiniMax-H3 runs a single stack of blocks over **one packed 1-D sequence** that h
 
 Building the packed layout is the caller's job, which is why the forward signature takes the layout apart from the latents: the `(t, h, w)` position grid, the per-row modality tags, the per-row timestep indices and the three index tensors that address the video, audio and text rows. [`MiniMaxH3Blocks`] and [`MiniMaxH3Ref2VABlocks`] build all of it.
 
-A layout that carries padding rows (tag `-1`) needs a masked attention backend, since those rows are kept in their own attention document by a boolean mask; a padless sequence needs no mask and keeps every backend available.
+If you add padding rows to the packed sequence, pass `attention_kwargs={"attention_mask": mask}` with a boolean
+mask of shape `(batch_size, 1, 1, seq_len)`, where `True` marks a valid key. Use an attention backend that supports
+key-padding masks. With Ulysses context parallelism, pass the same mask for the full padded sequence on each rank.
+Use valid modality tags and timestep indices for the padding rows, and leave them out of the video, audio, and
+text index tensors. The text refiner runs before packing and does not use this mask.
 
 One repository holds both released checkpoint partitions, so the subfolder is what selects the task: `transformer/` for the text and keyframe tasks, `transformer_ref/` for the omni-reference task.
 
