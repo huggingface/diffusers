@@ -15,8 +15,8 @@
 """`diffusers schema` — print the input schema for any pipeline repo.
 
 Tries `DiffusionPipeline.config_name` first (so standard repos get their `__call__` signature introspected); falls back
-to `ModularPipelineBlocks.from_pretrained` for modular repos. No weights are downloaded — only the small index file
-(and any custom block code if `--trust-remote-code` is set).
+to modular blocks (`ModularPipelineBlocks` / `ModularPipeline`) for modular repos. No weights are downloaded — only the
+small index file (and any custom block code if `--trust-remote-code` is set).
 """
 
 from __future__ import annotations
@@ -38,9 +38,9 @@ logger = logging.get_logger("diffusers-cli/schema")
 def _schema(args: Namespace) -> None:
     """Print the pipeline's input schema.
 
-    Tries `DiffusionPipeline.config_name` (= `model_index.json`) first; if present, introspects the declared pipeline
-    class's `__call__` signature. Otherwise falls back to `ModularPipelineBlocks.from_pretrained` and reads the
-    block-declared `inputs`. No weights downloaded either way.
+    Tries `DiffusionPipeline.config_name` (= `model_index.json`) first; if it names a standard pipeline class,
+    introspects that class's `__call__` signature. Otherwise loads the modular blocks (via `ModularPipelineBlocks` or
+    `ModularPipeline`) and reads their block-declared `inputs`. No weights downloaded either way.
     """
     import diffusers
 
@@ -49,19 +49,9 @@ def _schema(args: Namespace) -> None:
     except OSError:
         index = None
 
-    if index is not None:
-        class_name = index.get("_class_name")
-        if class_name is None:
-            raise SystemExit(
-                f"{diffusers.DiffusionPipeline.config_name} for {args.model!r} has no `_class_name` field."
-            )
-        pipeline_cls = getattr(diffusers, class_name, None)
-        if pipeline_cls is None:
-            raise SystemExit(
-                f"Pipeline class {class_name!r} declared in {diffusers.DiffusionPipeline.config_name} "
-                "is not exported by the installed diffusers."
-            )
-
+    class_name = index.get("_class_name") if index is not None else None
+    pipeline_cls = getattr(diffusers, class_name, None) if isinstance(class_name, str) else None
+    if isinstance(pipeline_cls, type) and not issubclass(pipeline_cls, diffusers.ModularPipeline):
         sig = inspect.signature(pipeline_cls.__call__)
         descriptions = _parse_docstring_args(pipeline_cls.__call__.__doc__) if args.verbose else {}
         schema: list[dict[str, Any]] = []
@@ -92,11 +82,33 @@ def _schema(args: Namespace) -> None:
         _warn_custom_block_requirements(args)
 
         try:
-            blocks = diffusers.ModularPipelineBlocks.from_pretrained(args.model, **kwargs)
+            # Built-in modular repos (e.g. MiniMaxAI/MiniMax-H3) ship `modular_model_index.json` without
+            # `modular_config.json`, so fall back to `ModularPipeline.from_pretrained` when blocks config is absent.
+            try:
+                blocks = diffusers.ModularPipelineBlocks.from_pretrained(args.model, **kwargs)
+            except OSError as blocks_err:
+                try:
+                    blocks = diffusers.ModularPipeline.from_pretrained(args.model, **kwargs).blocks
+                except OSError:
+                    err_msg = str(blocks_err).lower()
+                    if "does not appear to have a file named" not in err_msg and "no file named" not in err_msg:
+                        raise blocks_err from None
+                    raise
         except Exception as e:
+            if isinstance(e, (OSError, AttributeError, KeyError)):
+                if index is not None and class_name is None:
+                    raise SystemExit(
+                        f"{diffusers.DiffusionPipeline.config_name} for {args.model!r} has no `_class_name` field."
+                    ) from e
+                if class_name is not None and not isinstance(pipeline_cls, type):
+                    raise SystemExit(
+                        f"Pipeline class {class_name!r} declared in {diffusers.DiffusionPipeline.config_name} "
+                        "is not exported by the installed diffusers, and the repo has no modular pipeline to load instead."
+                    ) from e
             hint = "\nPass --trust-remote-code if it ships custom block code." if not args.trust_remote_code else ""
+            prefix = "" if index is not None else f"no {diffusers.DiffusionPipeline.config_name} and "
             raise SystemExit(
-                f"Could not read schema for {args.model!r}: no {diffusers.DiffusionPipeline.config_name} and "
+                f"Could not read schema for {args.model!r}: {prefix}"
                 f"loading as a modular pipeline failed with:\n  {type(e).__name__}: {e}{hint}"
             ) from e
 
@@ -110,6 +122,7 @@ def _schema(args: Namespace) -> None:
                 "description": p.description,
             }
             for p in blocks.inputs
+            if p.name is not None
         ]
 
     if out.mode == OutputFormat.json:
