@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from functools import partial
 from typing import NamedTuple
 
 import torch
@@ -192,6 +193,17 @@ def _maybe_get_submodule(module: torch.nn.Module, path: str) -> "torch.nn.Module
     return module
 
 
+def _base_layer_path(block: torch.nn.Module, path: str) -> str:
+    """The path of the layer to shard at `path`: the layer itself, or its `base_layer` when a LoRA layer wraps it."""
+    module = _maybe_get_submodule(block, path)
+    if is_peft_available() and module is not None:
+        from peft.tuners.tuners_utils import BaseTunerLayer
+
+        if isinstance(module, BaseTunerLayer) and hasattr(module, "base_layer"):
+            return f"{path}.base_layer"
+    return path
+
+
 def _resolve_tp_plan(model: torch.nn.Module, tp_plan: dict, log_unmatched: bool = False) -> list:
     """Group a flat `_tp_plan` into per-block `(submodule, {relative_path: style})` plans.
 
@@ -202,6 +214,9 @@ def _resolve_tp_plan(model: torch.nn.Module, tp_plan: dict, log_unmatched: bool 
     A `Conditional` entry is unwrapped here and kept only for the blocks where its module exists, so the returned plans
     hold plain styles. `log_unmatched` logs the `Conditional` entries that match no module; it is off by default
     because the plan is resolved several times per model.
+
+    A planned layer wrapped by a LoRA layer resolves to its `base_layer`, so the base weights are sharded as usual.
+    `_shard_lora_adapters` then shards the adapter weights to match.
 
     Example: when `transformer_blocks` is a `ModuleList` of length 2, the input `{"transformer_blocks.*.ff.linear_out":
     "rowwise"}` returns `[(transformer_blocks[0], {"ff.linear_out": "rowwise"}), (transformer_blocks[1],
@@ -251,7 +266,7 @@ def _resolve_tp_plan(model: torch.nn.Module, tp_plan: dict, log_unmatched: bool 
             if key not in grouped:
                 grouped[key] = (block, {})
                 order.append(key)
-            grouped[key][1][relative] = style
+            grouped[key][1][_base_layer_path(block, relative)] = style
 
     if log_unmatched and unmatched:
         logger.debug(
@@ -433,8 +448,9 @@ def _check_tp_supported(
     sharding on load needs a meta-initialized model and lazily sliceable safetensors files, and rather than silently
     falling back to loading the full checkpoint — which would quietly give up the memory saving — each unsupported
     option raises. `enable_parallelism` passes the `model` already in memory instead, whose parameters must be plain
-    parameters owned by the model itself: a quantized, offloaded, or adapter-wrapped model is rejected up front rather
-    than failing deep inside `parallelize_module` — or, worse, sharding successfully and producing wrong numbers.
+    parameters owned by the model itself: a quantized or offloaded model, or one with an adapter that can't be sharded,
+    is rejected up front rather than failing deep inside `parallelize_module` — or, worse, sharding successfully and
+    producing wrong numbers.
     """
     if tp_plan is None:
         raise ValueError(
@@ -504,15 +520,127 @@ def _check_tp_supported(
                 "shard on that rank's device. Load the model without `device_map` and without offloading to shard it."
             )
 
-        if is_peft_available():
-            from peft.tuners.tuners_utils import BaseTunerLayer
+        _check_tp_lora_supported(model, tp_plan)
 
-            if any(isinstance(module, BaseTunerLayer) for module in model.modules()):
-                raise ValueError(
-                    f"'{model.__class__.__name__}' has adapter (LoRA) layers injected, which cannot be combined with "
-                    "tensor parallelism: `_tp_plan` covers the base `Linear` layers only, so the adapter weights "
-                    "would stay unsharded and the result would be wrong. Unload the adapter before sharding."
-                )
+
+def _lora_shard_specs(model: torch.nn.Module, tp_plan: dict, tp_degree: int) -> "dict[str, TPShardSpec | None]":
+    """Map every planned layer wrapped by a LoRA layer to how its adapter is sharded.
+
+    The adapter's output must have the same layout as its base layer's output, so the adapter is sharded along the same
+    dimension and blocks as the base weight, and the returned spec is the base weight's:
+
+    - colwise (`dim` 0): `lora_B` and its bias are sharded along the output features, and `lora_A` is replicated.
+    - rowwise (`dim` 1): `lora_A` is sharded along the input features, and `lora_B` is replicated. Each rank's `lora_A`
+      output is then a partial sum, which `_shard_lora_adapters` all-reduces. It's only `r` features wide, so the
+      all-reduce is cheap.
+    - `"rowwise_split_input"` (`None`): the layer's input arrives whole, so the adapter is replicated and runs on the
+      whole input. Its output is added after the base layer's all-reduce.
+    """
+    names = {id(module): name for name, module in model.named_modules()}
+    specs = None
+    lora_specs = {}
+    for block, relative_plan in _resolve_tp_plan(model, tp_plan):
+        prefix = names[id(block)]
+        for relative_path, style in relative_plan.items():
+            layer_path, _, leaf = relative_path.rpartition(".")
+            if leaf != "base_layer":
+                continue
+            if specs is None:
+                specs = resolve_tp_shard_specs(model, tp_plan, tp_degree)
+            path = f"{prefix}.{relative_path}" if prefix else relative_path
+            layer_path = f"{prefix}.{layer_path}" if prefix else layer_path
+            lora_specs[layer_path] = None if style == "rowwise_split_input" else specs[f"{path}.weight"]
+    return lora_specs
+
+
+def _check_tp_lora_supported(model: torch.nn.Module, tp_plan: dict) -> None:
+    """Reject an adapter on a planned layer that `_shard_lora_adapters` can't shard."""
+    if not is_peft_available():
+        return
+
+    from peft.tuners.lora import Linear as LoraLinear
+
+    for path in _lora_shard_specs(model, tp_plan, 1):
+        layer = model.get_submodule(path)
+        if not isinstance(layer, LoraLinear):
+            kind = f"a '{layer.__class__.__name__}' adapter"
+        elif any(layer.use_dora.values()) or getattr(layer, "lora_variant", None):
+            kind = "a DoRA or other LoRA variant adapter"
+        else:
+            continue
+        raise ValueError(
+            f"'{path}' has {kind}, which can't be combined with tensor parallelism: only plain LoRA adapters on "
+            "`Linear` layers are sharded. To keep the adapter, merge it into the base weights with `fuse_lora()` and "
+            "remove the adapter layers with `unload_lora()` before sharding."
+        )
+
+
+def _all_reduce_lora_output(tp_mesh, module, args, output):
+    """Sum the partial `lora_A` outputs of a rowwise layer across the tensor-parallel ranks."""
+    from torch.distributed._functional_collectives import all_reduce
+
+    return all_reduce(output, "sum", tp_mesh)
+
+
+def _shard_lora_adapters(model: torch.nn.Module, tp_plan: dict, tp_mesh) -> None:
+    """Shard the LoRA adapters on `model`'s planned layers in place, as `_lora_shard_specs` describes.
+
+    The adapter weights stay plain tensors holding this rank's shard. The base layer's forward hooks already return a
+    local tensor, so the adapter's output only needs the same local layout to be added to it. Each adapter is sharded
+    once, so this runs both when a model with adapters is sharded and when an adapter is loaded into a sharded model.
+    """
+    if not is_peft_available():
+        return
+
+    _check_tp_lora_supported(model, tp_plan)
+
+    def shard(linear, spec):
+        for name, param in list(linear.named_parameters(recurse=False)):
+            # A bias only exists on `lora_B`, and is sharded like the output features of its weight.
+            dim = spec.dim if param.ndim > 1 else 0
+            # Recent PEFT versions already create the adapter layers of a sharded layer at this rank's shard size.
+            if param.shape[dim] == sum(spec.block_sizes):
+                local = _local_shard(param.data, dim, spec.block_sizes, tp_mesh)
+                linear.register_parameter(name, torch.nn.Parameter(local, requires_grad=param.requires_grad))
+        linear.out_features, linear.in_features = linear.weight.shape
+
+    for path, spec in _lora_shard_specs(model, tp_plan, tp_mesh.size()).items():
+        layer = model.get_submodule(path)
+        for adapter_name, lora_A in layer.lora_A.items():
+            # Mark the module, not the adapter name: deleting an adapter and loading another under the same name
+            # creates new, unsharded modules.
+            if getattr(lora_A, "_tp_sharded", False):
+                continue
+            if spec is None:
+                # The adapter is replicated, but PEFT may have sized `lora_A` from the base weight's shard. Its
+                # weights are loaded after this, so an empty full-size weight is enough.
+                in_features = layer.get_base_layer().in_features
+                if lora_A.weight.shape[1] != in_features:
+                    lora_A.weight = torch.nn.Parameter(lora_A.weight.new_empty(lora_A.weight.shape[0], in_features))
+                    lora_A.in_features = in_features
+            elif spec.dim == 0:
+                shard(layer.lora_B[adapter_name], spec)
+            else:
+                shard(lora_A, spec)
+                lora_A.register_forward_hook(partial(_all_reduce_lora_output, tp_mesh))
+            lora_A._tp_sharded = True
+
+
+def _shard_lora_state_dict(model: torch.nn.Module, tp_plan: dict, tp_mesh, state_dict: dict) -> dict:
+    """Slice a LoRA state dict to this rank's shard, the same way `_shard_lora_adapters` shards a loaded adapter.
+
+    Used to load an adapter into a sharded model, whose adapter layers are already sharded, and to hotswap one.
+    """
+    lora_specs = _lora_shard_specs(model, tp_plan, tp_mesh.size())
+    sharded = {}
+    for key, value in state_dict.items():
+        for name, dim in (("lora_A", 1), ("lora_B", 0)):
+            path, found, _ = key.partition(f".{name}.")
+            spec = lora_specs.get(path) if found else None
+            if spec is not None and spec.dim == dim:
+                value = _local_shard(value, dim if value.ndim > 1 else 0, spec.block_sizes, tp_mesh)
+        sharded[key] = value
+    return sharded
 
 
 def apply_tensor_parallel(
@@ -566,7 +694,8 @@ def apply_tensor_parallel(
         from .tensor_parallel_neuron import _apply_tp_neuron
 
         _apply_tp_neuron(model, tp_mesh, groups, specs)
-        return
+    else:
+        for submodule, relative_plan in groups:
+            parallelize_module(submodule, tp_mesh, _styles(relative_plan))
 
-    for submodule, relative_plan in groups:
-        parallelize_module(submodule, tp_mesh, _styles(relative_plan))
+    _shard_lora_adapters(model, tp_plan, tp_mesh)

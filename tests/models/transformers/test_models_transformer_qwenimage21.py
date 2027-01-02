@@ -394,6 +394,12 @@ class TestQwenImage21TransformerTensorParallelNeuron(
 ):
     """Tensor Parallel inference test for QwenImage 2.1 Transformer on AWS Neuron."""
 
+    @pytest.mark.skip(
+        reason="Neuron compiler bugs: aws-neuron/torch-neuronx#1064 (boolean-mask assignment) and #1065 (NCC_IBVF027)."
+    )
+    def test_tensor_parallel_neuron_lora_hotswap_compile(self):
+        pass
+
 
 class TestQwenImage21TransformerComfy(QwenImage21TransformerTesterConfig, ComfyTesterMixin):
     @property
