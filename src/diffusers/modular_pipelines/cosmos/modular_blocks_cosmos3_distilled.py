@@ -51,7 +51,7 @@ class Cosmos3DistilledAutoVaeEncoderStep(ConditionalPipelineBlocks):
               Latent-frame indexes fixed by visual conditioning.
     """
 
-    model_name = "cosmos3-omni"
+    model_name = "cosmos3-distilled"
     block_classes = [Cosmos3VideoVaeEncoderStep, Cosmos3ImageVaeEncoderStep]
     block_names = ["video_conditioning", "image_conditioning"]
     block_trigger_inputs = ["video", "image"]
@@ -134,7 +134,7 @@ class Cosmos3DistilledVisionCoreDenoiseStep(SequentialPipelineBlocks):
               Denoised latents.
     """
 
-    model_name = "cosmos3-omni"
+    model_name = "cosmos3-distilled"
     block_classes = [
         Cosmos3PrepareTextSegmentsStep,
         Cosmos3VisionPrepareLatentsStep,
@@ -242,7 +242,7 @@ class Cosmos3DistilledBlocks(SequentialPipelineBlocks):
               The generated videos.
     """
 
-    model_name = "cosmos3-omni"
+    model_name = "cosmos3-distilled"
     block_classes = [
         Cosmos3DistilledTextEncoderStep,
         Cosmos3DistilledAutoVaeEncoderStep,

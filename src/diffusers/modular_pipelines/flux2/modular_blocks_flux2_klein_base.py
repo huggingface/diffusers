@@ -67,7 +67,7 @@ class Flux2KleinBaseVaeEncoderSequentialStep(SequentialPipelineBlocks):
               List of latent representations for each reference image
     """
 
-    model_name = "flux2"
+    model_name = "flux2-klein-base"
 
     block_classes = [Flux2ProcessImagesInputStep(), Flux2VaeEncoderStep()]
     block_names = ["preprocess", "encode"]
@@ -182,7 +182,7 @@ class Flux2KleinBaseCoreDenoiseStep(SequentialPipelineBlocks):
               Denoised latents.
     """
 
-    model_name = "flux2-klein"
+    model_name = "flux2-klein-base"
     block_classes = Flux2KleinBaseCoreDenoiseBlocks.values()
     block_names = Flux2KleinBaseCoreDenoiseBlocks.keys()
 
@@ -254,7 +254,7 @@ class Flux2KleinBaseImageConditionedCoreDenoiseStep(SequentialPipelineBlocks):
               Denoised latents.
     """
 
-    model_name = "flux2-klein"
+    model_name = "flux2-klein-base"
     block_classes = Flux2KleinBaseImageConditionedCoreDenoiseBlocks.values()
     block_names = Flux2KleinBaseImageConditionedCoreDenoiseBlocks.keys()
 
@@ -318,7 +318,7 @@ class Flux2KleinBaseAutoCoreDenoiseStep(AutoPipelineBlocks):
               Denoised latents.
     """
 
-    model_name = "flux2-klein"
+    model_name = "flux2-klein-base"
     block_classes = [Flux2KleinBaseImageConditionedCoreDenoiseStep, Flux2KleinBaseCoreDenoiseStep]
     block_names = ["image_conditioned", "text2image"]
     block_trigger_inputs = ["image_latents", None]
@@ -398,7 +398,7 @@ class Flux2KleinBaseAutoBlocks(SequentialPipelineBlocks):
               Generated images.
     """
 
-    model_name = "flux2-klein"
+    model_name = "flux2-klein-base"
     block_classes = [
         Flux2KleinBaseTextEncoderStep(),
         Flux2KleinBaseAutoVaeEncoderStep(),
