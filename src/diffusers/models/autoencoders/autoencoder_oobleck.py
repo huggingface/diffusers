@@ -420,7 +420,7 @@ class AutoencoderOobleck(ModelMixin, AutoencoderMixin, ConfigMixin):
 
         num_steps = math.ceil(S / stride)
         tiles = []
-        hop = None
+        hop = self.hop_length
 
         for i in range(num_steps):
             core_start = i * stride
@@ -430,12 +430,21 @@ class AutoencoderOobleck(ModelMixin, AutoencoderMixin, ConfigMixin):
 
             tile = self.encoder(x[:, :, win_start:win_end])
 
-            if hop is None:
-                hop = (win_end - win_start) / tile.shape[-1]
-
-            trim_l = int(round((core_start - win_start) / hop))
-            trim_r = int(round((win_end - core_end) / hop))
-            end_idx = tile.shape[-1] - trim_r if trim_r > 0 else tile.shape[-1]
+            # Map absolute sample positions to latent indices. Deriving `hop`
+            # from (window length / tile length) is inaccurate because the
+            # encoder's downsampling rounds each window independently; using
+            # that value to round both trims can drop a frame at tile seams
+            # (e.g. 1024 frames became 1023). Reference every tile against the
+            # same absolute grid so the kept core covers exactly the frames
+            # between core_start and core_end.
+            trim_l = min(
+                tile.shape[-1],
+                max(0, round(core_start / hop) - round(win_start / hop)),
+            )
+            end_idx = min(
+                tile.shape[-1],
+                max(trim_l, round(core_end / hop) - round(win_start / hop)),
+            )
             tiles.append(tile[:, :, trim_l:end_idx])
 
         return torch.cat(tiles, dim=-1)
