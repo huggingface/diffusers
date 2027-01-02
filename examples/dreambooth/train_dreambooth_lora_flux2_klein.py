@@ -1268,7 +1268,12 @@ def main(args):
     )
 
     is_fsdp = getattr(accelerator.state, "fsdp_plugin", None) is not None
-    if not is_fsdp:
+    # With --offload, keep the transformer on CPU until the prompt embeddings and latents are cached, so it is
+    # never on the accelerator at the same time as the text encoder. It is moved before `accelerator.prepare()`.
+    delay_transformer_placement = args.offload and not is_fsdp and args.bnb_quantization_config_path is None
+    if delay_transformer_placement:
+        transformer.to(dtype=weight_dtype)
+    elif not is_fsdp:
         transformer.to(**transformer_to_kwargs)
 
     if args.do_fp8_training:
@@ -1687,6 +1692,10 @@ def main(args):
         num_cycles=args.lr_num_cycles,
         power=args.lr_power,
     )
+
+    if delay_transformer_placement:
+        transformer.to(accelerator.device)
+        free_memory()
 
     # Prepare everything with our `accelerator`.
     transformer, optimizer, train_dataloader, lr_scheduler = accelerator.prepare(
