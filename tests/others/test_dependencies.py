@@ -13,6 +13,8 @@
 # limitations under the License.
 
 import inspect
+import subprocess
+import sys
 from importlib import import_module
 
 import pytest
@@ -112,3 +114,74 @@ class TestDependencies:
 
         monkeypatch.setattr(import_utils.importlib_metadata, "version", lambda name: "not-a-version")
         assert import_utils._is_package_available("gguf") == (False, "not-a-version")
+
+    def test_ltx2_pipelines_import_on_older_transformers(self):
+        from diffusers.utils import is_torch_available, is_transformers_available, is_transformers_version
+
+        if not (is_torch_available() and is_transformers_available()):
+            pytest.skip("The LTX2 import regression requires PyTorch and Transformers")
+        if is_transformers_version("<", "5.4.0"):
+            pytest.skip("The simulated versions require Transformers 5.4.0 or newer")
+
+        for tf_version, hide_symbols in [
+            ("5.5.0", ["Gemma4UnifiedForConditionalGeneration"]),
+            ("5.4.0", ["Gemma4ForConditionalGeneration", "Gemma4UnifiedForConditionalGeneration"]),
+        ]:
+            # Hiding exports can simulate a downgrade, but it cannot add symbols from newer releases.
+            if is_transformers_version("<", tf_version):
+                continue
+            code = f"""
+import sys
+import importlib.metadata
+
+import transformers
+for sym in {hide_symbols!r}:
+    if hasattr(transformers, "_class_to_module") and sym in transformers._class_to_module:
+        del transformers._class_to_module[sym]
+    if hasattr(transformers, "_objects") and sym in transformers._objects:
+        del transformers._objects[sym]
+    if hasattr(transformers, sym):
+        delattr(transformers, sym)
+
+orig_version = importlib.metadata.version
+def fake_version(pkg):
+    if pkg == "transformers":
+        return {tf_version!r}
+    return orig_version(pkg)
+importlib.metadata.version = fake_version
+
+from diffusers import (
+    LTX2Pipeline,
+    LTX2ImageToVideoPipeline,
+    LTX2ConditionPipeline,
+    LTX2InContextPipeline,
+    LTX2HDRPipeline,
+    LTX2DFRPipeline,
+    LTX2DFRTemporalRefinePipeline,
+    LTX2AutoBlocks,
+    LTX25AutoBlocks,
+)
+assert LTX2Pipeline is not None
+assert LTX2ImageToVideoPipeline is not None
+assert LTX2ConditionPipeline is not None
+assert LTX2InContextPipeline is not None
+assert LTX2HDRPipeline is not None
+assert LTX2DFRPipeline is not None
+assert LTX2DFRTemporalRefinePipeline is not None
+assert LTX2AutoBlocks is not None
+assert LTX25AutoBlocks is not None
+for entry_point in (
+    LTX2Pipeline,
+    LTX2ImageToVideoPipeline,
+    LTX2ConditionPipeline,
+    LTX2InContextPipeline,
+    LTX2HDRPipeline,
+    LTX2DFRPipeline,
+    LTX2DFRTemporalRefinePipeline,
+    LTX2AutoBlocks,
+    LTX25AutoBlocks,
+):
+    assert "dummy_" not in entry_point.__module__, entry_point
+"""
+            result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+            assert result.returncode == 0, f"Import failed for transformers {tf_version} with stderr:\n{result.stderr}"
