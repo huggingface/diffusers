@@ -171,7 +171,7 @@ class OmniGenSuScaledRotaryEmbedding(nn.Module):
         device_type = device_type if isinstance(device_type, str) and device_type != "mps" else "cpu"
         with torch.autocast(device_type=device_type, enabled=False):
             freqs = (inv_freq_expanded.float() @ position_ids_expanded.float()).transpose(1, 2)
-            emb = torch.cat((freqs, freqs), dim=-1)[0]
+            emb = torch.cat((freqs, freqs), dim=-1)
 
             scale = self.max_position_embeddings / self.original_max_position_embeddings
             if scale <= 1.0:

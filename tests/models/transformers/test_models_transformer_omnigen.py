@@ -95,7 +95,38 @@ class OmniGenTransformerTesterConfig(BaseModelTesterConfig):
 
 
 class TestOmniGenTransformer(OmniGenTransformerTesterConfig, ModelTesterMixin):
-    pass
+    def test_batched_different_position_ids_matches_single_item(self):
+        init_dict = self.get_init_dict()
+        model = self.model_class(**init_dict).to(torch_device)
+        model.eval()
+
+        inputs = self.get_dummy_inputs(batch_size=2)
+        seq_len = inputs["position_ids"].shape[1]
+        pos_0 = torch.arange(seq_len, device=torch_device)
+        pos_1 = torch.cat(
+            [torch.zeros(4, dtype=torch.long, device=torch_device), torch.arange(seq_len - 4, device=torch_device)]
+        )
+        inputs["position_ids"] = torch.stack([pos_0, pos_1], dim=0)
+
+        cos, sin = model.rope(inputs["hidden_states"], inputs["position_ids"])
+        assert cos.shape[0] == 2 and sin.shape[0] == 2
+        assert not torch.allclose(cos[0], cos[1])
+
+        with torch.no_grad():
+            batched_out = model(**inputs).sample
+
+            single_inputs = {
+                "hidden_states": inputs["hidden_states"][1:2],
+                "timestep": inputs["timestep"][1:2],
+                "input_ids": inputs["input_ids"][1:2],
+                "input_img_latents": [],
+                "input_image_sizes": {},
+                "attention_mask": inputs["attention_mask"][1:2],
+                "position_ids": inputs["position_ids"][1:2],
+            }
+            single_out = model(**single_inputs).sample
+
+        assert torch.allclose(batched_out[1:2], single_out, atol=1e-5)
 
 
 class TestOmniGenTransformerTraining(OmniGenTransformerTesterConfig, TrainingTesterMixin):
