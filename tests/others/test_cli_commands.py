@@ -433,6 +433,104 @@ class TestSchemaCommand:
         input_names = [p["name"] for p in captured["inputs"]]
         assert "prompt" in input_names
 
+    def test_schema_modular_repos(self, monkeypatch, tmp_path):
+        import diffusers
+        from diffusers.modular_pipelines import InputParam, ModularPipeline, ModularPipelineBlocks
+
+        class FakeBlocks(ModularPipelineBlocks):
+            model_name = "fake"
+
+            @property
+            def inputs(self):
+                return [
+                    InputParam(name="prompt", type_hint=str, required=True, description="Prompt text"),
+                    InputParam(name=None, type_hint=dict, default=None, description="Dynamic kwargs"),
+                    InputParam(name="num_inference_steps", type_hint=int, default=20, description="Steps"),
+                ]
+
+        class FakeModularPipeline(ModularPipeline):
+            default_blocks_name = "FakeBlocks"
+
+        monkeypatch.setattr(diffusers, "FakeModularPipeline", FakeModularPipeline, raising=False)
+        fake_blocks = FakeBlocks()
+        fake_pipe = SimpleNamespace(blocks=fake_blocks)
+
+        def run_schema(model_id):
+            captured = {}
+            monkeypatch.setattr(out, "dict", lambda payload: captured.update(payload))
+            parser = ArgumentParser()
+            subparsers = parser.add_subparsers()
+            SchemaCommand.register_subcommand(subparsers)
+            args = parser.parse_args(["schema", "-m", str(model_id)])
+            out.set_mode(OutputFormat.json)
+            args.func(args).run()
+            return captured
+
+        # 1. Repo with model_index.json naming a ModularPipeline subclass (e.g. MiniMaxAI/MiniMax-H3):
+        #    must resolve block inputs instead of ModularPipeline.__call__(state, output) and skip None-named params.
+        dual_dir = tmp_path / "dual_modular"
+        dual_dir.mkdir()
+        (dual_dir / "model_index.json").write_text(json.dumps({"_class_name": "FakeModularPipeline"}))
+        monkeypatch.setattr(diffusers.ModularPipeline, "from_pretrained", classmethod(lambda cls, *a, **kw: fake_pipe))
+        captured = run_schema(dual_dir)
+        assert captured["pipeline_class"] == "FakeBlocks"
+        assert [p["name"] for p in captured["inputs"]] == ["prompt", "num_inference_steps"]
+
+        # 2. Modular repo with modular_model_index.json only (no model_index.json, no modular_config.json):
+        #    must fall back from ModularPipelineBlocks.from_pretrained (OSError) to ModularPipeline.from_pretrained.
+        index_only_dir = tmp_path / "modular_index_only"
+        index_only_dir.mkdir()
+        captured = run_schema(index_only_dir)
+        assert captured["pipeline_class"] == "FakeBlocks"
+        assert [p["name"] for p in captured["inputs"]] == ["prompt", "num_inference_steps"]
+
+        # 3. Dual-framework repo whose model_index.json names a class unknown to diffusers next to modular files:
+        #    must fall through to modular instead of failing immediately.
+        other_fw_dir = tmp_path / "other_framework"
+        other_fw_dir.mkdir()
+        (other_fw_dir / "model_index.json").write_text(json.dumps({"_class_name": "OtherFrameworkPipeline"}))
+        captured = run_schema(other_fw_dir)
+        assert captured["pipeline_class"] == "FakeBlocks"
+
+        # 4. Unknown _class_name with no modular pipeline to fall back to still exits cleanly.
+        def _fail(*a, **kw):
+            raise OSError("no modular config")
+
+        monkeypatch.setattr(diffusers.ModularPipeline, "from_pretrained", classmethod(_fail))
+        with pytest.raises(SystemExit, match="OtherFrameworkPipeline"):
+            run_schema(other_fw_dir)
+
+        # 5. Missing _class_name with no modular pipeline exits with the missing-field message.
+        no_class_dir = tmp_path / "no_class_name"
+        no_class_dir.mkdir()
+        (no_class_dir / "model_index.json").write_text(json.dumps({}))
+        with pytest.raises(SystemExit, match="has no `_class_name` field"):
+            run_schema(no_class_dir)
+
+        # 6. Dual-framework repo needing --trust-remote-code surfaces ValueError + hint rather than masking it.
+        def _need_remote_code(*a, **kw):
+            raise ValueError("contains custom code")
+
+        monkeypatch.setattr(diffusers.ModularPipelineBlocks, "from_pretrained", classmethod(_need_remote_code))
+        with pytest.raises(SystemExit, match="trust-remote-code"):
+            run_schema(other_fw_dir)
+
+        # 7. Non-missing-file OSError (e.g. 401 auth failure) is preserved when fallback also fails with OSError.
+        def _auth_fail(*a, **kw):
+            raise OSError("401 Client Error: Unauthorized")
+
+        monkeypatch.setattr(diffusers.ModularPipelineBlocks, "from_pretrained", classmethod(_auth_fail))
+        with pytest.raises(SystemExit, match="401 Client Error"):
+            run_schema(index_only_dir)
+
+        # 8. Custom blocks-only repo (modular_config.json without modular_model_index.json) still resolves directly.
+        monkeypatch.setattr(
+            diffusers.ModularPipelineBlocks, "from_pretrained", classmethod(lambda cls, *a, **kw: fake_blocks)
+        )
+        captured = run_schema(index_only_dir)
+        assert captured["pipeline_class"] == "FakeBlocks"
+        assert [p["name"] for p in captured["inputs"]] == ["prompt", "num_inference_steps"]
+
 
 class TestCustomBlocksCommand:
     def test_class_discovery(self, tmp_path):
