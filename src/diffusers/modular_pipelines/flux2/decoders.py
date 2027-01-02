@@ -146,7 +146,7 @@ class Flux2DecodeStep(ModularPipelineBlocks):
     @property
     def intermediate_outputs(self) -> list[str]:
         return [
-            OutputParam(
+            OutputParam.template(
                 "images",
                 type_hint=Union[list[PIL.Image.Image], torch.Tensor, np.ndarray],
                 description="The generated images, can be a list of PIL.Image.Image, torch.Tensor or a numpy array",
