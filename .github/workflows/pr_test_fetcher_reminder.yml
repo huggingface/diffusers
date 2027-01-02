@@ -1,0 +1,33 @@
+name: PR Test Fetcher Reminder
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize]
+    paths:
+      - "**.py"
+
+jobs:
+  remind:
+    if: github.repository == 'huggingface/diffusers' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    concurrency:
+      group: pr-test-fetcher-reminder-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          BODY: >-
+            Maintainers, please review the PR diff for security concerns before running tests.
+            To see which tests the changes affect, use
+            `python utils/tests_fetcher.py --pr-number ${{ github.event.pull_request.number }}` from a trusted checkout.
+        with:
+          script: |
+            const pr = { ...context.repo, issue_number: context.payload.pull_request.number };
+            const marker = '<!-- pr-test-fetcher-reminder -->';
+            const comments = await github.paginate(github.rest.issues.listComments, { ...pr, per_page: 100 });
+            if (comments.some(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(marker))) {
+              return;
+            }
+            await github.rest.issues.createComment({ ...pr, body: `${marker}\n${process.env.BODY}` });
