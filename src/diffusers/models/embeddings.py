@@ -970,13 +970,25 @@ def apply_rotary_emb(
         tuple[torch.Tensor, torch.Tensor]: tuple of modified query tensor and key tensor with rotary embeddings.
     """
     if use_real:
-        cos, sin = freqs_cis  # [S, D]
+        cos, sin = freqs_cis  # [S, D] or [B, S, D]
         if sequence_dim == 2:
-            cos = cos[None, None, :, :]
-            sin = sin[None, None, :, :]
+            if cos.ndim == 2:
+                cos = cos[None, None, :, :]
+                sin = sin[None, None, :, :]
+            elif cos.ndim == 3:
+                cos = cos[:, None, :, :]
+                sin = sin[:, None, :, :]
+            else:
+                raise ValueError(f"`cos.ndim={cos.ndim}` but should be 2 or 3.")
         elif sequence_dim == 1:
-            cos = cos[None, :, None, :]
-            sin = sin[None, :, None, :]
+            if cos.ndim == 2:
+                cos = cos[None, :, None, :]
+                sin = sin[None, :, None, :]
+            elif cos.ndim == 3:
+                cos = cos[:, :, None, :]
+                sin = sin[:, :, None, :]
+            else:
+                raise ValueError(f"`cos.ndim={cos.ndim}` but should be 2 or 3.")
         else:
             raise ValueError(f"`sequence_dim={sequence_dim}` but should be 1 or 2.")
 
